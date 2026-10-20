@@ -1,0 +1,22 @@
+# Tingvia 服务端：docker compose up -d
+# 适用于群晖 Container Manager、威联通 Container Station、飞牛 fnOS、TrueNAS SCALE 自定义应用、普通 Linux。
+# 镜像支持 amd64 / arm64。想自己构建：在 server/ 目录里 docker build -t tingvia-server .，再把下面的 image 改成 tingvia-server。
+services:
+  tingvia:
+    image: ghcr.io/tingvia/tingvia-server:latest
+    container_name: tingvia
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # 管理员密码：只在第一次启动时生效，之后在后台修改。不填会随机生成并打印在日志里
+      TINGVIA_ADMIN_PASSWORD: "换成你的密码"
+      # 写进邀请二维码的对外地址（有外网访问时填，如 https://audio.example.com）
+      # TINGVIA_PUBLIC_URL: ""
+      # 多个媒体目录：分号分隔，对应下面挂载的路径
+      # TINGVIA_LIBRARIES: "/media/有声书;/media/课程"
+    volumes:
+      # 数据库、上传的文件、缓存
+      - ./data:/data
+      # 已有的媒体目录，只读挂载（:ro），Tingvia 只读不写
+      - /path/to/你的媒体目录:/media:ro

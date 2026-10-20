@@ -1,0 +1,37 @@
+/** 进程内固定窗口限流，用于登录和加入接口防爆破。 */
+export class RateLimiter {
+  private hits = new Map<string, { count: number; resetAt: number }>();
+
+  constructor(
+    private limit: number,
+    private windowMs: number,
+    private maxKeys = 10_000,
+  ) {}
+
+  /** 返回 true 表示允许 */
+  take(key: string, now = Date.now()): boolean {
+    const entry = this.hits.get(key);
+    if (!entry || entry.resetAt <= now) {
+      if (this.hits.size >= this.maxKeys) this.evict(now);
+      this.hits.set(key, { count: 1, resetAt: now + this.windowMs });
+      return true;
+    }
+    entry.count++;
+    return entry.count <= this.limit;
+  }
+
+  /** 被拒绝后多少秒能重试（Retry-After） */
+  retryAfter(key: string, now = Date.now()): number {
+    const entry = this.hits.get(key);
+    return entry ? Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) : 1;
+  }
+
+  /** 先清过期的；还是满就丢最早进来的，表不会无限增长 */
+  private evict(now: number) {
+    for (const [k, v] of this.hits) if (v.resetAt <= now) this.hits.delete(k);
+    for (const k of this.hits.keys()) {
+      if (this.hits.size < this.maxKeys) break;
+      this.hits.delete(k);
+    }
+  }
+}

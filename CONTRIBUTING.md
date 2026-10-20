@@ -1,0 +1,30 @@
+# 参与贡献
+
+谢谢你愿意帮忙！
+
+## 提交代码之前
+
+1. **签署 CLA。** 第一次提交 PR 时，机器人会在 PR 里请你回复一句话签署 [CLA](CLA.md)，签一次以后都有效。
+   签 CLA 是为了让项目以后可以调整许可（例如提供商业授权），你仍然保留自己代码的版权。
+2. 较大的改动请先开 issue 讨论，避免白做。
+3. 协议（`spec/openapi.yaml`）的改动必须遵守文档里的「兼容与版本」：次版本只加不改。
+
+## 开发
+
+```bash
+cd server
+bun install
+bun run dev          # http://localhost:8080/admin/
+bun test             # 单元、接口、协议一致性测试
+bun run typecheck
+```
+
+- 改了导入规则：先改 `spec/import-rules/cases.json` 的用例，再改实现（App 端也用同一份用例）。
+- 新增后台静态文件或数据库迁移：加进 `server/src/embedded.js`（单文件二进制只带这里列出的文件，`test/embedded.test.ts` 会检查）。
+- 数据库迁移只新增表和列，不删、不改已有列：老版本的库要能直接升级。
+- 改了客户端接口的响应：同步更新 `spec/openapi.yaml`，`test/protocol.test.ts` 会把真实响应和文档对一遍。
+- 管理后台浏览器测试：`scripts/admin-ui.sh`（需要 Playwright 的 chromium）。
+
+## 代码风格
+
+跟着周围的代码走：TypeScript 严格模式，注释说「为什么」，用户可见的文字用简体中文。

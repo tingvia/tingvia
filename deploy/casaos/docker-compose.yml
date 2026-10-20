@@ -1,0 +1,59 @@
+# CasaOS / ZimaOS：应用商店 →「自定义安装」→ 导入这个文件。
+name: tingvia
+services:
+  tingvia:
+    image: ghcr.io/tingvia/tingvia-server:latest
+    container_name: tingvia
+    restart: unless-stopped
+    ports:
+      - target: 8080
+        published: "8080"
+        protocol: tcp
+    environment:
+      TINGVIA_ADMIN_PASSWORD: ""
+    volumes:
+      - type: bind
+        source: /DATA/AppData/tingvia
+        target: /data
+      - type: bind
+        source: /DATA/Media
+        target: /media
+        read_only: true
+    x-casaos:
+      envs:
+        - container: TINGVIA_ADMIN_PASSWORD
+          description:
+            zh_cn: 管理员密码（只在第一次启动时生效，不填会随机生成并打印在日志里）
+            en_us: Admin password (first start only)
+      ports:
+        - container: "8080"
+          description:
+            zh_cn: 管理后台和 App 连接的端口
+            en_us: Admin UI and app port
+      volumes:
+        - container: /data
+          description:
+            zh_cn: 数据库、上传的文件、缓存
+            en_us: Database, uploads, cache
+        - container: /media
+          description:
+            zh_cn: 已有的媒体目录（只读），每个一级文件夹是一部作品
+            en_us: Existing media folder (read-only); each top-level folder is a work
+x-casaos:
+  architectures: [amd64, arm64]
+  main: tingvia
+  author: Tingvia
+  developer: Tingvia
+  category: Media
+  icon: https://raw.githubusercontent.com/tingvia/tingvia/main/deploy/icon.png
+  title:
+    zh_cn: Tingvia
+    en_us: Tingvia
+  tagline:
+    zh_cn: 有声书、课程的自托管书架，配合 Tingvia App 续播
+    en_us: Self-hosted audiobooks and courses for the Tingvia app
+  description:
+    zh_cn: 把已有的有声书、课程、剧集文件夹变成 Tingvia App 里的书架。文件夹即作品，同名音视频合并为一集。媒体目录只读挂载。
+    en_us: Turns your existing audiobook, course and series folders into a library for the Tingvia app. Media is mounted read-only.
+  index: /admin/
+  port_map: "8080"

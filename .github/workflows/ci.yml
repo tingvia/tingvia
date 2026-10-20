@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      # 有 ffmpeg 时测试会生成带章节的真实音频，覆盖时长、章节读取
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test
+
+  binary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - run: scripts/build-server.sh linux-x64
+      # 编译产物能启动、能回答协议、版本号和 package.json 一致
+      - run: |
+          set -euo pipefail
+          bin=$(ls server/dist/tingvia-server-*-linux-x64)
+          data=$(mktemp -d)
+          TINGVIA_DATA_DIR="$data" TINGVIA_ADMIN_PASSWORD=ci-password PORT=18080 "$bin" &
+          for _ in $(seq 50); do curl -sf http://127.0.0.1:18080/api/v1/server/info >/dev/null && break; sleep 0.2; done
+          info=$(curl -sf http://127.0.0.1:18080/api/v1/server/info)
+          echo "$info"
+          [ "$(echo "$info" | jq -r .version)" = "$(jq -r .version server/package.json)" ]
+          curl -sf http://127.0.0.1:18080/admin/ | grep -q '<script src="app.js">'
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: server
+          push: false
+          tags: tingvia-server:ci

@@ -1,0 +1,28 @@
+[
+  {
+    "step_title": "Tingvia 设置",
+    "items": [
+      {
+        "type": "textfield",
+        "desc": "媒体目录（可不填，之后在管理后台添加）。多个用分号分隔，如 /volume1/有声书;/volume1/课程。安装后请到「控制面板 → 共享文件夹 → 编辑 → 权限 → 系统内部用户」给 tingvia 设为「只读」。",
+        "subitems": [{ "key": "wizard_libraries", "desc": "媒体目录", "defaultValue": "" }]
+      },
+      {
+        "type": "password",
+        "desc": "管理员密码（至少 8 位；只在第一次启动时生效，之后在管理后台修改）",
+        "subitems": [
+          {
+            "key": "wizard_admin_password",
+            "desc": "管理员密码",
+            "validator": { "allowBlank": false, "minLength": 8 }
+          }
+        ]
+      },
+      {
+        "type": "textfield",
+        "desc": "端口",
+        "subitems": [{ "key": "wizard_port", "desc": "端口", "defaultValue": "8080", "validator": { "allowBlank": false, "regex": { "expr": "/^[0-9]{2,5}$/", "errorText": "请输入端口号" } } }]
+      }
+    ]
+  }
+]

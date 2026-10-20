@@ -1,0 +1,718 @@
+import { Hono, type Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, max } from "drizzle-orm";
+import { mkdir, readdir, rename, rm } from "node:fs/promises";
+import { extname, join, resolve, sep } from "node:path";
+import QRCode from "qrcode";
+import { adminSessions, assets, devices, episodes, invites, works } from "../db/schema";
+import { deleteSetting, getSetting, setSetting } from "../db";
+import { networkInterfaces, hostname } from "node:os";
+import { ACCESS_MODES, getAccessMode, getAddresses, getDevicePairing, getLanUrls, getPublicUrl, getServerName, type AccessMode, type AppContext } from "../context";
+import { ADMIN_COOKIE, adminAuth } from "../auth";
+import { inviteCode, newId, randomToken, sha256 } from "../lib/crypto";
+import { apiError, rateLimited } from "../lib/errors";
+import { fileResponse } from "../lib/range";
+import { RateLimiter } from "../lib/rate-limit";
+import { clientIp, rateKey } from "../lib/client-ip";
+import { servablePath } from "../lib/safe-path";
+import { detectType, probeMedia } from "../media/probe";
+import { isIgnored } from "../library/rules";
+import { workDetail, workSummary, episodeCounts } from "../serialize";
+
+const SESSION_TTL_MS = 30 * 24 * 3600_000;
+const LOGIN_WINDOW_MS = 15 * 60_000;
+const MAX_PASSWORD_LENGTH = 256;
+const WORK_KINDS = ["audiobook", "series", "course", "ebook", "mixed"] as const;
+const ASSET_ROLES = ["primary", "variant", "attachment"] as const;
+
+type WorkInput = Partial<{
+  title: string;
+  subtitle: string | null;
+  author: string | null;
+  narrator: string | null;
+  description: string | null;
+  kind: (typeof WORK_KINDS)[number];
+  tags: string[];
+  seriesName: string | null;
+  seriesIndex: number | null;
+}>;
+
+/** 系列名去空格，空串当作没有 */
+const seriesNameOf = (v: string | null | undefined) => (v == null ? null : v.trim() || null);
+
+export function adminRoutes(ctx: AppContext) {
+  const app = new Hono();
+  // 按 IP 每 15 分钟 10 次；再加一个全局上限，换 IP 也只能慢慢试（argon2 校验本身也慢）
+  const loginLimiter = new RateLimiter(10, LOGIN_WINDOW_MS);
+  const loginGlobal = new RateLimiter(100, LOGIN_WINDOW_MS);
+  const { db } = ctx;
+
+  const touchWork = (workId: string, now = Date.now()) =>
+    db.update(works).set({ updatedAt: now }).where(eq(works.id, workId)).run();
+
+  const liveWork = (id: string) => db.select().from(works).where(and(eq(works.id, id), isNull(works.deletedAt))).get();
+  const liveEpisode = (id: string) =>
+    db.select().from(episodes).where(and(eq(episodes.id, id), isNull(episodes.deletedAt))).get();
+  const liveAsset = (id: string) => db.select().from(assets).where(and(eq(assets.id, id), isNull(assets.deletedAt))).get();
+
+  /** 只删数据目录 media 下的文件。媒体库作品的文件在只读的媒体目录里，任何情况下都不能删 */
+  const removeManaged = async (path: string | null | undefined) => {
+    if (!path) return;
+    const abs = resolve(path);
+    if (abs.startsWith(resolve(ctx.config.mediaDir) + sep)) await rm(abs, { recursive: true, force: true });
+  };
+  const isLibrary = (workId: string) => db.select({ origin: works.origin }).from(works).where(eq(works.id, workId)).get()?.origin === "library";
+  const libraryLocked = (c: Context) =>
+    apiError(c, 409, "library_work", "媒体库作品的集和资源由文件夹决定，请直接修改媒体目录里的文件");
+  /** 后台用的作品摘要：多带来源（媒体库 / 上传） */
+  const adminSummary = (w: typeof works.$inferSelect, count: number) => ({
+    ...workSummary(w, count),
+    origin: w.origin,
+    libraryId: w.libraryId,
+    libraryPath: w.libraryPath,
+    overrides: w.overrides,
+  });
+  /**
+   * TLS 在反向代理上终止时请求本身是 http，信任代理时看 X-Forwarded-Proto。
+   * 不按对外地址判断：管理员在局域网里用 http 打开后台时，带 Secure 的 Cookie 浏览器不会发
+   */
+  const isHttps = (c: Context) =>
+    new URL(c.req.url).protocol === "https:" ||
+    (ctx.config.trustProxy && c.req.header("x-forwarded-proto")?.split(",").at(-1)?.trim() === "https");
+  const adminDetail = (w: typeof works.$inferSelect) => ({ ...workDetail(db, w), origin: w.origin, libraryId: w.libraryId, libraryPath: w.libraryPath, overrides: w.overrides });
+
+  // ───────────── 会话 ─────────────
+
+  app.post("/login", async (c) => {
+    const ipKey = rateKey(clientIp(c, ctx.config.trustProxy));
+    if (!loginLimiter.take(ipKey)) return rateLimited(c, loginLimiter.retryAfter(ipKey), "尝试过于频繁，请 15 分钟后再试");
+    if (!loginGlobal.take("all")) return rateLimited(c, loginGlobal.retryAfter("all"), "登录尝试过于频繁，请稍后再试");
+    const { password } = await c.req.json<{ password?: string }>().catch(() => ({ password: undefined }));
+    const hash = getSetting(db, "adminPasswordHash");
+    if (!password || password.length > MAX_PASSWORD_LENGTH || !hash || !(await Bun.password.verify(password, hash))) {
+      return apiError(c, 401, "wrong_password", "密码错误");
+    }
+    const token = randomToken();
+    const now = Date.now();
+    db.delete(adminSessions).where(lte(adminSessions.expiresAt, now)).run();
+    db.insert(adminSessions).values({ tokenHash: sha256(token), createdAt: now, expiresAt: now + SESSION_TTL_MS }).run();
+    setCookie(c, ADMIN_COOKIE, token, {
+      httpOnly: true,
+      sameSite: "Strict",
+      path: "/admin",
+      secure: isHttps(c),
+      maxAge: SESSION_TTL_MS / 1000,
+    });
+    return c.json({ ok: true });
+  });
+
+  app.post("/logout", (c) => {
+    const token = getCookie(c, ADMIN_COOKIE);
+    if (token) db.delete(adminSessions).where(eq(adminSessions.tokenHash, sha256(token))).run();
+    deleteCookie(c, ADMIN_COOKIE, { path: "/admin" });
+    return c.json({ ok: true });
+  });
+
+  app.use("*", adminAuth(ctx));
+
+  app.get("/session", (c) => c.json({ ok: true }));
+
+  // ───────────── 设置 ─────────────
+
+  const settingsDto = (c: Context) => ({
+    serverId: ctx.serverId,
+    name: getServerName(ctx),
+    accessMode: getAccessMode(ctx),
+    devicePairing: getDevicePairing(ctx),
+    publicUrl: getPublicUrl(ctx, c.req.url),
+    publicUrlLocked: ctx.config.publicUrl != null,
+    lanUrls: getLanUrls(ctx),
+    lanUrlsLocked: ctx.config.lanUrls != null,
+    lanSuggestions: lanSuggestions(c),
+    addresses: getAddresses(ctx, c.req.url),
+  });
+
+  /** 局域网地址建议：网卡上的私有 IPv4 + 主机名.local（Bonjour，DHCP 换 IP 也能用）。Docker bridge 下网卡地址是容器的，没用，所以只做建议 */
+  const lanSuggestions = (c: Context) => {
+    const port = new URL(c.req.url).port || String(ctx.config.port);
+    const out = new Set<string>();
+    const host = hostname().replace(/\.local$/, "");
+    if (host && !/^[0-9a-f]{12}$/.test(host)) out.add(`http://${host}.local:${port}`); // 12 位十六进制是 Docker 容器 id
+    for (const list of Object.values(networkInterfaces())) {
+      for (const a of list ?? []) {
+        if (a.family === "IPv4" && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address)) out.add(`http://${a.address}:${port}`);
+      }
+    }
+    return [...out];
+  };
+
+  app.get("/settings", (c) => c.json(settingsDto(c)));
+
+  app.patch("/settings", async (c) => {
+    const body = await c.req.json<{ name?: string; accessMode?: string; devicePairing?: boolean; publicUrl?: string; lanUrls?: string[] }>();
+    if (body.name !== undefined) {
+      const name = body.name.trim();
+      if (!name) return apiError(c, 400, "invalid_request", "名称不能为空");
+      setSetting(db, "name", name.slice(0, 100));
+    }
+    if (body.accessMode !== undefined) {
+      if (!(ACCESS_MODES as readonly string[]).includes(body.accessMode)) {
+        return apiError(c, 400, "invalid_request", "未知访问模式");
+      }
+      setSetting(db, "accessMode", body.accessMode as AccessMode);
+    }
+    if (body.devicePairing !== undefined) {
+      if (typeof body.devicePairing !== "boolean") return apiError(c, 400, "invalid_request", "devicePairing 需为布尔值");
+      setSetting(db, "devicePairing", body.devicePairing ? "on" : "off");
+    }
+    if (body.publicUrl !== undefined) {
+      const url = body.publicUrl.trim().replace(/\/+$/, "");
+      if (url && !/^https?:\/\//.test(url)) return apiError(c, 400, "invalid_request", "地址需以 http:// 或 https:// 开头");
+      if (url) setSetting(db, "publicUrl", url);
+      else deleteSetting(db, "publicUrl");
+    }
+    if (body.lanUrls !== undefined && ctx.config.lanUrls == null) {
+      if (!Array.isArray(body.lanUrls)) return apiError(c, 400, "invalid_request", "lanUrls 需为数组");
+      const urls = [...new Set(body.lanUrls.map((u) => String(u).trim().replace(/\/+$/, "")).filter(Boolean))];
+      const bad = urls.find((u) => !/^https?:\/\/[^/]+$/.test(u));
+      if (bad) return apiError(c, 400, "invalid_request", `局域网地址格式不对：${bad}（如 http://192.168.1.10:8080）`);
+      setSetting(db, "lanUrls", JSON.stringify(urls));
+    }
+    return c.json(settingsDto(c));
+  });
+
+  app.post("/password", async (c) => {
+    const { current, next } = await c.req.json<{ current?: string; next?: string }>();
+    const hash = getSetting(db, "adminPasswordHash");
+    // 不能用 401：后台把 401 当作登录失效，会直接踢回登录页
+    if (!current || !hash || !(await Bun.password.verify(current, hash))) {
+      return apiError(c, 403, "wrong_password", "当前密码错误");
+    }
+    if (!next || next.length < 8) return apiError(c, 400, "invalid_request", "新密码至少 8 位");
+    if (next.length > MAX_PASSWORD_LENGTH) return apiError(c, 400, "invalid_request", `新密码最多 ${MAX_PASSWORD_LENGTH} 位`);
+    setSetting(db, "adminPasswordHash", await Bun.password.hash(next));
+    // 其他会话全部失效，只保留当前
+    const token = getCookie(c, ADMIN_COOKIE)!;
+    db.delete(adminSessions).run();
+    const now = Date.now();
+    db.insert(adminSessions).values({ tokenHash: sha256(token), createdAt: now, expiresAt: now + SESSION_TTL_MS }).run();
+    return c.json({ ok: true });
+  });
+
+  // ───────────── 作品 ─────────────
+
+  /** ?hidden=1：隐藏的媒体库作品 */
+  app.get("/works", (c) => {
+    const hidden = c.req.query("hidden") === "1";
+    const rows = db
+      .select()
+      .from(works)
+      .where(hidden ? isNotNull(works.hiddenAt) : isNull(works.deletedAt))
+      .orderBy(desc(works.updatedAt))
+      .all();
+    const counts = episodeCounts(db, rows.map((w) => w.id));
+    return c.json({ items: rows.map((w) => adminSummary(w, counts.get(w.id) ?? 0)) });
+  });
+
+  app.post("/works", async (c) => {
+    const body = await c.req.json<WorkInput>();
+    const err = validateWork(body, true);
+    if (err) return apiError(c, 400, "invalid_request", err);
+    const now = Date.now();
+    const id = newId();
+    db.insert(works)
+      .values({
+        id,
+        title: body.title!.trim(),
+        subtitle: body.subtitle ?? null,
+        author: body.author ?? null,
+        narrator: body.narrator ?? null,
+        description: body.description ?? null,
+        kind: body.kind ?? "mixed",
+        tags: body.tags ?? [],
+        seriesName: seriesNameOf(body.seriesName),
+        seriesIndex: body.seriesIndex ?? null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+    return c.json(adminDetail(liveWork(id)!), 201);
+  });
+
+  app.get("/works/:id", (c) => {
+    const w = liveWork(c.req.param("id"));
+    return w ? c.json(adminDetail(w)) : apiError(c, 404, "not_found", "作品不存在");
+  });
+
+  app.patch("/works/:id", async (c) => {
+    const w = liveWork(c.req.param("id"));
+    if (!w) return apiError(c, 404, "not_found", "作品不存在");
+    const body = await c.req.json<WorkInput>();
+    const err = validateWork(body, false);
+    if (err) return apiError(c, 400, "invalid_request", err);
+    const patch: Partial<typeof works.$inferInsert> = { updatedAt: Date.now() };
+    for (const k of ["title", "subtitle", "author", "narrator", "description", "kind", "tags"] as const) {
+      if (body[k] !== undefined) (patch as Record<string, unknown>)[k] = k === "title" ? body.title!.trim() : body[k];
+    }
+    if (body.seriesName !== undefined) patch.seriesName = seriesNameOf(body.seriesName);
+    if (body.seriesIndex !== undefined) patch.seriesIndex = body.seriesIndex;
+    // 媒体库作品：扫描会写的字段（标题、作者、类型、系列）改过之后不再被扫描覆盖
+    if (w.origin === "library") {
+      // 后台表单每次提交全部字段：只有值真的变了才算手动修改
+      const owned: string[] = (["title", "author", "kind"] as const).filter((k) => patch[k] !== undefined && patch[k] !== w[k]);
+      const series = (["seriesName", "seriesIndex"] as const).some((k) => patch[k] !== undefined && patch[k] !== w[k]);
+      if (series) owned.push("series");
+      patch.overrides = [...new Set([...w.overrides, ...owned])];
+    }
+    db.update(works).set(patch).where(eq(works.id, w.id)).run();
+    return c.json(adminDetail(liveWork(w.id)!));
+  });
+
+  app.delete("/works/:id", async (c) => {
+    const w = liveWork(c.req.param("id"));
+    if (!w) return apiError(c, 404, "not_found", "作品不存在");
+    const now = Date.now();
+    // 媒体库作品不删文件，只隐藏：对客户端等于删除，扫描也不会恢复
+    if (w.origin === "library") {
+      db.update(works).set({ hiddenAt: now, deletedAt: now, updatedAt: now }).where(eq(works.id, w.id)).run();
+      return c.body(null, 204);
+    }
+    db.transaction((tx) => {
+      const epIds = tx.select({ id: episodes.id }).from(episodes).where(eq(episodes.workId, w.id)).all().map((e) => e.id);
+      if (epIds.length > 0) {
+        tx.update(assets).set({ deletedAt: now, updatedAt: now }).where(and(inArray(assets.episodeId, epIds), isNull(assets.deletedAt))).run();
+        tx.update(episodes).set({ deletedAt: now, updatedAt: now }).where(and(eq(episodes.workId, w.id), isNull(episodes.deletedAt))).run();
+      }
+      tx.update(works).set({ deletedAt: now, updatedAt: now, coverPath: null }).where(eq(works.id, w.id)).run();
+    });
+    await removeManaged(join(ctx.config.mediaDir, w.id));
+    return c.body(null, 204);
+  });
+
+  /** 恢复隐藏的媒体库作品：重新扫描它所在的媒体库，按文件现状恢复 */
+  app.post("/works/:id/unhide", async (c) => {
+    const w = db.select().from(works).where(eq(works.id, c.req.param("id"))).get();
+    if (!w?.hiddenAt) return apiError(c, 404, "not_found", "没有这个隐藏的作品");
+    // 媒体库删掉了（libraryId 已清空）：没有扫描能恢复它，保持隐藏
+    if (!w.libraryId || !ctx.libraries.get(w.libraryId)) {
+      return apiError(c, 409, "library_missing", "这部作品所在的媒体库已经删除，无法恢复");
+    }
+    db.update(works).set({ hiddenAt: null }).where(eq(works.id, w.id)).run();
+    const result = await ctx.libraries.scan(w.libraryId).catch((e: Error) => ({ status: "error" as const, message: e.message }));
+    // 没恢复成（目录离线、待确认、文件已经不在）：放回隐藏列表，否则它既不在隐藏列表也不在作品列表里
+    if (db.select({ deletedAt: works.deletedAt }).from(works).where(eq(works.id, w.id)).get()?.deletedAt != null) {
+      db.update(works).set({ hiddenAt: w.hiddenAt }).where(and(eq(works.id, w.id), isNull(works.hiddenAt))).run();
+      const reason = result.status === "idle" ? "媒体库里找不到这部作品的文件" : (result.message ?? "扫描没有完成");
+      return apiError(c, 409, "unhide_failed", `没能恢复：${reason}`);
+    }
+    return c.body(null, 204);
+  });
+
+  /** 媒体库作品：丢掉后台改过的标题 / 作者 / 类型 / 系列 / 封面，重新用扫描结果 */
+  app.post("/works/:id/reset-overrides", async (c) => {
+    const w = liveWork(c.req.param("id"));
+    if (!w || w.origin !== "library") return apiError(c, 404, "not_found", "作品不存在");
+    if (w.overrides.includes("cover")) await removeManaged(w.coverPath);
+    db.update(works).set({ overrides: [] }).where(eq(works.id, w.id)).run();
+    if (w.libraryId && ctx.libraries.get(w.libraryId)) await ctx.libraries.scan(w.libraryId);
+    return c.json(adminDetail(liveWork(w.id)!));
+  });
+
+  // 客户端封面接口走设备令牌，后台预览需要单独的 Cookie 鉴权入口
+  app.get("/works/:id/cover", async (c) => {
+    const w = liveWork(c.req.param("id"));
+    const path = w?.coverPath ? servablePath(ctx, w.coverPath) : null;
+    if (!path) return apiError(c, 404, "not_found", "没有封面");
+    return fileResponse(c.req.raw, path, { mime: w!.coverMime ?? "image/jpeg" });
+  });
+
+  app.put("/works/:id/cover", async (c) => {
+    const w = liveWork(c.req.param("id"));
+    if (!w) return apiError(c, 404, "not_found", "作品不存在");
+    const mime = c.req.header("content-type") ?? "";
+    const ext = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp" }[mime];
+    if (!ext) return apiError(c, 415, "unsupported_media", "封面仅支持 JPEG / PNG / WebP");
+    if (!c.req.raw.body) return apiError(c, 400, "invalid_request", "请求体为空");
+    const dir = join(ctx.config.mediaDir, w.id);
+    await mkdir(dir, { recursive: true });
+    const path = join(dir, `cover${ext}`);
+    await writeBody(c, path);
+    if (w.coverPath && w.coverPath !== path) await removeManaged(w.coverPath);
+    const overrides = w.origin === "library" ? [...new Set([...w.overrides, "cover"])] : w.overrides;
+    db.update(works).set({ coverPath: path, coverMime: mime, overrides, updatedAt: Date.now() }).where(eq(works.id, w.id)).run();
+    return c.json(adminDetail(liveWork(w.id)!));
+  });
+
+  // ───────────── 集 ─────────────
+
+  app.post("/works/:id/episodes", async (c) => {
+    const w = liveWork(c.req.param("id"));
+    if (!w) return apiError(c, 404, "not_found", "作品不存在");
+    if (w.origin === "library") return libraryLocked(c);
+    const body = await c.req.json<{ title?: string; description?: string; index?: number }>();
+    const title = body.title?.trim();
+    if (!title) return apiError(c, 400, "invalid_request", "标题不能为空");
+    const now = Date.now();
+    const maxIndex =
+      db.select({ m: max(episodes.index) }).from(episodes).where(and(eq(episodes.workId, w.id), isNull(episodes.deletedAt))).get()?.m ?? 0;
+    const id = newId();
+    db.insert(episodes)
+      .values({ id, workId: w.id, index: body.index ?? maxIndex + 1, title, description: body.description ?? null, createdAt: now, updatedAt: now })
+      .run();
+    touchWork(w.id, now);
+    return c.json(adminDetail(liveWork(w.id)!), 201);
+  });
+
+  app.patch("/episodes/:id", async (c) => {
+    const e = liveEpisode(c.req.param("id"));
+    if (!e) return apiError(c, 404, "not_found", "集不存在");
+    if (isLibrary(e.workId)) return libraryLocked(c);
+    const body = await c.req.json<{ title?: string; description?: string | null; index?: number }>();
+    if (body.title !== undefined && !body.title.trim()) return apiError(c, 400, "invalid_request", "标题不能为空");
+    const now = Date.now();
+    db.update(episodes)
+      .set({
+        ...(body.title !== undefined && { title: body.title.trim() }),
+        ...(body.description !== undefined && { description: body.description }),
+        ...(typeof body.index === "number" && { index: body.index }),
+        updatedAt: now,
+      })
+      .where(eq(episodes.id, e.id))
+      .run();
+    touchWork(e.workId, now);
+    return c.json(adminDetail(liveWork(e.workId)!));
+  });
+
+  /** 按给定顺序重排（index 从 1 开始） */
+  app.post("/works/:id/episodes/reorder", async (c) => {
+    const w = liveWork(c.req.param("id"));
+    if (!w) return apiError(c, 404, "not_found", "作品不存在");
+    if (w.origin === "library") return libraryLocked(c);
+    const { ids } = await c.req.json<{ ids?: string[] }>();
+    if (!Array.isArray(ids)) return apiError(c, 400, "invalid_request", "需要 ids 数组");
+    const now = Date.now();
+    db.transaction((tx) => {
+      ids.forEach((id, i) =>
+        tx.update(episodes).set({ index: i + 1, updatedAt: now }).where(and(eq(episodes.id, id), eq(episodes.workId, w.id))).run(),
+      );
+      tx.update(works).set({ updatedAt: now }).where(eq(works.id, w.id)).run();
+    });
+    return c.json(adminDetail(liveWork(w.id)!));
+  });
+
+  app.delete("/episodes/:id", async (c) => {
+    const e = liveEpisode(c.req.param("id"));
+    if (!e) return apiError(c, 404, "not_found", "集不存在");
+    if (isLibrary(e.workId)) return libraryLocked(c);
+    const now = Date.now();
+    db.transaction((tx) => {
+      tx.update(assets).set({ deletedAt: now, updatedAt: now }).where(and(eq(assets.episodeId, e.id), isNull(assets.deletedAt))).run();
+      tx.update(episodes).set({ deletedAt: now, updatedAt: now }).where(eq(episodes.id, e.id)).run();
+      tx.update(works).set({ updatedAt: now }).where(eq(works.id, e.workId)).run();
+    });
+    await removeManaged(join(ctx.config.mediaDir, e.workId, e.id));
+    return c.body(null, 204);
+  });
+
+  // ───────────── 资源 ─────────────
+
+  /**
+   * 上传资源：请求体为文件原始字节（流式写盘，支持大文件）。
+   * query: fileName（必填）、role、timelineGroup、title
+   * 未指定 role 时自动推断：本集第一个音视频/EPUB/PDF 为 primary；之后的音视频为同组 variant；其余为 attachment。
+   */
+  app.put("/episodes/:id/assets", async (c) => {
+    const e = liveEpisode(c.req.param("id"));
+    if (!e) return apiError(c, 404, "not_found", "集不存在");
+    if (isLibrary(e.workId)) return libraryLocked(c);
+    const fileName = c.req.query("fileName")?.trim();
+    if (!fileName) return apiError(c, 400, "invalid_request", "缺少 fileName");
+    const roleQ = c.req.query("role");
+    if (roleQ && !(ASSET_ROLES as readonly string[]).includes(roleQ)) return apiError(c, 400, "invalid_request", "未知 role");
+
+    const { mediaType, mime } = detectType(fileName);
+    const existing = db.select().from(assets).where(and(eq(assets.episodeId, e.id), isNull(assets.deletedAt))).all();
+    const hasPrimary = existing.some((a) => a.role === "primary");
+    const playable = mediaType === "audio" || mediaType === "video";
+    const role =
+      (roleQ as (typeof ASSET_ROLES)[number] | undefined) ??
+      (!hasPrimary && (playable || mediaType === "epub" || mediaType === "pdf") ? "primary" : hasPrimary && playable ? "variant" : "attachment");
+    if (role === "primary" && hasPrimary) return apiError(c, 409, "conflict", "本集已有 primary 资源，请先修改原资源的 role");
+    if (!c.req.raw.body) return apiError(c, 400, "invalid_request", "请求体为空");
+    const timelineGroup = c.req.query("timelineGroup") || (playable && role !== "attachment" ? "main" : null);
+
+    const id = newId();
+    const dir = join(ctx.config.mediaDir, e.workId, e.id);
+    await mkdir(dir, { recursive: true });
+    const path = join(dir, `${id}${extname(fileName).toLowerCase()}`);
+    const size = await writeBody(c, path);
+    const probe = playable ? await probeMedia(path) : { duration: null, chapters: null };
+
+    const now = Date.now();
+    db.insert(assets)
+      .values({
+        id,
+        episodeId: e.id,
+        role,
+        mediaType,
+        mimeType: mime,
+        title: c.req.query("title") || null,
+        fileName,
+        filePath: path,
+        fileSize: size,
+        duration: probe.duration,
+        chapters: probe.chapters,
+        timelineGroup,
+        sortOrder: existing.length,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+    db.update(episodes).set({ updatedAt: now }).where(eq(episodes.id, e.id)).run();
+    touchWork(e.workId, now);
+    return c.json(adminDetail(liveWork(e.workId)!), 201);
+  });
+
+  app.patch("/assets/:id", async (c) => {
+    const a = liveAsset(c.req.param("id"));
+    if (!a) return apiError(c, 404, "not_found", "资源不存在");
+    if (isLibrary(liveEpisode(a.episodeId)!.workId)) return libraryLocked(c);
+    const body = await c.req.json<{ role?: string; timelineGroup?: string | null; title?: string | null; sortOrder?: number }>();
+    if (body.role !== undefined && !(ASSET_ROLES as readonly string[]).includes(body.role)) {
+      return apiError(c, 400, "invalid_request", "未知 role");
+    }
+    const ep = liveEpisode(a.episodeId)!;
+    const now = Date.now();
+    db.transaction((tx) => {
+      // 设为 primary 时，原 primary 自动降级为 variant
+      if (body.role === "primary" && a.role !== "primary") {
+        tx.update(assets)
+          .set({ role: "variant", updatedAt: now })
+          .where(and(eq(assets.episodeId, a.episodeId), eq(assets.role, "primary"), isNull(assets.deletedAt)))
+          .run();
+      }
+      tx.update(assets)
+        .set({
+          ...(body.role !== undefined && { role: body.role as (typeof ASSET_ROLES)[number] }),
+          ...(body.timelineGroup !== undefined && { timelineGroup: body.timelineGroup || null }),
+          ...(body.title !== undefined && { title: body.title || null }),
+          ...(typeof body.sortOrder === "number" && { sortOrder: body.sortOrder }),
+          updatedAt: now,
+        })
+        .where(eq(assets.id, a.id))
+        .run();
+      tx.update(works).set({ updatedAt: now }).where(eq(works.id, ep.workId)).run();
+    });
+    return c.json(adminDetail(liveWork(ep.workId)!));
+  });
+
+  app.delete("/assets/:id", async (c) => {
+    const a = liveAsset(c.req.param("id"));
+    if (!a) return apiError(c, 404, "not_found", "资源不存在");
+    const ep = liveEpisode(a.episodeId)!;
+    if (isLibrary(ep.workId)) return libraryLocked(c);
+    const now = Date.now();
+    db.update(assets).set({ deletedAt: now, updatedAt: now }).where(eq(assets.id, a.id)).run();
+    touchWork(ep.workId, now);
+    await removeManaged(a.filePath);
+    return c.body(null, 204);
+  });
+
+  // ───────────── 邀请 ─────────────
+
+  const inviteDto = (i: typeof invites.$inferSelect, c: Context) => {
+    const now = Date.now();
+    const status =
+      i.revokedAt != null ? "revoked" : i.expiresAt != null && i.expiresAt <= now ? "expired" : i.maxUses != null && i.uses >= i.maxUses ? "used_up" : "active";
+    return {
+      id: i.id,
+      code: i.code,
+      label: i.label,
+      maxUses: i.maxUses,
+      uses: i.uses,
+      expiresAt: i.expiresAt == null ? null : new Date(i.expiresAt).toISOString(),
+      createdAt: new Date(i.createdAt).toISOString(),
+      status,
+      joinUrl: joinUrl(ctx, c, i.code),
+    };
+  };
+
+  app.get("/invites", (c) => {
+    const rows = db.select().from(invites).orderBy(desc(invites.createdAt)).all();
+    return c.json({ items: rows.map((i) => inviteDto(i, c)) });
+  });
+
+  /** private 模式下强制一次性、默认 24 小时有效；invite 模式下可多次使用，默认 7 天 */
+  app.post("/invites", async (c) => {
+    const body = await c.req.json<{ label?: string; maxUses?: number | null; expiresInHours?: number | null }>().catch(() => ({}) as never);
+    const isPrivate = getAccessMode(ctx) === "private";
+    const maxUses = isPrivate ? 1 : body.maxUses === undefined ? 5 : body.maxUses;
+    const hours = body.expiresInHours === undefined ? (isPrivate ? 24 : 24 * 7) : body.expiresInHours;
+    if (maxUses != null && (!Number.isInteger(maxUses) || maxUses < 1)) return apiError(c, 400, "invalid_request", "maxUses 需为正整数");
+    if (hours != null && !(hours > 0)) return apiError(c, 400, "invalid_request", "expiresInHours 需大于 0");
+    const now = Date.now();
+    const id = newId();
+    db.insert(invites)
+      .values({
+        id,
+        code: inviteCode(),
+        label: body.label?.trim() || null,
+        maxUses,
+        expiresAt: hours == null ? null : now + hours * 3600_000,
+        createdAt: now,
+      })
+      .run();
+    return c.json(inviteDto(db.select().from(invites).where(eq(invites.id, id)).get()!, c), 201);
+  });
+
+  app.delete("/invites/:id", (c) => {
+    db.update(invites).set({ revokedAt: Date.now() }).where(and(eq(invites.id, c.req.param("id")), isNull(invites.revokedAt))).run();
+    return c.body(null, 204);
+  });
+
+  app.get("/invites/:id/qr.svg", async (c) => {
+    const i = db.select().from(invites).where(eq(invites.id, c.req.param("id"))).get();
+    if (!i) return apiError(c, 404, "not_found", "邀请不存在");
+    const svg = await QRCode.toString(joinUrl(ctx, c, i.code), { type: "svg", margin: 1, errorCorrectionLevel: "M" });
+    return c.body(svg, 200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" });
+  });
+
+  /** public 模式下的免邀请二维码 */
+  app.get("/public-qr.svg", async (c) => {
+    const svg = await QRCode.toString(joinUrl(ctx, c, null), { type: "svg", margin: 1, errorCorrectionLevel: "M" });
+    return c.body(svg, 200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" });
+  });
+
+  // ───────────── 媒体库 ─────────────
+
+  const libraryDto = (l: NonNullable<ReturnType<typeof ctx.libraries.get>>) => ({
+    id: l.id,
+    path: l.path,
+    name: l.name,
+    depth: l.depth,
+    fromEnv: l.fromEnv,
+    enabled: l.enabled,
+    // 数据库里是 scanning 但其实没在扫：上次扫描被进程退出打断了
+    status: ctx.libraries.isScanning(l.id) ? "scanning" : l.status === "scanning" ? "idle" : l.status,
+    statusMessage: l.statusMessage,
+    progress: ctx.libraries.progressOf(l.id),
+    watch: ctx.libraries.watchState(l.id),
+    lastScanAt: l.lastScanAt == null ? null : new Date(l.lastScanAt).toISOString(),
+    lastScan: l.lastScan,
+    ...ctx.libraries.counts(l.id),
+  });
+
+  app.get("/libraries", (c) => c.json({ items: ctx.libraries.list().map(libraryDto) }));
+
+  app.post("/libraries", async (c) => {
+    const body = await c.req.json<{ path?: string; name?: string; depth?: number }>().catch(() => ({}) as never);
+    if (!body?.path) return apiError(c, 400, "invalid_request", "缺少目录");
+    const result = ctx.libraries.add({ path: body.path, name: body.name, depth: body.depth });
+    if (typeof result === "string") return apiError(c, 400, "invalid_request", result);
+    ctx.libraries.scan(result.id).catch(() => {});
+    return c.json(libraryDto(ctx.libraries.get(result.id)!), 201);
+  });
+
+  app.patch("/libraries/:id", async (c) => {
+    const lib = ctx.libraries.get(c.req.param("id"));
+    if (!lib) return apiError(c, 404, "not_found", "媒体库不存在");
+    const body = await c.req.json<{ name?: string; depth?: number; enabled?: boolean }>();
+    const result = ctx.libraries.update(lib.id, body);
+    if (typeof result === "string") return apiError(c, 400, "invalid_request", result);
+    // 层级变了、重新启用：重新扫描
+    if ((body.depth !== undefined && body.depth !== lib.depth) || (body.enabled && !lib.enabled)) ctx.libraries.scan(lib.id).catch(() => {});
+    return c.json(libraryDto(result));
+  });
+
+  app.delete("/libraries/:id", (c) => {
+    const err = ctx.libraries.remove(c.req.param("id"));
+    if (err) return apiError(c, err === "媒体库不存在" ? 404 : 409, "invalid_request", err);
+    return c.body(null, 204);
+  });
+
+  /** 目录选择器：列出某个目录下的子目录（不列文件，不跟隐藏目录和 NAS 系统目录） */
+  app.get("/fs", async (c) => {
+    const path = resolve(c.req.query("path") || "/");
+    try {
+      const items = await readdir(path, { withFileTypes: true });
+      const dirs = items
+        .filter((d) => d.isDirectory() && !isIgnored(d.name))
+        .map((d) => ({ name: d.name, path: join(path, d.name) }))
+        .sort((a, b) => a.name.localeCompare(b.name, "zh-Hans", { numeric: true }));
+      return c.json({ path, parent: path === "/" ? null : resolve(path, ".."), dirs });
+    } catch {
+      return apiError(c, 400, "invalid_request", "无法读取这个目录");
+    }
+  });
+
+  /** 扫描。body：confirmDeletions（确认大量删除）、reprobe（重新读元数据）；?wait=1 等扫描完成再返回 */
+  app.post("/libraries/:id/scan", async (c) => {
+    const lib = ctx.libraries.get(c.req.param("id"));
+    if (!lib) return apiError(c, 404, "not_found", "媒体库不存在");
+    const body = await c.req.json<{ confirmDeletions?: boolean; reprobe?: boolean }>().catch(() => ({}) as never);
+    const run = ctx.libraries.scan(lib.id, { confirmDeletions: body?.confirmDeletions === true, reprobe: body?.reprobe === true });
+    if (c.req.query("wait") === "1") return c.json({ result: await run, library: libraryDto(ctx.libraries.get(lib.id)!) });
+    run.catch(() => {});
+    return c.json({ library: libraryDto(ctx.libraries.get(lib.id)!) }, 202);
+  });
+
+  // ───────────── 设备 ─────────────
+
+  app.get("/devices", (c) => {
+    const rows = db.select().from(devices).orderBy(asc(devices.revokedAt), desc(devices.lastSeenAt)).all();
+    const iso = (ms: number | null) => (ms == null ? null : new Date(ms).toISOString());
+    return c.json({
+      items: rows.map((d) => ({
+        id: d.id,
+        name: d.name,
+        inviteId: d.inviteId,
+        createdAt: iso(d.createdAt),
+        lastSeenAt: iso(d.lastSeenAt),
+        revokedAt: iso(d.revokedAt),
+      })),
+    });
+  });
+
+  app.delete("/devices/:id", (c) => {
+    db.update(devices).set({ revokedAt: Date.now() }).where(and(eq(devices.id, c.req.param("id")), isNull(devices.revokedAt))).run();
+    return c.body(null, 204);
+  });
+
+  return app;
+}
+
+function validateWork(body: WorkInput, creating: boolean): string | null {
+  if (creating || body.title !== undefined) {
+    if (typeof body.title !== "string" || !body.title.trim()) return "标题不能为空";
+  }
+  if (body.kind !== undefined && !(WORK_KINDS as readonly string[]).includes(body.kind)) return "未知作品类型";
+  if (body.tags !== undefined && (!Array.isArray(body.tags) || body.tags.some((t) => typeof t !== "string"))) return "tags 需为字符串数组";
+  if (body.seriesName !== undefined && body.seriesName !== null && typeof body.seriesName !== "string") return "seriesName 需为字符串";
+  if (body.seriesIndex !== undefined && body.seriesIndex !== null && (typeof body.seriesIndex !== "number" || !Number.isFinite(body.seriesIndex))) {
+    return "seriesIndex 需为数字";
+  }
+  return null;
+}
+
+/** 先写临时文件再原子改名，避免中断的上传留下半个文件被当成资源 */
+async function writeBody(c: Context, path: string): Promise<number> {
+  const tmp = `${path}.uploading`;
+  try {
+    const size = await Bun.write(tmp, new Response(c.req.raw.body));
+    await rename(tmp, path);
+    return size;
+  } catch (err) {
+    // 中断、磁盘写满：别留下半个临时文件
+    await rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+/** 加入链接：每个地址一个 url 参数，外网在前（老客户端只用第一个） */
+export function joinUrl(ctx: AppContext, c: Context, code: string | null): string {
+  const params = new URLSearchParams();
+  for (const a of getAddresses(ctx, c.req.url)) params.append("url", a.url);
+  params.set("sid", ctx.serverId);
+  if (code) params.set("code", code);
+  return `tingvia://join?${params}`;
+}

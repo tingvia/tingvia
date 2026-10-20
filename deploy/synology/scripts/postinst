@@ -1,0 +1,18 @@
+#!/bin/sh
+# 安装向导填的值写进配置文件（升级时已有配置不覆盖）。向导的变量由 DSM 以环境变量传进来。
+VAR_DIR="${SYNOPKG_PKGVAR:-/var/packages/tingvia/var}"
+ENV_FILE="$VAR_DIR/env"
+mkdir -p "$VAR_DIR"
+if [ ! -f "$ENV_FILE" ]; then
+  umask 077
+  {
+    echo "# Tingvia 配置（改完在套件中心停止再启动）。说明见 https://github.com/tingvia/tingvia/blob/main/server/README.md"
+    echo "PORT='${wizard_port:-8080}'"
+    # 媒体目录，分号分隔，如 /volume1/有声书;/volume1/课程。要先在「控制面板 → 共享文件夹 → 权限 → 系统内部用户」给 tingvia 只读权限
+    echo "TINGVIA_LIBRARIES='${wizard_libraries}'"
+    # 只在第一次启动时生效，之后在管理后台修改
+    echo "TINGVIA_ADMIN_PASSWORD='${wizard_admin_password}'"
+    echo "# TINGVIA_PUBLIC_URL='https://audio.example.com'"
+  } >"$ENV_FILE"
+fi
+exit 0

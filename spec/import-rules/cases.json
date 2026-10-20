@@ -1,0 +1,382 @@
+{
+  "$comment": "导入规则的共享用例：ios/TingviaKit 的 swift test 和 server 的 bun test 都跑这一份。改规则先改这里。格式见 README.md。",
+  "naturalOrder": [
+    {
+      "name": "数字按数值；数值相同时位数少的在前",
+      "input": ["10.mp3", "2.mp3", "1.mp3", "Chapter 10.mp3", "Chapter 9.mp3", "002.mp3"],
+      "expect": ["1.mp3", "2.mp3", "002.mp3", "10.mp3", "Chapter 9.mp3", "Chapter 10.mp3"]
+    },
+    {
+      "name": "「第」后面的中文数字按数值",
+      "input": ["第十章.mp3", "第二章.mp3", "第一百零五章.mp3", "第十一章.mp3", "第3章.mp3", "第一章.mp3"],
+      "expect": ["第一章.mp3", "第二章.mp3", "第3章.mp3", "第十章.mp3", "第十一章.mp3", "第一百零五章.mp3"]
+    },
+    {
+      "name": "子目录逐级比较",
+      "input": ["CD10/01.mp3", "CD2/02.mp3", "CD2/01.mp3", "CD1/10.mp3", "CD1/9.mp3"],
+      "expect": ["CD1/9.mp3", "CD1/10.mp3", "CD2/01.mp3", "CD2/02.mp3", "CD10/01.mp3"]
+    },
+    {
+      "name": "中文数字的子目录",
+      "input": ["第十卷/01.mp3", "第二卷/02.mp3", "第二卷/01.mp3", "第一卷/01.mp3"],
+      "expect": ["第一卷/01.mp3", "第二卷/01.mp3", "第二卷/02.mp3", "第十卷/01.mp3"]
+    },
+    {
+      "name": "不区分大小写；只差大小写时小写在前",
+      "input": ["b.mp3", "Lesson 1.mp3", "A.mp3", "lesson 1.mp3"],
+      "expect": ["A.mp3", "b.mp3", "lesson 1.mp3", "Lesson 1.mp3"]
+    },
+    {
+      "name": "逐级比较：目录名是文件名的前缀时目录在前",
+      "input": ["01.mp3", "02.mp3", "01/a.mp3"],
+      "expect": ["01/a.mp3", "01.mp3", "02.mp3"]
+    }
+  ],
+  "chineseNumber": {
+    "十二": 12,
+    "二十": 20,
+    "一百零五": 105,
+    "二〇三": 203,
+    "两千零一": 2001,
+    "十": 10
+  },
+  "plans": [
+    {
+      "name": "文件夹即作品，文件按自然排序成集",
+      "input": { "name": "三体", "isFolder": true, "files": ["10 结局.mp3", "2 中段.mp3", "1 开始.mp3"] },
+      "expect": {
+        "title": "三体", "kind": "audiobook", "coverPath": null,
+        "episodes": [
+          { "key": "1 开始", "title": "1 开始", "assets": [["1 开始.mp3", "primary", "audio", "main"]] },
+          { "key": "2 中段", "title": "2 中段", "assets": [["2 中段.mp3", "primary", "audio", "main"]] },
+          { "key": "10 结局", "title": "10 结局", "assets": [["10 结局.mp3", "primary", "audio", "main"]] }
+        ]
+      }
+    },
+    {
+      "name": "同名音视频合并为一集：视频主、音频变体、同一时间轴；同名文档是附件",
+      "input": { "name": "课程", "isFolder": true, "files": ["Lesson 2.mp4", "lesson 1.M4A", "Lesson 1.mp4", "Lesson 1.pdf", "Lesson 1.epub"] },
+      "expect": {
+        "title": "课程", "kind": "course", "coverPath": null,
+        "episodes": [
+          {
+            "key": "lesson 1", "title": "Lesson 1",
+            "assets": [
+              ["Lesson 1.mp4", "primary", "video", "main"],
+              ["lesson 1.M4A", "variant", "audio", "main"],
+              ["Lesson 1.epub", "attachment", "epub", null],
+              ["Lesson 1.pdf", "attachment", "pdf", null]
+            ]
+          },
+          { "key": "lesson 2", "title": "Lesson 2", "assets": [["Lesson 2.mp4", "primary", "video", "main"]] }
+        ]
+      }
+    },
+    {
+      "name": "不同子目录下的同名文件不合并，重名的标题带上目录",
+      "input": { "name": "书", "isFolder": true, "files": ["CD2/01.mp3", "CD1/01.mp3", "CD1/02.mp3"] },
+      "expect": {
+        "title": "书", "kind": "audiobook", "coverPath": null,
+        "episodes": [
+          { "key": "cd1/01", "title": "CD1 / 01", "assets": [["CD1/01.mp3", "primary", "audio", "main"]] },
+          { "key": "cd1/02", "title": "02", "assets": [["CD1/02.mp3", "primary", "audio", "main"]] },
+          { "key": "cd2/01", "title": "CD2 / 01", "assets": [["CD2/01.mp3", "primary", "audio", "main"]] }
+        ]
+      }
+    },
+    {
+      "name": "没有同名音视频的文档单独成集，第一份文档为主资源",
+      "input": { "name": "讲座", "isFolder": true, "files": ["01.mp3", "讲义.pdf", "02.mp3"] },
+      "expect": {
+        "title": "讲座", "kind": "audiobook", "coverPath": null,
+        "episodes": [
+          { "key": "01", "title": "01", "assets": [["01.mp3", "primary", "audio", "main"]] },
+          { "key": "02", "title": "02", "assets": [["02.mp3", "primary", "audio", "main"]] },
+          { "key": "讲义", "title": "讲义", "assets": [["讲义.pdf", "primary", "pdf", null]] }
+        ]
+      }
+    },
+    {
+      "name": "同名的 PDF 和 EPUB：第一份为主资源，其余为附件",
+      "input": { "name": "资料", "isFolder": true, "files": ["b.epub", "a.pdf", "a.epub"] },
+      "expect": {
+        "title": "资料", "kind": "ebook", "coverPath": null,
+        "episodes": [
+          { "key": "a", "title": "a", "assets": [["a.epub", "primary", "epub", null], ["a.pdf", "attachment", "pdf", null]] },
+          { "key": "b", "title": "b", "assets": [["b.epub", "primary", "epub", null]] }
+        ]
+      }
+    },
+    {
+      "name": "只有视频是剧集",
+      "input": { "name": "剧", "isFolder": true, "files": ["E02.m4v", "E01.mov"] },
+      "expect": {
+        "title": "剧", "kind": "series", "coverPath": null,
+        "episodes": [
+          { "key": "e01", "title": "E01", "assets": [["E01.mov", "primary", "video", "main"]] },
+          { "key": "e02", "title": "E02", "assets": [["E02.m4v", "primary", "video", "main"]] }
+        ]
+      }
+    },
+    {
+      "name": "封面：根目录的 cover 优先于 folder",
+      "input": { "name": "书", "isFolder": true, "files": ["01.mp3", "folder.jpg", "cover.jpg"] },
+      "expect": { "title": "书", "kind": "audiobook", "coverPath": "cover.jpg", "files": ["01.mp3", "cover.jpg"] }
+    },
+    {
+      "name": "封面：不区分大小写，jpg 优先于 jpeg 优先于 png",
+      "input": { "name": "书", "isFolder": true, "files": ["01.mp3", "cover.png", "COVER.jpeg"] },
+      "expect": { "title": "书", "kind": "audiobook", "coverPath": "COVER.jpeg" }
+    },
+    {
+      "name": "封面：只有 folder 也行",
+      "input": { "name": "书", "isFolder": true, "files": ["01.mp3", "Folder.PNG"] },
+      "expect": { "title": "书", "kind": "audiobook", "coverPath": "Folder.PNG" }
+    },
+    {
+      "name": "子目录里的、名字不对的图片都不是封面，也不成集",
+      "input": { "name": "书", "isFolder": true, "files": ["01.mp3", "CD1/cover.jpg", "back.jpg"] },
+      "expect": {
+        "title": "书", "kind": "audiobook", "coverPath": null, "files": ["01.mp3"],
+        "episodes": [{ "key": "01", "title": "01", "assets": [["01.mp3", "primary", "audio", "main"]] }]
+      }
+    },
+    {
+      "name": "忽略隐藏文件、压缩包残留、不认识的格式",
+      "input": { "name": "书", "isFolder": true, "files": [".DS_Store", "__MACOSX/._01.mp3", ".hidden.mp3", "notes.txt", "01.mp3", "sub/.trash/02.mp3", "x.ogg"] },
+      "expect": { "title": "书", "kind": "audiobook", "coverPath": null, "files": ["01.mp3"] }
+    },
+    {
+      "name": "忽略 NAS 的系统目录（群晖、威联通、Windows）",
+      "input": {
+        "name": "书", "isFolder": true,
+        "files": ["01.mp3", "@eaDir/01.mp3/SYNOPHOTO_THUMB_M.jpg", "@eaDir/02.mp3", "#recycle/03.mp3", "#snapshot/GMT+08_2026/01.mp3", ".@__thumb/cover.jpg", "@Recycle/04.mp3", "$RECYCLE.BIN/05.mp3", "System Volume Information/06.mp3", "lost+found/07.mp3", "CD1/@eaDir/cover.jpg", "CD1/08.mp3"]
+      },
+      "expect": { "title": "书", "kind": "audiobook", "coverPath": null, "files": ["01.mp3", "CD1/08.mp3"] }
+    },
+    {
+      "name": "只有图片、不认识的文件：没有作品",
+      "input": { "name": "空", "isFolder": true, "files": [".DS_Store", "readme.txt", "cover.jpg"] },
+      "expect": null
+    },
+    {
+      "name": "空文件夹：没有作品",
+      "input": { "name": "空", "isFolder": true, "files": [] },
+      "expect": null
+    },
+    {
+      "name": "只去掉认识的扩展名",
+      "input": { "name": "书", "isFolder": true, "files": ["第2章 Vol.2.m4a", "第1.5章.mp3"] },
+      "expect": {
+        "title": "书", "kind": "audiobook", "coverPath": null,
+        "episodes": [
+          { "key": "第1.5章", "title": "第1.5章", "assets": [["第1.5章.mp3", "primary", "audio", "main"]] },
+          { "key": "第2章 vol.2", "title": "第2章 Vol.2", "assets": [["第2章 Vol.2.m4a", "primary", "audio", "main"]] }
+        ]
+      }
+    },
+    {
+      "name": "单个文件是一部单集作品，标题去掉扩展名",
+      "input": { "name": "三体.m4b", "isFolder": false, "files": ["三体.m4b"] },
+      "expect": {
+        "title": "三体", "kind": "audiobook", "coverPath": null,
+        "episodes": [{ "key": "三体", "title": "三体", "assets": [["三体.m4b", "primary", "audio", "main"]] }]
+      }
+    },
+    {
+      "name": "单个 PDF 是电子书",
+      "input": { "name": "论文.pdf", "isFolder": false, "files": ["论文.pdf"] },
+      "expect": {
+        "title": "论文", "kind": "ebook", "coverPath": null,
+        "episodes": [{ "key": "论文", "title": "论文", "assets": [["论文.pdf", "primary", "pdf", null]] }]
+      }
+    },
+    {
+      "name": "单个图片文件不是作品（单文件不找封面）",
+      "input": { "name": "cover.jpg", "isFolder": false, "files": ["cover.jpg"] },
+      "expect": null
+    },
+    {
+      "name": "元数据：每集都有且各不相同的标题时用作集名；作者取第一个；时长、章节来自各自文件；内嵌封面取第一个",
+      "input": {
+        "name": "文件夹名", "isFolder": true, "files": ["01.mp3", "02.mp4", "02.m4a"],
+        "metadata": {
+          "01.mp3": { "duration": 60, "title": "开篇", "chapters": [{ "title": "序", "start": 0, "end": 10 }, { "title": "正文", "start": 10, "end": 60 }] },
+          "02.mp4": { "duration": 120, "title": "第二回", "author": "作者乙", "artwork": true },
+          "02.m4a": { "duration": 119, "title": "第二回（音频）", "author": "作者丙" }
+        }
+      },
+      "expect": {
+        "title": "文件夹名", "kind": "series", "coverPath": null, "author": "作者乙", "embeddedCover": "02.mp4",
+        "episodes": [
+          {
+            "key": "01", "title": "开篇", "duration": 60,
+            "assets": [["01.mp3", "primary", "audio", "main"]],
+            "chapters": { "01.mp3": [{ "title": "序", "start": 0, "end": 10 }, { "title": "正文", "start": 10, "end": 60 }] }
+          },
+          {
+            "key": "02", "title": "第二回", "duration": 120,
+            "assets": [["02.mp4", "primary", "video", "main"], ["02.m4a", "variant", "audio", "main"]],
+            "assetDurations": [120, 119]
+          }
+        ]
+      }
+    },
+    {
+      "name": "元数据：每个文件的标题都是书名时不当集名",
+      "input": {
+        "name": "书", "isFolder": true, "files": ["01.mp3", "02.mp3"],
+        "metadata": { "01.mp3": { "title": "书名" }, "02.mp3": { "title": "书名" } }
+      },
+      "expect": {
+        "title": "书", "kind": "audiobook", "coverPath": null,
+        "episodes": [
+          { "key": "01", "title": "01", "assets": [["01.mp3", "primary", "audio", "main"]] },
+          { "key": "02", "title": "02", "assets": [["02.mp3", "primary", "audio", "main"]] }
+        ]
+      }
+    },
+    {
+      "name": "元数据：有的集没有标题时都用文件名",
+      "input": {
+        "name": "书", "isFolder": true, "files": ["01.mp3", "02.mp3"],
+        "metadata": { "01.mp3": { "title": "开篇" } }
+      },
+      "expect": {
+        "title": "书", "kind": "audiobook", "coverPath": null,
+        "episodes": [
+          { "key": "01", "title": "01", "assets": [["01.mp3", "primary", "audio", "main"]] },
+          { "key": "02", "title": "02", "assets": [["02.mp3", "primary", "audio", "main"]] }
+        ]
+      }
+    },
+    {
+      "name": "元数据：只有一集时不用内嵌标题当集名",
+      "input": {
+        "name": "书", "isFolder": true, "files": ["01.mp3"],
+        "metadata": { "01.mp3": { "title": "开篇" } }
+      },
+      "expect": {
+        "title": "书", "kind": "audiobook", "coverPath": null,
+        "episodes": [{ "key": "01", "title": "01", "assets": [["01.mp3", "primary", "audio", "main"]] }]
+      }
+    },
+    {
+      "name": "元数据：有封面图时不用内嵌封面",
+      "input": {
+        "name": "书", "isFolder": true, "files": ["01.mp3", "cover.jpg"],
+        "metadata": { "01.mp3": { "artwork": true } }
+      },
+      "expect": { "title": "书", "kind": "audiobook", "coverPath": "cover.jpg", "embeddedCover": null }
+    },
+    {
+      "name": "元数据：单文件作品的标题优先用内嵌标题（去空白）",
+      "input": {
+        "name": "track01.m4b", "isFolder": false, "files": ["track01.m4b"],
+        "metadata": { "track01.m4b": { "title": "  三体  ", "author": "刘慈欣", "album": "地球往事" } }
+      },
+      "expect": {
+        "title": "三体", "kind": "audiobook", "coverPath": null, "author": "刘慈欣",
+        "episodes": [{ "key": "track01", "title": "三体", "assets": [["track01.m4b", "primary", "audio", "main"]] }]
+      }
+    },
+    {
+      "name": "元数据：单文件作品没有标题时用专辑名",
+      "input": {
+        "name": "track01.m4b", "isFolder": false, "files": ["track01.m4b"],
+        "metadata": { "track01.m4b": { "album": "地球往事" } }
+      },
+      "expect": {
+        "title": "地球往事", "kind": "audiobook", "coverPath": null,
+        "episodes": [{ "key": "track01", "title": "地球往事", "assets": [["track01.m4b", "primary", "audio", "main"]] }]
+      }
+    },
+    {
+      "name": "元数据：单文件作品的标题是空白时用文件名",
+      "input": {
+        "name": "track01.m4b", "isFolder": false, "files": ["track01.m4b"],
+        "metadata": { "track01.m4b": { "title": " " } }
+      },
+      "expect": { "title": "track01", "kind": "audiobook", "coverPath": null }
+    }
+  ],
+  "volume": [
+    {
+      "name": "数字开头加分隔符（- . _ 、 空格）；番外可以是 1.5 这样的小数",
+      "input": ["01 - 三体", "2. 黑暗森林", "03_死神永生", "4、球状闪电", "5 超新星纪元", "1.5 番外"],
+      "expect": [{"index": 1, "title": "三体"}, {"index": 2, "title": "黑暗森林"}, {"index": 3, "title": "死神永生"}, {"index": 4, "title": "球状闪电"}, {"index": 5, "title": "超新星纪元"}, {"index": 1.5, "title": "番外"}]
+    },
+    {
+      "name": "第 N 部 / 册 / 季 / 辑",
+      "input": ["第二部 黑暗森林", "第三部：死神永生", "第1册 开端", "第十二季·终章", "第3辑-合集"],
+      "expect": [{"index": 2, "title": "黑暗森林"}, {"index": 3, "title": "死神永生"}, {"index": 1, "title": "开端"}, {"index": 12, "title": "终章"}, {"index": 3, "title": "合集"}]
+    },
+    {
+      "name": "「卷」多半是一本书里的分卷，不算系列的一卷",
+      "input": ["第三卷：死神永生", "第一卷 雨夜", "卷三 死神永生", "卷 2 - 黑暗森林"],
+      "expect": [null, null, null, null]
+    },
+    {
+      "name": "英文 Book / Vol / Volume（不区分大小写）",
+      "input": ["Book 1 - The Fellowship", "vol.2 The Two Towers", "Volume 3: The Return"],
+      "expect": [{"index": 1, "title": "The Fellowship"}, {"index": 2, "title": "The Two Towers"}, {"index": 3, "title": "The Return"}]
+    },
+    {
+      "name": "只有序号没有书名的不算卷（多半是分碟）",
+      "input": ["01", "第一部", "CD1", "Disc 2", "Part 1 - 上", "卷三"],
+      "expect": [null, null, null, null, null, null]
+    },
+    {
+      "name": "数字后面没有分隔符、或超过 3 位的不算",
+      "input": ["2001太空漫游", "100个故事", "1984 一九八四", "三体"],
+      "expect": [null, null, null, null]
+    }
+  ],
+  "series": [
+    {
+      "name": "子文件夹都带卷号和书名：是一个系列，按卷号排",
+      "input": ["3. 死神永生/01.mp3", "1. 三体/01.mp3", "1. 三体/02.mp3", "2. 黑暗森林/01.mp3", "cover.jpg"],
+      "expect": [{"folder": "1. 三体", "index": 1, "title": "三体"}, {"folder": "2. 黑暗森林", "index": 2, "title": "黑暗森林"}, {"folder": "3. 死神永生", "index": 3, "title": "死神永生"}]
+    },
+    {
+      "name": "中文卷名，忽略隐藏文件和系统目录",
+      "input": ["第一部 地球往事/a.m4b", "第二部 黑暗森林/b.m4b", ".DS_Store", "@eaDir/x.mp3"],
+      "expect": [{"folder": "第一部 地球往事", "index": 1, "title": "地球往事"}, {"folder": "第二部 黑暗森林", "index": 2, "title": "黑暗森林"}]
+    },
+    {
+      "name": "分碟的子文件夹不是系列",
+      "input": ["CD1/01.mp3", "CD2/01.mp3"],
+      "expect": null
+    },
+    {
+      "name": "按「第 N 卷」分的一本书不是系列",
+      "input": ["第一卷 潜龙/001.mp3", "第一卷 潜龙/002.mp3", "第二卷 出渊/003.mp3"],
+      "expect": null
+    },
+    {
+      "name": "只有一卷不算系列",
+      "input": ["1. 三体/01.mp3", "cover.jpg"],
+      "expect": null
+    },
+    {
+      "name": "根目录有音视频或文档就不是系列",
+      "input": ["1. 三体/01.mp3", "2. 黑暗森林/01.mp3", "序章.mp3"],
+      "expect": null
+    },
+    {
+      "name": "有一个子文件夹不带卷号就不是系列",
+      "input": ["1. 三体/01.mp3", "2. 黑暗森林/01.mp3", "番外/01.mp3"],
+      "expect": null
+    },
+    {
+      "name": "子文件夹里没有认识的文件就不算这一卷",
+      "input": ["1. 三体/01.mp3", "2. 黑暗森林/01.mp3", "3. 死神永生/notes.txt"],
+      "expect": [{"folder": "1. 三体", "index": 1, "title": "三体"}, {"folder": "2. 黑暗森林", "index": 2, "title": "黑暗森林"}]
+    },
+    {
+      "name": "卷号相同时按文件夹名自然排序",
+      "input": ["1. 下/a.mp3", "1. 上/a.mp3"],
+      "expect": [{"folder": "1. 上", "index": 1, "title": "上"}, {"folder": "1. 下", "index": 1, "title": "下"}]
+    }
+  ]
+}

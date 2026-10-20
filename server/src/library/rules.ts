@@ -1,0 +1,360 @@
+import type { Chapter } from "../db/schema";
+import type { MediaType } from "../media/probe";
+
+/**
+ * 导入规则：客户端 LocalImportRules（ios/TingviaKit/Local/LocalImportRules.swift）的 TS 移植。
+ * 都是纯函数；两边共用 spec/import-rules 里的常量和用例，改规则先改用例。
+ *
+ * - 文件夹 = 一部作品，单个文件 = 一部单集作品
+ * - 文件按自然排序成集（2 在 10 前面，「第二章」在「第十章」前面）
+ * - 去掉扩展名后同名的音频和视频合并为同一集，共用时间轴（视频为主资源，音频为变体）
+ * - 同名 PDF / EPUB 是该集附件；没有同名音视频的文档单独成集
+ * - 文件夹根目录的 cover / folder 图片是封面
+ * - 隐藏文件、NAS 系统目录、不认识的格式忽略
+ * - 子文件夹都带卷号和书名（1. 三体、第二部 黑暗森林）的文件夹是系列，每个子文件夹一部作品
+ *
+ * id 不在这里：服务端扫描用映射表保持 id 稳定（认领顺序：inode + 大小 → 大小 + mtime → 大小 + 文件名，见 scanner.ts）。
+ */
+
+export const AUDIO_EXTENSIONS = new Set(["mp3", "m4a", "m4b", "aac", "wav", "aif", "aiff", "aifc", "caf", "flac"]);
+export const VIDEO_EXTENSIONS = new Set(["mp4", "m4v", "mov"]);
+export const DOCUMENT_EXTENSIONS = new Set(["pdf", "epub"]);
+export const IMAGE_EXTENSIONS = ["jpg", "jpeg", "png"];
+export const COVER_NAMES = ["cover", "folder"];
+/** 与上传时的自动推断一致：同一集的音视频都在 "main" 时间轴上 */
+export const TIMELINE_GROUP = "main";
+/** 任意层级都跳过的目录名（小写比较）：压缩包残留、NAS / Windows 的系统目录 */
+export const IGNORED_NAMES = new Set([
+  "__macosx", "@eadir", "#recycle", "#snapshot", "@recycle", "$recycle.bin", "system volume information", "lost+found",
+]);
+
+export type RuleFile = { path: string; size: number };
+
+export type MediaMetadata = {
+  duration?: number | null;
+  title?: string | null;
+  author?: string | null;
+  album?: string | null;
+  chapters?: Chapter[];
+  artwork?: Uint8Array | null;
+};
+
+export type PlanAsset = {
+  path: string;
+  size: number;
+  role: "primary" | "variant" | "attachment";
+  mediaType: MediaType;
+  timelineGroup: string | null;
+  duration: number | null;
+  chapters: Chapter[] | null;
+};
+
+export type PlanEpisode = {
+  /** 合并键：去掉扩展名的相对路径（小写） */
+  key: string;
+  title: string;
+  duration: number | null;
+  assets: PlanAsset[];
+};
+
+export type ImportPlan = {
+  title: string;
+  author: string | null;
+  kind: "audiobook" | "series" | "course" | "ebook";
+  /** 文件夹里的封面图（相对路径） */
+  coverPath: string | null;
+  /** 没有封面图时，取第一个带内嵌封面的音视频 */
+  embeddedCover: Uint8Array | null;
+  episodes: PlanEpisode[];
+};
+
+const isPlayable = (t: MediaType) => t === "audio" || t === "video";
+
+function extension(path: string): string {
+  const last = path.slice(path.lastIndexOf("/") + 1);
+  const dot = last.lastIndexOf(".");
+  return dot > 0 ? last.slice(dot + 1) : "";
+}
+
+export function mediaType(path: string): MediaType | null {
+  const ext = extension(path).toLowerCase();
+  if (AUDIO_EXTENSIONS.has(ext)) return "audio";
+  if (VIDEO_EXTENSIONS.has(ext)) return "video";
+  if (ext === "pdf") return "pdf";
+  if (ext === "epub") return "epub";
+  if (IMAGE_EXTENSIONS.includes(ext)) return "image";
+  return null;
+}
+
+/** 是否跳过：隐藏文件（含威联通的 .@__thumb）、IGNORED_NAMES 里的目录 */
+export function isIgnored(path: string): boolean {
+  return path.split("/").some((c) => c.startsWith(".") || IGNORED_NAMES.has(c.toLowerCase()));
+}
+
+/** 只去掉认识的扩展名，避免「第1.5章」被截断 */
+export function deletingExtension(path: string): string {
+  const ext = extension(path);
+  return ext && mediaType(path) != null ? path.slice(0, -(ext.length + 1)) : path;
+}
+
+const trimmedNonEmpty = (s: string | null | undefined) => {
+  const t = s?.trim();
+  return t ? t : null;
+};
+
+const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+// ───────────── 自然排序 ─────────────
+
+// 和 Swift 的 localizedStandardCompare 对齐：数字按数值、不区分大小写，只差大小写 / 重音时再按它们排（小写在前）
+const collator = new Intl.Collator("zh-Hans", { numeric: true, sensitivity: "variant" });
+
+/** 数值相同、位数不同时（2 和 002），位数少的在前 */
+function compareDigitRuns(a: string, b: string): number {
+  const ra = a.match(/\d+/g) ?? [];
+  const rb = b.match(/\d+/g) ?? [];
+  for (let i = 0; i < Math.min(ra.length, rb.length); i++) {
+    if (ra[i]!.length !== rb[i]!.length) return ra[i]!.length - rb[i]!.length;
+  }
+  return 0;
+}
+
+function compareComponent(a: string, b: string): number {
+  return collator.compare(a, b) || compareDigitRuns(a, b);
+}
+
+/** 自然排序：逐级比较路径；数字按数值，「第十二章」按 12。可直接给 Array.sort 用 */
+export function naturalCompare(a: string, b: string): number {
+  const ca = a.split("/").map(sortKey);
+  const cb = b.split("/").map(sortKey);
+  for (let i = 0; i < Math.min(ca.length, cb.length); i++) {
+    const r = compareComponent(ca[i]!, cb[i]!);
+    if (r !== 0) return r;
+  }
+  if (ca.length !== cb.length) return ca.length - cb.length;
+  return byCodeUnit(a, b);
+}
+
+const CHINESE_DIGITS: Record<string, number> = {
+  零: 0, "〇": 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
+};
+const CHINESE_UNITS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 };
+
+/** 把「第」后面的中文数字换成阿拉伯数字，只用于排序 */
+export function sortKey(s: string): string {
+  return s.replace(/第([零〇一二两三四五六七八九十百千]+)/g, (m, run: string) => {
+    const n = chineseNumber(run);
+    return n == null ? m : `第${n}`;
+  });
+}
+
+/** 「十二」→ 12，「一百零五」→ 105，「二〇三」→ 203 */
+export function chineseNumber(s: string): number | null {
+  if (!s) return null;
+  const chars = [...s];
+  // 没有单位时逐位读：二〇三
+  if (!chars.some((c) => c in CHINESE_UNITS)) {
+    return chars.reduce((n, c) => n * 10 + (CHINESE_DIGITS[c] ?? 0), 0);
+  }
+  let total = 0;
+  let digit = 0;
+  for (const c of chars) {
+    if (c in CHINESE_DIGITS) digit = CHINESE_DIGITS[c]!;
+    else if (c in CHINESE_UNITS) {
+      total += (digit === 0 ? 1 : digit) * CHINESE_UNITS[c]!;
+      digit = 0;
+    }
+  }
+  return total + digit;
+}
+
+// ───────────── 系列 / 卷号 ─────────────
+
+const CN_NUM = "[零〇一二两三四五六七八九十百千]+";
+const SEP = "[\\s:：·\\-_.、]*";
+const VOLUME_PATTERNS = [
+  // 01 - 书名、2. 书名、03_书名、4、书名、5 书名：1～3 位数字 + 分隔符
+  /^(\d{1,3}(?:\.\d{1,2})?)(?:\s*[-._、:：]\s*|\s+)(.*)$/,
+  // 第二部 书名、第1册 书名、第十二季·书名。「卷」不算：多指一本书内部的分卷
+  new RegExp(`^第(\\d+|${CN_NUM})[部册季辑]${SEP}(.*)$`),
+  // Book 1 - 书名、Vol.2 书名、Volume 3: 书名
+  new RegExp(`^(?:volume|vol\\.?|book)\\s*(\\d+)${SEP}(.*)$`, "i"),
+];
+
+/** 文件夹名 → 卷号和书名。只有序号没有书名（01、第一部、CD1）的不算卷，返回 null */
+export function parseVolume(name: string): { index: number; title: string } | null {
+  const s = name.trim();
+  for (const re of VOLUME_PATTERNS) {
+    const m = s.match(re);
+    if (!m) continue;
+    const title = m[2]!.trim();
+    const index = /^\d+(\.\d+)?$/.test(m[1]!) ? Number(m[1]) : chineseNumber(m[1]!);
+    return title && index != null ? { index, title } : null;
+  }
+  return null;
+}
+
+/**
+ * 作品文件夹是不是系列：认识的文件全在第一层子文件夹里（根目录只允许图片、不认识的文件），
+ * 至少两个子文件夹里有认识的文件，而且这些子文件夹名都能解析出卷号和书名。
+ * @param files 相对作品文件夹的路径
+ * @returns 按卷号（相同时按文件夹名自然排序）排好的卷；不是系列时返回 null
+ */
+export function splitSeries(files: RuleFile[]): { folder: string; index: number; title: string }[] | null {
+  const folders = new Set<string>();
+  for (const f of files) {
+    if (isIgnored(f.path)) continue;
+    const t = mediaType(f.path);
+    if (t == null || t === "image") continue;
+    const slash = f.path.indexOf("/");
+    if (slash < 0) return null;
+    folders.add(f.path.slice(0, slash));
+  }
+  if (folders.size < 2) return null;
+  const volumes: { folder: string; index: number; title: string }[] = [];
+  for (const folder of folders) {
+    const v = parseVolume(folder);
+    if (!v) return null;
+    volumes.push({ folder, ...v });
+  }
+  return volumes.sort((a, b) => a.index - b.index || naturalCompare(a.folder, b.folder));
+}
+
+// ───────────── 生成导入计划 ─────────────
+
+const groupKey = (path: string) => deletingExtension(path).toLowerCase();
+
+/**
+ * @param name 文件夹名，或单个文件的文件名
+ * @param files 文件清单（相对路径）
+ * @param isFolder 是文件夹还是单个文件
+ * @returns 没有可用文件时返回 null
+ */
+export function plan(name: string, files: RuleFile[], isFolder: boolean): ImportPlan | null {
+  const usable = files.filter((f) => !isIgnored(f.path) && mediaType(f.path) != null);
+
+  // 封面：根目录的 cover / folder 图片，cover 优先、jpg 优先
+  let coverPath: string | null = null;
+  if (isFolder) {
+    outer: for (const stem of COVER_NAMES) {
+      for (const ext of IMAGE_EXTENSIONS) {
+        const hit = usable.find((f) => !f.path.includes("/") && f.path.toLowerCase() === `${stem}.${ext}`);
+        if (hit) {
+          coverPath = hit.path;
+          break outer;
+        }
+      }
+    }
+  }
+
+  // 按去掉扩展名的路径分组
+  const groups = new Map<string, RuleFile[]>();
+  for (const f of usable) {
+    if (mediaType(f.path) === "image") continue;
+    const key = groupKey(f.path);
+    groups.set(key, [...(groups.get(key) ?? []), f]);
+  }
+  const keys = [...groups.keys()].sort(naturalCompare);
+  if (keys.length === 0) return null;
+
+  // 不同子目录下文件名相同（CD1/01、CD2/01）时，标题带上目录
+  const stems = keys.map((k) => deletingExtension([...groups.get(k)!].sort((a, b) => byCodeUnit(a.path, b.path))[0]!.path));
+  const shortTitles = stems.map((s) => s.slice(s.lastIndexOf("/") + 1));
+  const counts = new Map<string, number>();
+  for (const t of shortTitles) counts.set(t, (counts.get(t) ?? 0) + 1);
+
+  const asset = (f: RuleFile, role: PlanAsset["role"], timelineGroup: string | null): PlanAsset => ({
+    path: f.path,
+    size: f.size,
+    role,
+    mediaType: mediaType(f.path)!,
+    timelineGroup,
+    duration: null,
+    chapters: null,
+  });
+
+  const episodes: PlanEpisode[] = keys.map((key, i) => {
+    const group = groups.get(key)!;
+    // 视频为主资源（前台默认看视频），音频为变体（CarPlay / 锁屏优先）
+    const rank = (f: RuleFile) => (mediaType(f.path) === "video" ? 0 : 1);
+    const playable = group
+      .filter((f) => isPlayable(mediaType(f.path)!))
+      .sort((a, b) => rank(a) - rank(b) || byCodeUnit(a.path, b.path));
+    const docs = group.filter((f) => !isPlayable(mediaType(f.path)!)).sort((a, b) => byCodeUnit(a.path, b.path));
+    const assets = [
+      ...playable.map((f, j) => asset(f, j === 0 ? "primary" : "variant", TIMELINE_GROUP)),
+      // 只有文档的集：第一个文档是主资源
+      ...docs.map((f, j) => asset(f, playable.length === 0 && j === 0 ? "primary" : "attachment", null)),
+    ];
+    const title = counts.get(shortTitles[i]!)! > 1 ? stems[i]!.replaceAll("/", " / ") : shortTitles[i]!;
+    return { key, title, duration: null, assets };
+  });
+
+  const all = episodes.flatMap((e) => e.assets);
+  const hasVideo = all.some((a) => a.mediaType === "video");
+  const hasAudio = all.some((a) => a.mediaType === "audio");
+  const hasDocs = all.some((a) => !isPlayable(a.mediaType));
+  const kind = hasVideo ? (hasDocs ? "course" : "series") : hasAudio ? "audiobook" : "ebook";
+
+  const title = isFolder ? name : deletingExtension(name);
+  return { title: title || name, author: null, kind, coverPath, embeddedCover: null, episodes };
+}
+
+/** 需要的文件：所有资源 + 封面图 */
+export function planFiles(p: ImportPlan): string[] {
+  return [...p.episodes.flatMap((e) => e.assets.map((a) => a.path)), ...(p.coverPath ? [p.coverPath] : [])];
+}
+
+const playableOf = (e: PlanEpisode) => e.assets.filter((a) => isPlayable(a.mediaType));
+
+// ───────────── 合并元数据 ─────────────
+
+/**
+ * 把从文件读出的时长、标题、作者、章节、内嵌封面合进计划
+ * - 每个资源的时长和章节来自它自己；集时长取主资源
+ * - 单文件作品：标题优先用元数据里的标题 / 专辑名
+ * - 文件夹作品：标题用文件夹名；只有当每集都有标题且各不相同时才用元数据标题做集名
+ * - 作者：按集顺序第一个有作者的文件
+ */
+export function applying(metadata: Record<string, MediaMetadata>, input: ImportPlan, isFolder: boolean): ImportPlan {
+  const p: ImportPlan = structuredClone(input);
+  for (const e of p.episodes) {
+    for (const a of e.assets) {
+      const m = metadata[a.path];
+      if (!m) continue;
+      a.duration = m.duration ?? null;
+      a.chapters = m.chapters && m.chapters.length > 0 ? m.chapters : null;
+    }
+    e.duration = playableOf(e)[0]?.duration ?? null;
+  }
+
+  const primaryMeta = p.episodes.flatMap((e) => {
+    const first = playableOf(e)[0];
+    const m = first && metadata[first.path];
+    return m ? [m] : [];
+  });
+  p.author = primaryMeta.map((m) => trimmedNonEmpty(m.author)).find((a) => a != null) ?? null;
+  p.embeddedCover =
+    p.coverPath == null
+      ? (p.episodes.flatMap(playableOf).map((a) => metadata[a.path]?.artwork).find((art) => art != null) ?? null)
+      : null;
+
+  if (!isFolder) {
+    const m = primaryMeta[0];
+    const t = m && (trimmedNonEmpty(m.title) ?? trimmedNonEmpty(m.album));
+    if (t) {
+      p.title = t;
+      if (p.episodes.length === 1) p.episodes[0]!.title = t;
+    }
+  } else {
+    const titles = p.episodes.map((e) => {
+      const first = playableOf(e)[0];
+      return first ? trimmedNonEmpty(metadata[first.path]?.title) : null;
+    });
+    const present = titles.filter((t): t is string => t != null);
+    if (present.length === p.episodes.length && new Set(present).size === present.length && present.length > 1) {
+      p.episodes.forEach((e, i) => (e.title = present[i]!));
+    }
+  }
+  return p;
+}

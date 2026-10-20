@@ -1,0 +1,114 @@
+# Tingvia Server
+
+Tingvia 内容服务端：托管作品和文件，供 Tingvia App 连接。
+
+## 快速开始
+
+```bash
+# Docker
+docker build -t tingvia-server .
+docker run -d --name tingvia -p 8080:8080 -v ./data:/data -v /你的媒体目录:/media:ro \
+  -e TINGVIA_ADMIN_PASSWORD='换成你的密码' \
+  -e TINGVIA_PUBLIC_URL='https://audio.example.com' \
+  tingvia-server
+
+# 或本地运行（需要 Bun ≥ 1.4）
+bun install
+bun run dev
+```
+
+打开 `http://localhost:8080/admin/` 进入管理后台。如果没有设置 `TINGVIA_ADMIN_PASSWORD`，首次启动会在日志里打印一个随机初始密码。
+
+## 单文件二进制
+
+不想装 Bun / Docker 时（比如 NAS 的原生套件），可以用编译好的单个可执行文件，自带 SQLite、管理后台、数据库迁移和元数据读取：
+
+```bash
+scripts/build-server.sh                 # 输出到 server/dist/：linux-x64（baseline，不要求 AVX2）、linux-arm64、darwin-arm64
+TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia-server-0.9.0-linux-x64
+```
+
+- 每个约 90 MB（linux）/ 60 MB（macOS），gzip 后约三分之一；在 glibc 2.17 起的系统上都能运行。
+- 不支持 32 位 ARM / x86（Bun 没有这些目标）。
+- 不带 ffprobe：有就用（`PATH` 或 `TINGVIA_FFPROBE`），没有也能读时长、章节、内嵌封面。
+- 测试：`scripts/binary-smoke.sh`（本机运行 darwin 产物）、`scripts/binary-docker-smoke.sh`（在 debian:10 容器里以非 root 运行 linux-arm64 产物，媒体目录 `:ro`，检查扫描、监听、只读）。
+
+NAS（群晖 / 威联通套件、Unraid、TrueNAS、CasaOS、Umbrel、飞牛）的部署方式见 [`docs/deploy-nas.md`](../docs/deploy-nas.md)。
+
+## 环境变量
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `PORT` | `8080` | 监听端口 |
+| `TINGVIA_DATA_DIR` | `./data` | 数据库和媒体文件目录 |
+| `TINGVIA_ADMIN_PASSWORD` | 随机生成 | **仅首次启动**时生效，之后在后台修改 |
+| `TINGVIA_PUBLIC_URL` | 请求的 origin | 写进邀请二维码的对外地址；设置后后台不可改 |
+| `TINGVIA_SERVER_NAME` | `Tingvia` | **仅首次启动**时的服务器名称 |
+| `TINGVIA_LIBRARIES` | 无 | 媒体库目录，分号分隔（如 `/media/有声书;/media/课程`）。只读扫描，见下文 |
+| `TINGVIA_LAN_URL` | 无 | 局域网地址，分号分隔（如 `http://192.168.1.10:8080;http://nas.local:8080`）；设置后后台不可改。见「一个服务端多个地址」 |
+| `TINGVIA_SCAN_INTERVAL` | `1440` | 媒体库定时全量对账的间隔（分钟），`0` 关闭。遍历目录会唤醒休眠的硬盘，所以默认一天一次 |
+| `TINGVIA_WATCH` | 开 | `0` 关闭媒体库的文件系统监听（网络挂载收不到事件时没有用处） |
+| `TINGVIA_WATCH_DEBOUNCE_MS` | `10000` | 收到文件变化后等多久再扫描 |
+| `TINGVIA_TRUST_PROXY` | 关 | `1`：服务端在反向代理后面。限流按 `X-Forwarded-For` 的最后一跳算客户端 IP，`X-Forwarded-Proto: https` 时会话 Cookie 带 `Secure`。**不在代理后面时不要开**，否则任何人都能伪造 IP。见「从外网访问」 |
+| `TINGVIA_FFPROBE` | `PATH` 里的 `ffprobe` | 可选。内置的元数据读取（music-metadata）读不出时长 / 章节时用它补 |
+
+## 媒体库（只读扫描已有的媒体目录）
+
+把 NAS 上已有的文件夹直接变成作品，不用一个个上传。
+
+- **规则和 App 的「本机导入」一样**（共用 [`spec/import-rules`](../spec/import-rules) 的用例）：媒体库下每个一级文件夹是一部作品，里面的文件按自然排序成集（`第2章` 在 `第10章` 前）；去掉扩展名后同名的音频和视频合并为一集（视频主资源、音频变体，进度互通）；同名 PDF / EPUB 是附件；根目录的 `cover.jpg` / `folder.jpg` 是封面，没有就用内嵌封面；媒体库根目录下的单个文件各自是一部单集作品。忽略隐藏文件和群晖 / 威联通的系统目录（`@eaDir`、`#recycle`、`#snapshot`、`@Recycle` …）。
+- **作品层级**：默认 1。`作者/书名/` 这种结构用层级 2，上一级文件夹名在文件没有内嵌作者时当作者（后台媒体库页可改）。层级 3 是 `作者/系列/书名/`。不管哪个层级，子文件夹都带卷号和书名（`1. 三体/`、`2. 黑暗森林/`）的作品文件夹会自动拆成一个系列，每卷一部作品。
+- **改名、移动不丢进度**：文件和文件夹改名、移到别的媒体库、拿走 30 天内再放回来，作品 / 集 / 资源的 id 都不变，App 里的进度、书架、下载照常接上。
+- **只读**：不会在媒体目录里写任何文件。缓存（抽出来的内嵌封面）在 `$TINGVIA_DATA_DIR/cache`，删掉会在下次扫描时重建。Docker 部署建议用 `:ro` 挂载媒体目录。
+- **防误删**：目录不在、读不了或变成空的（磁盘没挂上、权限变了）时标记为「离线」，不做任何改动；一次扫描要删除超过 20% 且多于 50 个文件时先不删，等管理员在后台确认。
+- **和上传共存**：媒体库作品在后台可以改标题、作者、简介等（改过的字段不会被扫描覆盖），可以隐藏；集和资源由文件夹决定，不能在后台增删。
+- **什么时候扫描**：启动时一次；监听到文件变化后（攒 10 秒）；每天一次全量对账；后台「媒体库」页的「立即扫描」。网络挂载（SMB / NFS）、inotify 句柄不够时监听不可用，后台会显示「只靠定时扫描」。
+- **后台「媒体库」页**：添加目录（带目录选择器）、名称、作品层级、启用 / 停用、扫描状态和进度、确认删除、重新读取元数据、删除媒体库（环境变量里的不能删）、恢复隐藏的作品。
+
+## 访问模式
+
+在后台「设置」中切换：
+
+- **邀请**（默认）：邀请码可多次使用，可限制次数和有效期。扫码即加入，不用逐个确认设备。
+- **私密**：每个邀请码只能用一次。
+- **公开**：不需要邀请，知道地址就能浏览和播放（只读）。管理接口始终需要登录。
+
+已加入的设备可以在后台随时移除，移除后令牌立即失效。
+
+## 一个服务端多个地址
+
+在后台「设置」里填对外地址（外网）和局域网地址（可以点建议里的网卡地址、`主机名.local`）。邀请二维码会带上全部地址，`/api/v1/server/info` 也会返回它们：App 在家时自动用局域网地址（快、不走流量），离家后换成外网地址，回家再换回来；换地址前会先验证对方确实是这台服务器（不发送令牌）。协议见 `spec/openapi.yaml`「多个地址」。
+
+用 Docker 的 bridge 网络时，后台看到的网卡地址是容器内的，请填 NAS 自己的局域网 IP。
+
+## 从外网访问
+
+iOS 要求 HTTPS（局域网地址除外）。可选方案：
+
+- **Tailscale**：最省事，手机和服务器装上即可，不需要暴露端口。
+- **Caddy 反向代理**：`audio.example.com { reverse_proxy localhost:8080 }`，自动申请证书。
+- **Cloudflare Tunnel**：没有公网 IP 时可用。注意上传大文件受 Cloudflare 单请求大小限制。
+
+用反向代理（Caddy、Nginx、群晖「反向代理服务器」、Cloudflare Tunnel）时设置 `TINGVIA_TRUST_PROXY=1`。不设置的话，所有请求在服务端看来都来自代理：登录、加入的限流对所有人共用一个额度；代理本身在局域网里时，外网来的请求也都像是来自局域网，未登录的请求也能拿到局域网地址。
+
+不登录时，`/api/v1/server/info` 只返回外网地址；带有效令牌、通过地址验证、或者请求本来就来自局域网时，才返回局域网地址。
+
+## 升级与备份
+
+- 升级：换新镜像 / 新二进制后重启即可，数据库迁移在启动时自动执行。有新迁移时会先把旧库完整备份成 `tingvia.db.before-<迁移名>`（和数据库在同一目录），升级出问题可以停掉服务、换回旧版本、用这个文件替换 `tingvia.db`。
+- 备份：需要备份的只有数据目录（`TINGVIA_DATA_DIR`）。媒体库作品的文件在你自己的媒体目录里，Tingvia 不改动它们；上传的文件在数据目录的 `media/` 下。服务运行中备份数据库请用 `sqlite3 tingvia.db ".backup 备份.db"`，不要直接复制正在写的文件。
+- 进度、书架只存在 App 里（可用 iCloud 同步），服务端不保存，重装服务端不会丢进度：只要媒体目录不变，扫描出的作品 id 也不变。
+
+## 安全
+
+报告漏洞见仓库根目录的 `SECURITY.md`。服务端已经做的防护：令牌只存哈希；管理员密码用 argon2；登录、加入限流（429 带 `Retry-After`）；JSON 请求体限 256 KB；资源和封面解析符号链接后必须仍在媒体库或数据目录里；管理后台带 CSP、禁止被嵌入；写操作要求 `X-Tingvia-Admin` 头并配合 `SameSite=Strict` Cookie 防 CSRF。
+
+## 开发
+
+```bash
+bun test            # 单元、接口、协议一致性（test/protocol.test.ts 按 spec/openapi.yaml 校验真实响应）、升级测试
+bun run typecheck
+bun run db:generate # 修改 src/db/schema.ts 后生成迁移
+```
+
+客户端协议见 [`../spec/openapi.yaml`](../spec/openapi.yaml)。管理接口（`/admin/api/*`）只供自带的管理后台使用，不属于对外协议：Cookie 会话鉴权，写操作需要 `X-Tingvia-Admin: 1` 请求头。上传资源用 `PUT /admin/api/episodes/{id}/assets?fileName=...`，请求体就是文件原始字节，流式写盘。

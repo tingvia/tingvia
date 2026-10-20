@@ -1,0 +1,8 @@
+.DS_Store
+node_modules/
+server/dist/
+server/data/
+scripts/.admin-ui/
+deploy/qnap/x86_64/
+deploy/qnap/arm_64/
+deploy/qnap/build/

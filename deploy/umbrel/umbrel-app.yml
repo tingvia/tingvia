@@ -1,0 +1,21 @@
+# Umbrel 社区应用商店格式（umbrelOS 1.x）。应用 id 前缀要换成你的社区商店 id；镜像地址是占位。
+manifestVersion: 1
+id: tingvia
+category: media
+name: Tingvia
+version: "0.9.0"
+tagline: 有声书、课程的自托管书架
+description: >-
+  把 umbrelOS 里已有的有声书、课程、剧集文件夹变成 Tingvia App 里的书架。
+  文件夹即作品，同名音视频合并为一集，App 里按作品记住进度。媒体目录只读挂载（Home → Tingvia 文件夹）。
+developer: Tingvia
+website: https://github.com/tingvia/tingvia
+repo: https://github.com/tingvia/tingvia
+support: https://github.com/tingvia/tingvia/issues
+port: 8080
+path: /admin/
+gallery: []
+dependencies: []
+releaseNotes: ""
+submitter: Tingvia
+submission: https://github.com/tingvia/tingvia

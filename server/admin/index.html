@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tingvia 管理后台</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="login" class="login" hidden>
+    <form id="login-form" class="card">
+      <h1>Tingvia</h1>
+      <p class="muted">管理后台</p>
+      <input type="password" name="password" placeholder="管理员密码" autocomplete="current-password" required autofocus>
+      <button type="submit">登录</button>
+      <p class="error" id="login-error"></p>
+    </form>
+  </div>
+
+  <div id="shell" hidden>
+    <header>
+      <strong id="server-name">Tingvia</strong>
+      <nav>
+        <a href="#/works">作品</a>
+        <a href="#/libraries">媒体库</a>
+        <a href="#/access">设备与邀请</a>
+        <a href="#/settings">设置</a>
+      </nav>
+      <button class="ghost" id="logout">退出</button>
+    </header>
+    <main id="view"></main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

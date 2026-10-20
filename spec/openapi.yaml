@@ -1,0 +1,409 @@
+openapi: 3.1.0
+info:
+  title: Tingvia Client Protocol
+  version: "1.0"
+  description: |
+    Tingvia 客户端与内容服务端之间的协议。任何实现了本协议的服务端都可以被 Tingvia App 接入。
+
+    ## 核心概念
+    - **Work（作品）**：一本有声书、一部剧集、一门课程、一本电子书……
+    - **Episode（集）**：作品下的一集 / 一章，按 `index` 排序。
+    - **Asset（资源）**：一集下的文件。一集可以有多个资源：
+      - `primary`：主资源，默认播放 / 打开它。
+      - `variant`：与主资源同内容的另一种形式（如视频的纯音频版）。
+      - `attachment`：附件（讲义 PDF、文稿 EPUB 等），不参与播放。
+    - **timelineGroup**：同一集内 `timelineGroup` 相同的音视频资源共用一条时间轴，
+      客户端应让它们共享播放进度（视频看到 12:30，切到音频版从 12:30 继续）。
+
+    ## 身份
+    `serverId` 是服务端安装时生成的永久 ID。客户端应以 `serverId` 而非 URL 标识服务端，
+    并用 `serverId:workId` / `serverId:episodeId` 作为本地进度、收藏的全局键。
+
+    ## 鉴权
+    除 `/server/info` 和 `/auth/join` 外，所有接口需要 `Authorization: Bearer <token>`。
+    - `accessMode = public` 时可不带令牌；但带了无效令牌仍返回 401（`invalid_token`），
+      客户端据此得知自己已被移除。
+    - 资源流与封面接口额外接受 `?access_token=<token>`，用于无法设置请求头的播放器 / 图片组件。
+
+    ## 加入二维码
+    `tingvia://join?url=<服务端地址>&url=<另一个地址>&sid=<serverId>&code=<邀请码>`（public 模式下无 `code`）。
+    客户端扫码后应先请求 `GET {url}/api/v1/server/info` 校验 `serverId` 与 `sid` 一致，再调用 `/auth/join`。
+
+    ## 多个地址
+    一个服务端可以有多个地址（如局域网 + 外网）。加入链接里每个地址一个 `url` 参数，外网地址在前；
+    只认一个地址的客户端取第一个即可。`/server/info` 的 `addresses` 返回当前的完整列表，客户端每次同步时更新，
+    管理员改了地址不用重新扫码。
+
+    客户端在地址之间切换（离家、回家）时，应先验证新地址上真的是同一个服务端，再发送令牌：
+    请求 `/server/info` 时带 `X-Tingvia-Probe: <deviceId>.<随机数>`（deviceId 来自 `/auth/join`，随机数 8～128 位 `[A-Za-z0-9_-]`），
+    服务端返回 `probe = hex(HMAC-SHA256(key = hex(SHA256(令牌)) 的 UTF-8 字节, message = 随机数))`。
+    客户端用自己的令牌算出同样的值才算验证通过。public 模式没有令牌，只校验 `serverId`。
+
+    ## 时间与错误
+    时间均为 ISO 8601（UTC）。错误统一为 `{ "error": { "code": string, "message": string } }`。
+    客户端遇到不认识的 `code` 按 HTTP 状态处理；`message` 是给人看的中文说明，可以直接展示。
+    `429` 带 `Retry-After`（秒）。JSON 请求体超过服务端上限（本实现 256 KB）返回 `413 payload_too_large`。
+
+    ## 兼容与版本
+    `protocolVersion` 是「主版本.次版本」。路径里的 `/api/v1` 对应主版本 1。
+
+    - **次版本只加不改。** 可以新增接口、可选的请求参数、响应字段、枚举值和 `capabilities`；
+      不删除字段、不改字段类型和含义、不把可选参数改成必填。
+    - **客户端必须：** 忽略不认识的字段；不认识的枚举值按兜底处理（`kind` → `mixed`，`mediaType` → `other`，
+      `role` → `attachment`（列出但不播放），`accessMode` → 当作需要令牌，地址 `scope` → `internet`），
+      不能因为一个值让整页解码失败；只在 `capabilities` 里有对应能力时才使用可选能力。
+    - **不兼容的改动**升主版本，走新路径（`/api/v2`），服务端在过渡期内同时提供旧路径。
+      客户端发现 `protocolVersion` 的主版本不是自己支持的，应提示用户更新，而不是继续请求。
+    - 第三方服务端只要实现本文档的接口就能被 Tingvia App 接入；`version` 是各自实现的版本号，客户端不要据此判断能力。
+servers:
+  - url: "{baseUrl}/api/v1"
+    variables:
+      baseUrl:
+        default: http://localhost:8080
+security:
+  - bearer: []
+
+paths:
+  /server/info:
+    get:
+      summary: 服务端信息
+      security: []
+      parameters:
+        - name: X-Tingvia-Probe
+          in: header
+          required: false
+          description: "`<deviceId>.<随机数>`：要求服务端回答 `probe`，证明自己知道这台设备的令牌（见「多个地址」）"
+          schema: { type: string, example: 01a13e70-56ea-7676-851d-73ddd88a8310.k3J9x0aQ2mZ7 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerInfo" }
+
+  /auth/join:
+    post:
+      summary: 用邀请码加入，换取设备令牌
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, description: 大小写与分隔符不敏感, example: K7Q2-9XZM-4HTP }
+                deviceName: { type: string, example: Ginger 的 iPhone }
+      responses:
+        "200":
+          description: 加入成功。令牌只返回这一次，客户端应存入 Keychain。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, deviceId, serverId, name]
+                properties:
+                  token: { type: string }
+                  deviceId: { type: string }
+                  serverId: { type: string }
+                  name: { type: string }
+        "400": { $ref: "#/components/responses/Error", description: "invalid_request：缺少邀请码" }
+        "403": { $ref: "#/components/responses/Error", description: "invalid_code：无效、过期或已用完" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/me:
+    get:
+      summary: 校验令牌，返回当前设备
+      responses:
+        "200":
+          description: OK（public 模式下无令牌时 device 为 null）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device:
+                    oneOf:
+                      - type: "null"
+                      - type: object
+                        properties:
+                          id: { type: string }
+                          name: { type: string }
+                          createdAt: { type: string, format: date-time }
+                  accessMode: { $ref: "#/components/schemas/AccessMode" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /auth/pair:
+    post:
+      summary: 为新设备（如家里的 Apple TV）生成一次性加入码
+      description: |
+        已加入的设备调用，返回一个一次性、10 分钟有效的邀请码，备注「由 <设备名> 配对」。
+        新设备用它调用 `/auth/join` 拿**自己的**令牌，后台设备列表里单独出现、可以单独移除。
+        后台设置 `devicePairing` 决定是否允许；没设置过时 invite 模式允许、private 模式不允许。
+        public 模式不需要加入码，返回 `code: null`。每台设备每小时最多 10 次。
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, expiresAt]
+                properties:
+                  code: { type: ["string", "null"], example: K7Q2-9XZM-4HTP }
+                  expiresAt: { type: ["string", "null"], format: date-time }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error", description: "pairing_disabled：服务器不允许设备配对新设备" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/leave:
+    post:
+      summary: 设备主动退出（用户在 App 中删除该源时调用）
+      responses:
+        "204": { description: 已退出 }
+
+  /works:
+    get:
+      summary: 作品列表 / 增量同步
+      description: |
+        按 `(updatedAt, id)` 升序分页。
+        - 不带 `since`：返回全部未删除作品。
+        - 带 `since`（取上次响应的 `serverTime`）：返回此后有变化的作品，**包括** `deleted: true` 的墓碑。
+          作品下任何集或资源变化都会刷新作品的 `updatedAt`，客户端看到变化后应重新请求 `/works/{id}`。
+        同一时刻的变更可能重复下发，客户端按 id 幂等处理即可。
+      parameters:
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 100, maximum: 500 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor, serverTime]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      oneOf:
+                        - $ref: "#/components/schemas/WorkSummary"
+                        - $ref: "#/components/schemas/WorkTombstone"
+                  nextCursor: { type: [string, "null"] }
+                  serverTime: { type: string, format: date-time, description: 下次增量同步时作为 since }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /works/{id}:
+    get:
+      summary: 作品详情（含全部集与资源）
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkDetail" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /works/{id}/cover:
+    get:
+      summary: 封面图片
+      security: [{ bearer: [] }, { queryToken: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: 图片, content: { image/*: {} } }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /search:
+    get:
+      summary: 按标题、副标题、作者、演播搜索
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
+      responses:
+        "200":
+          description: 按标题排序，最多 `limit` 条
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/WorkSummary" } }
+
+  /assets/{id}/stream:
+    get:
+      summary: 流式读取资源（支持 Range）
+      description: "支持单区间 `Range: bytes=a-b`、`bytes=a-`、`bytes=-n`。也支持 HEAD。"
+      security: [{ bearer: [] }, { queryToken: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/Id" }
+        - { name: Range, in: header, schema: { type: string, example: bytes=0-1023 } }
+      responses:
+        "200": { description: 整个文件 }
+        "206": { description: 部分内容 }
+        "416": { description: 区间无效 }
+
+  /assets/{id}/download:
+    get:
+      summary: 下载资源（带 Content-Disposition，同样支持 Range 断点续传）
+      security: [{ bearer: [] }, { queryToken: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: 文件 }
+        "206": { description: 部分内容 }
+
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+    queryToken: { type: apiKey, in: query, name: access_token }
+
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+
+  responses:
+    Error:
+      description: 错误
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: 尝试过于频繁（rate_limited）
+      headers:
+        Retry-After: { schema: { type: integer }, description: 多少秒后可以重试 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: 以后可能新增，客户端遇到不认识的值按 HTTP 状态处理
+              examples: [unauthorized, invalid_token, invalid_code, invalid_request, not_found, rate_limited, pairing_disabled, payload_too_large, internal]
+            message: { type: string }
+
+    AccessMode:
+      type: string
+      enum: [invite, private, public]
+      description: |
+        invite：可复用邀请码；private：一次性邀请码；public：免令牌只读。
+
+    ServerInfo:
+      type: object
+      required: [serverId, name, version, protocolVersion, accessMode, capabilities]
+      properties:
+        serverId: { type: string }
+        name: { type: string }
+        version: { type: string, description: 服务端实现版本 }
+        protocolVersion: { type: string, example: "1.0" }
+        accessMode: { $ref: "#/components/schemas/AccessMode" }
+        capabilities:
+          type: array
+          items: { type: string }
+          description: 可选能力，客户端遇到不认识的值应忽略。目前：range、chapters、multi-asset、addresses
+          example: [range, chapters, multi-asset, addresses]
+        addresses:
+          type: array
+          description: 服务端的全部地址（外网在前）。老服务端没有这个字段，客户端按加入时的单个地址处理
+          items: { $ref: "#/components/schemas/ServerAddress" }
+        probe:
+          type: string
+          description: 只在请求带了有效的 `X-Tingvia-Probe` 时返回，见「多个地址」
+
+    ServerAddress:
+      type: object
+      required: [url, scope]
+      properties:
+        url: { type: string, example: "http://192.168.1.10:8080" }
+        scope:
+          type: string
+          enum: [lan, internet]
+          description: lan：局域网（私有 IP、.local），只有在同一网络里才连得上；internet：哪里都能连
+
+    WorkKind:
+      type: string
+      enum: [audiobook, series, course, ebook, mixed]
+      description: 仅影响展示文案（章 / 集 / 课），不影响行为
+
+    WorkSummary:
+      type: object
+      required: [id, title, kind, tags, episodeCount, updatedAt, deleted]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        subtitle: { type: [string, "null"] }
+        author: { type: [string, "null"] }
+        narrator: { type: [string, "null"] }
+        kind: { $ref: "#/components/schemas/WorkKind" }
+        tags: { type: array, items: { type: string } }
+        coverUrl: { type: [string, "null"], description: 相对于服务端根地址的路径 }
+        seriesName: { type: [string, "null"], description: 所属系列；同一服务端里系列名相同的作品是同一个系列 }
+        seriesIndex: { type: [number, "null"], description: 在系列里的卷号（可以是 1.5 这样的番外），只用于排序 }
+        episodeCount: { type: integer }
+        updatedAt: { type: string, format: date-time }
+        deleted: { const: false }
+
+    WorkTombstone:
+      type: object
+      required: [id, deleted, updatedAt]
+      properties:
+        id: { type: string }
+        deleted: { const: true }
+        updatedAt: { type: string, format: date-time }
+
+    WorkDetail:
+      allOf:
+        - $ref: "#/components/schemas/WorkSummary"
+        - type: object
+          required: [episodes]
+          properties:
+            description: { type: [string, "null"] }
+            episodes: { type: array, items: { $ref: "#/components/schemas/Episode" } }
+
+    Episode:
+      type: object
+      required: [id, index, title, assets, updatedAt]
+      properties:
+        id: { type: string }
+        index: { type: number, description: 排序用，不保证连续 }
+        title: { type: string }
+        description: { type: [string, "null"] }
+        duration: { type: [number, "null"], description: 主资源时长（秒） }
+        assets: { type: array, items: { $ref: "#/components/schemas/Asset" } }
+        updatedAt: { type: string, format: date-time }
+
+    Asset:
+      type: object
+      required: [id, role, mediaType, mimeType, fileName, fileSize, streamUrl, downloadUrl, updatedAt]
+      properties:
+        id: { type: string }
+        role: { type: string, enum: [primary, variant, attachment] }
+        mediaType: { type: string, enum: [audio, video, pdf, epub, image, other] }
+        mimeType: { type: string }
+        title: { type: [string, "null"] }
+        fileName: { type: string }
+        fileSize: { type: integer }
+        duration: { type: [number, "null"], description: 秒，仅音视频 }
+        chapters:
+          type: [array, "null"]
+          description: 文件内嵌章节（如 m4b），时间单位为秒
+          items:
+            type: object
+            required: [title, start, end]
+            properties:
+              title: { type: string }
+              start: { type: number }
+              end: { type: number }
+        timelineGroup: { type: [string, "null"] }
+        streamUrl: { type: string, description: 相对路径 }
+        downloadUrl: { type: string, description: 相对路径 }
+        updatedAt: { type: string, format: date-time }

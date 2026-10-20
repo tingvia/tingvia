@@ -1,0 +1,125 @@
+import { extname } from "node:path";
+import { parseFile } from "music-metadata";
+import type { Chapter } from "../db/schema";
+
+export type MediaType = "audio" | "video" | "pdf" | "epub" | "image" | "other";
+
+const EXT_TYPES: Record<string, { mediaType: MediaType; mime: string }> = {
+  ".mp3": { mediaType: "audio", mime: "audio/mpeg" },
+  ".m4a": { mediaType: "audio", mime: "audio/mp4" },
+  ".m4b": { mediaType: "audio", mime: "audio/mp4" },
+  ".aac": { mediaType: "audio", mime: "audio/aac" },
+  ".flac": { mediaType: "audio", mime: "audio/flac" },
+  ".wav": { mediaType: "audio", mime: "audio/wav" },
+  ".aif": { mediaType: "audio", mime: "audio/aiff" },
+  ".aiff": { mediaType: "audio", mime: "audio/aiff" },
+  ".aifc": { mediaType: "audio", mime: "audio/aiff" },
+  ".caf": { mediaType: "audio", mime: "audio/x-caf" },
+  ".ogg": { mediaType: "audio", mime: "audio/ogg" },
+  ".opus": { mediaType: "audio", mime: "audio/ogg" },
+  ".mp4": { mediaType: "video", mime: "video/mp4" },
+  ".m4v": { mediaType: "video", mime: "video/x-m4v" },
+  ".mov": { mediaType: "video", mime: "video/quicktime" },
+  ".pdf": { mediaType: "pdf", mime: "application/pdf" },
+  ".epub": { mediaType: "epub", mime: "application/epub+zip" },
+  ".jpg": { mediaType: "image", mime: "image/jpeg" },
+  ".jpeg": { mediaType: "image", mime: "image/jpeg" },
+  ".png": { mediaType: "image", mime: "image/png" },
+  ".webp": { mediaType: "image", mime: "image/webp" },
+};
+
+export function detectType(fileName: string): { mediaType: MediaType; mime: string } {
+  return EXT_TYPES[extname(fileName).toLowerCase()] ?? { mediaType: "other", mime: "application/octet-stream" };
+}
+
+export type ProbeResult = { duration: number | null; chapters: Chapter[] | null };
+
+export type MediaInfo = ProbeResult & {
+  title: string | null;
+  author: string | null;
+  album: string | null;
+  /** 内嵌封面（只在 opts.artwork 时读取） */
+  artwork: { data: Uint8Array; mime: string } | null;
+  hasArtwork: boolean;
+};
+
+const EMPTY: MediaInfo = { duration: null, chapters: null, title: null, author: null, album: null, artwork: null, hasArtwork: false };
+
+const clean = (s: string | undefined | null) => s?.trim() || null;
+const finite = (n: number | undefined | null) => (n != null && Number.isFinite(n) && n > 0 ? n : null);
+
+/**
+ * 读音视频的时长、标题、作者、专辑、章节、内嵌封面。
+ * 默认用 music-metadata（纯 JS，单文件二进制也能用）；读不出时长时，如果有 ffprobe 就用它补。读不了不报错。
+ */
+export async function readMediaInfo(path: string, opts: { artwork?: boolean } = {}): Promise<MediaInfo> {
+  let info: MediaInfo = { ...EMPTY };
+  try {
+    const m = await parseFile(path, { includeChapters: true, skipCovers: false });
+    const duration = finite(m.format.duration);
+    const chapters = (m.format.chapters ?? []).map((c, i, all) => {
+      const scale = c.timeScale ?? m.format.sampleRate ?? 1;
+      const start = (c.timeScale ? c.start : (c.sampleOffset ?? c.start)) / scale;
+      const next = all[i + 1];
+      const end = c.end != null ? c.end / scale : next ? (next.timeScale ? next.start : (next.sampleOffset ?? next.start)) / scale : (duration ?? start);
+      return { title: clean(c.title) ?? `Chapter ${i + 1}`, start, end };
+    });
+    const picture = m.common.picture?.[0];
+    info = {
+      duration,
+      chapters: chapters.length > 0 ? chapters : null,
+      title: clean(m.common.title),
+      author: clean(m.common.artist) ?? clean(m.common.albumartist) ?? clean(m.common.composer?.[0]),
+      album: clean(m.common.album),
+      artwork: opts.artwork && picture ? { data: picture.data, mime: picture.format } : null,
+      hasArtwork: picture != null,
+    };
+  } catch {
+    // 不认识的格式 / 损坏的文件：交给 ffprobe 试试
+  }
+  if (info.duration == null || info.chapters == null) {
+    const probed = await ffprobe(path);
+    info.duration ??= probed.duration;
+    info.chapters ??= probed.chapters;
+  }
+  return info;
+}
+
+/** 后台上传用：时长与内嵌章节 */
+export async function probeMedia(path: string): Promise<ProbeResult> {
+  const { duration, chapters } = await readMediaInfo(path);
+  return { duration, chapters };
+}
+
+let ffprobePath: string | null | undefined;
+
+function findFfprobe(): string | null {
+  if (ffprobePath === undefined) ffprobePath = process.env.TINGVIA_FFPROBE || Bun.which("ffprobe");
+  return ffprobePath;
+}
+
+/** 可选的 ffprobe：不在 PATH 里（也没设 TINGVIA_FFPROBE）时返回空结果 */
+async function ffprobe(path: string): Promise<ProbeResult> {
+  const bin = findFfprobe();
+  if (!bin) return { duration: null, chapters: null };
+  try {
+    const proc = Bun.spawn([bin, "-v", "quiet", "-print_format", "json", "-show_format", "-show_chapters", path], {
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const out = await new Response(proc.stdout).text();
+    if ((await proc.exited) !== 0) return { duration: null, chapters: null };
+    const json = JSON.parse(out) as {
+      format?: { duration?: string };
+      chapters?: { start_time: string; end_time: string; tags?: { title?: string } }[];
+    };
+    const duration = finite(json.format?.duration ? Number(json.format.duration) : null);
+    const chapters =
+      json.chapters && json.chapters.length > 0
+        ? json.chapters.map((c, i) => ({ title: c.tags?.title ?? `Chapter ${i + 1}`, start: Number(c.start_time), end: Number(c.end_time) }))
+        : null;
+    return { duration, chapters };
+  } catch {
+    return { duration: null, chapters: null };
+  }
+}

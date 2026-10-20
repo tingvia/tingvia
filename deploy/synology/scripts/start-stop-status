@@ -1,0 +1,42 @@
+#!/bin/sh
+# 群晖 DSM 7 套件服务脚本。以套件用户 tingvia 运行（conf/privilege：run-as package），不是 root。
+# 数据在 $SYNOPKG_PKGVAR（升级时保留）；配置在 $SYNOPKG_PKGVAR/env（安装向导写入，可以手动改，改完在套件中心停止再启动）。
+PKG_DIR="${SYNOPKG_PKGDEST:-/var/packages/tingvia/target}"
+VAR_DIR="${SYNOPKG_PKGVAR:-/var/packages/tingvia/var}"
+PID_FILE="$VAR_DIR/tingvia.pid"
+LOG_FILE="$VAR_DIR/tingvia.log"
+
+running() { [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; }
+
+case "$1" in
+  start)
+    running && exit 0
+    mkdir -p "$VAR_DIR/data"
+    set -a
+    [ -f "$VAR_DIR/env" ] && . "$VAR_DIR/env"
+    TINGVIA_DATA_DIR="$VAR_DIR/data"
+    PORT="${PORT:-8080}"
+    set +a
+    nohup "$PKG_DIR/bin/tingvia-server" >>"$LOG_FILE" 2>&1 &
+    echo $! >"$PID_FILE"
+    sleep 1
+    running
+    ;;
+  stop)
+    if running; then
+      kill "$(cat "$PID_FILE")"
+      for _ in 1 2 3 4 5 6 7 8 9 10; do running || break; sleep 1; done
+    fi
+    rm -f "$PID_FILE"
+    exit 0
+    ;;
+  status)
+    running && exit 0 || exit 3
+    ;;
+  log)
+    echo "$LOG_FILE"
+    ;;
+  *)
+    exit 1
+    ;;
+esac
