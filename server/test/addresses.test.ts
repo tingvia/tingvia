@@ -106,6 +106,10 @@ describe("探测时验证服务端身份", () => {
     const nonce = "abcdefgh12345678";
     const expected = new Bun.CryptoHasher("sha256", sha256(join.token)).update(nonce).digest("hex");
     expect((await info({ "x-tingvia-probe": `${join.deviceId}.${nonce}` })).probe).toBe(expected);
+    // 只知道设备 id、没有令牌：照样回答 probe（由客户端核对），但不算自己人，拿不到局域网地址
+    const outsider = await info({ "x-tingvia-probe": `${join.deviceId}.${nonce}` }, false);
+    expect(outsider.probe).toBe(expected);
+    expect(outsider.addresses).toEqual([{ url: "https://audio.example.com", scope: "internet" }]);
     expect((await info({ "x-tingvia-probe": `nobody.${nonce}` })).probe).toBeUndefined();
     expect((await info({ "x-tingvia-probe": "garbage" })).probe).toBeUndefined();
     expect((await info()).probe).toBeUndefined();

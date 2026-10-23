@@ -2,15 +2,16 @@ import { Hono, type Context } from "hono";
 import { and, asc, eq, gt, gte, isNull, or, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { assets, devices, episodes, invites, works } from "../db/schema";
-import { addressScope, getAccessMode, getAddresses, getDevicePairing, getServerName, PROTOCOL_VERSION, SERVER_VERSION, type AppContext } from "../context";
+import { getAccessMode, getAddresses, getDevicePairing, getServerName, PROTOCOL_VERSION, SERVER_VERSION, type AppContext } from "../context";
 import { clientAuth, type ClientEnv } from "../auth";
 import { inviteCode, newId, normalizeCode, randomToken, sha256 } from "../lib/crypto";
 import { apiError, rateLimited } from "../lib/errors";
 import { fileResponse } from "../lib/range";
 import { RateLimiter } from "../lib/rate-limit";
-import { clientIp, rateKey } from "../lib/client-ip";
+import { clientIp, isLanClient, rateKey } from "../lib/client-ip";
 import { servablePath } from "../lib/safe-path";
 import { episodeCounts, workDetail, workSummary } from "../serialize";
+import { homeFeed } from "./home";
 
 const PAGE_DEFAULT = 100;
 const PAGE_MAX = 500;
@@ -27,10 +28,11 @@ export function clientRoutes(ctx: AppContext) {
 
   app.get("/server/info", (c) => {
     const probe = probeAnswer(c.req.header("x-tingvia-probe"));
-    // 这个接口不用鉴权：局域网地址只告诉自己人（public 模式、带有效令牌或通过了 probe、本来就在局域网里），
-    // 不把内网 IP 暴露到公网。客户端加入后第一次同步就会带令牌拿到完整列表
+    // 这个接口不用鉴权：局域网地址只告诉自己人（public 模式、带有效令牌、本来就在局域网里），
+    // 不把内网 IP 暴露到公网。客户端加入后第一次同步就会带令牌拿到完整列表。
+    // probe 不算：知道设备 id 不代表知道令牌，服务端验证不了，只有客户端能核对回答
     const all = getAddresses(ctx, c.req.url);
-    const insider = getAccessMode(ctx) === "public" || probe.probe != null || hasValidToken(c.req.header("authorization")) || fromLan(c);
+    const insider = getAccessMode(ctx) === "public" || hasValidToken(c.req.header("authorization")) || isLanClient(c, ctx.config.trustProxy);
     const addresses = insider ? all : all.filter((a) => a.scope === "internet");
     return c.json({
       serverId: ctx.serverId,
@@ -38,7 +40,7 @@ export function clientRoutes(ctx: AppContext) {
       version: SERVER_VERSION,
       protocolVersion: PROTOCOL_VERSION,
       accessMode: getAccessMode(ctx),
-      capabilities: ["range", "chapters", "multi-asset", "addresses"],
+      capabilities: ["range", "chapters", "multi-asset", "addresses", "home"],
       ...(addresses.length > 0 && { addresses }),
       ...probe,
     });
@@ -48,13 +50,6 @@ export function clientRoutes(ctx: AppContext) {
     const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : "";
     if (!token) return false;
     return ctx.db.select({ id: devices.id }).from(devices).where(and(eq(devices.tokenHash, sha256(token)), isNull(devices.revokedAt))).get() != null;
-  }
-
-  function fromLan(c: Context): boolean {
-    // IPv4 映射地址（::ffff:192.168.1.5）按 IPv4 算
-    const ip = clientIp(c, ctx.config.trustProxy).replace(/^::ffff:(?=\d+\.)/i, "");
-    if (ip === "unknown") return false;
-    return addressScope(`http://${ip.includes(":") ? `[${ip}]` : ip}`) === "lan";
   }
 
   /**
@@ -183,10 +178,13 @@ export function clientRoutes(ctx: AppContext) {
 
   app.get("/works/:id/cover", mediaAuth, async (c) => {
     const w = ctx.db.select().from(works).where(eq(works.id, c.req.param("id"))).get();
-    const path = w?.coverPath && w.deletedAt == null ? servablePath(ctx, w.coverPath) : null;
+    const path = w?.coverPath && w.deletedAt == null ? await servablePath(ctx, w.coverPath) : null;
     if (!path) return apiError(c, 404, "not_found", "没有封面");
     return fileResponse(c.req.raw, path, { mime: w!.coverMime ?? "image/jpeg" });
   });
+
+  /** 首页推荐和公告：客户端每次同步时整份拉取，替换本地缓存 */
+  app.get("/home", auth, (c) => c.json(homeFeed(ctx.db)));
 
   app.get("/search", auth, (c) => {
     const q = (c.req.query("q") ?? "").trim();
@@ -215,7 +213,7 @@ export function clientRoutes(ctx: AppContext) {
         .innerJoin(works, eq(works.id, episodes.workId))
         .where(and(eq(assets.id, c.req.param("id") ?? ""), isNull(assets.deletedAt), isNull(episodes.deletedAt), isNull(works.deletedAt)))
         .get();
-      const path = a && servablePath(ctx, a.filePath);
+      const path = a && (await servablePath(ctx, a.filePath));
       if (!a || !path) return apiError(c, 404, "not_found", "资源不存在");
       return fileResponse(c.req.raw, path, { mime: a.mimeType, downloadName: download ? a.fileName : undefined });
     };

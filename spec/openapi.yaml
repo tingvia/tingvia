@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Tingvia Client Protocol
-  version: "1.0"
+  version: "1.1"
   description: |
     Tingvia 客户端与内容服务端之间的协议。任何实现了本协议的服务端都可以被 Tingvia App 接入。
 
@@ -54,6 +54,7 @@ info:
       不能因为一个值让整页解码失败；只在 `capabilities` 里有对应能力时才使用可选能力。
     - **不兼容的改动**升主版本，走新路径（`/api/v2`），服务端在过渡期内同时提供旧路径。
       客户端发现 `protocolVersion` 的主版本不是自己支持的，应提示用户更新，而不是继续请求。
+    - 1.1：新增 `/home`（首页推荐和公告），能力 `home`。
     - 第三方服务端只要实现本文档的接口就能被 Tingvia App 接入；`version` 是各自实现的版本号，客户端不要据此判断能力。
 servers:
   - url: "{baseUrl}/api/v1"
@@ -216,6 +217,29 @@ paths:
         "200": { description: 图片, content: { image/*: {} } }
         "404": { $ref: "#/components/responses/Error" }
 
+  /home:
+    get:
+      summary: 首页推荐和服务器公告（1.1，能力 `home`）
+      description: |
+        管理员在后台编辑的推荐（App 首页顶部的推荐轮播）和公告（首页最上面）。数据很少，客户端每次同步时整份拉取、替换本地缓存。
+        - 只返回还没结束的条目，**包括还没开始的**：客户端按 `startsAt` / `endsAt` 自己判断现在显示哪些，离线时到期的也会消失。
+        - 推荐按管理员排的顺序；作品已删除的推荐不返回。
+        - 公告按 `publishedAt` 从新到旧；链接的作品已删除时 `workId` 为 null。撤下的公告不返回。
+        - 公告用 `id` 识别：客户端记住用户收起过的 id，同一条（即使后台改了内容）不再显示。
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [featured, notices, serverTime]
+                properties:
+                  featured: { type: array, items: { $ref: "#/components/schemas/Featured" } }
+                  notices: { type: array, items: { $ref: "#/components/schemas/Notice" } }
+                  serverTime: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Error" }
+
   /search:
     get:
       summary: 按标题、副标题、作者、演播搜索
@@ -304,13 +328,13 @@ components:
         serverId: { type: string }
         name: { type: string }
         version: { type: string, description: 服务端实现版本 }
-        protocolVersion: { type: string, example: "1.0" }
+        protocolVersion: { type: string, example: "1.1" }
         accessMode: { $ref: "#/components/schemas/AccessMode" }
         capabilities:
           type: array
           items: { type: string }
-          description: 可选能力，客户端遇到不认识的值应忽略。目前：range、chapters、multi-asset、addresses
-          example: [range, chapters, multi-asset, addresses]
+          description: 可选能力，客户端遇到不认识的值应忽略。目前：range、chapters、multi-asset、addresses、home（1.1 起，有 `/home`）
+          example: [range, chapters, multi-asset, addresses, home]
         addresses:
           type: array
           description: 服务端的全部地址（外网在前）。老服务端没有这个字段，客户端按加入时的单个地址处理
@@ -406,4 +430,27 @@ components:
         timelineGroup: { type: [string, "null"] }
         streamUrl: { type: string, description: 相对路径 }
         downloadUrl: { type: string, description: 相对路径 }
+        updatedAt: { type: string, format: date-time }
+
+    Featured:
+      type: object
+      required: [id, workId, blurb, startsAt, endsAt]
+      properties:
+        id: { type: string }
+        workId: { type: string }
+        blurb: { type: [string, "null"], description: 推荐语，最多 60 字 }
+        startsAt: { type: [string, "null"], format: date-time, description: null = 立即 }
+        endsAt: { type: [string, "null"], format: date-time, description: null = 一直显示 }
+
+    Notice:
+      type: object
+      required: [id, title, body, workId, publishedAt, startsAt, endsAt, updatedAt]
+      properties:
+        id: { type: string }
+        title: { type: string, description: 最多 40 字 }
+        body: { type: string, description: 纯文本，最多 500 字，可以有换行 }
+        workId: { type: [string, "null"], description: 「去听」链接的作品 }
+        publishedAt: { type: string, format: date-time, description: 显示用的发布时间（startsAt，没有时是创建时间） }
+        startsAt: { type: [string, "null"], format: date-time }
+        endsAt: { type: [string, "null"], format: date-time }
         updatedAt: { type: string, format: date-time }

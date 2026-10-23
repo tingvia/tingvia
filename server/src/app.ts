@@ -29,14 +29,20 @@ export function createApp(ctx: AppContext) {
 
   app.use("*", async (c, next) => {
     await next();
-    c.header("X-Content-Type-Options", "nosniff");
+    // 直接改 c.res 的头：响应已生成后 c.header() 每次都会重建一次 Response，音视频流会多绕几层
+    const h = c.res.headers;
+    h.set("X-Content-Type-Options", "nosniff");
     // 资源、封面地址可能带 ?access_token=，别通过 Referer 带出去
-    c.header("Referrer-Policy", "no-referrer");
+    h.set("Referrer-Policy", "no-referrer");
     if (c.req.path.startsWith("/admin")) {
-      c.header("Content-Security-Policy", ADMIN_CSP);
-      c.header("X-Frame-Options", "DENY");
+      h.set("Content-Security-Policy", ADMIN_CSP);
+      h.set("X-Frame-Options", "DENY");
     }
   });
+
+  // 客户端 API 允许跨域（将来的 Web 客户端）；鉴权走 Bearer，不依赖 Cookie。
+  // 放在请求体上限前面，413 也带上跨域头，浏览器才能读到错误
+  app.use("/api/*", cors({ origin: "*", allowHeaders: ["Authorization", "Content-Type", "Range"], exposeHeaders: ["Content-Range", "Content-Length", "Accept-Ranges"] }));
 
   const tooLarge = (c: Context) => apiError(c, 413, "payload_too_large", "请求体太大");
   const jsonLimit = bodyLimit({ maxSize: JSON_LIMIT, onError: tooLarge });
@@ -49,20 +55,38 @@ export function createApp(ctx: AppContext) {
     return jsonLimit(c, next);
   });
 
-  // 客户端 API 允许跨域（将来的 Web 客户端）；鉴权走 Bearer，不依赖 Cookie
-  app.use("/api/*", cors({ origin: "*", allowHeaders: ["Authorization", "Content-Type", "Range"], exposeHeaders: ["Content-Range", "Content-Length", "Accept-Ranges"] }));
   app.route("/api/v1", clientRoutes(ctx));
   app.route("/admin/api", adminRoutes(ctx));
 
   app.get("/", (c) => c.redirect("/admin/"));
   app.get("/admin", (c) => c.redirect("/admin/"));
-  // 管理后台静态文件：开发时读仓库里的文件，单文件二进制里读嵌入的文件
-  app.get("/admin/*", (c, next) => {
+  // 管理后台静态文件：开发时读仓库里的文件（重新打包后刷新就是新的），单文件二进制里读嵌入的文件。
+  // 打包后的脚本有几百 KB：带 ETag，没变就回 304；浏览器支持就 gzip。
+  // 每个文件缓存一份内容、ETag 和压缩结果，修改时间变了（开发时重新打包）才重新读
+  const cache = new Map<string, { mtime: number; body: Uint8Array<ArrayBuffer>; etag: string; zipped?: Uint8Array<ArrayBuffer> }>();
+  app.get("/admin/*", async (c, next) => {
     const name = c.req.path.replace(/^\/admin\//, "") || "index.html";
     // Object.hasOwn：/admin/constructor 这种名字不能命中原型上的属性
     const path = Object.hasOwn(ADMIN_FILES, name) ? ADMIN_FILES[name] : undefined;
     if (!path) return next();
-    return new Response(Bun.file(path), { headers: { "Content-Type": ADMIN_TYPES[name.split(".").pop()!] ?? "application/octet-stream", "Cache-Control": "no-cache" } });
+    const file = Bun.file(path);
+    let entry = cache.get(name);
+    if (!entry || entry.mtime !== file.lastModified) {
+      const body = await file.bytes();
+      entry = { mtime: file.lastModified, body, etag: `"${Bun.hash(body).toString(36)}"` };
+      cache.set(name, entry);
+    }
+    const { body, etag } = entry;
+    const headers: Record<string, string> = {
+      "Content-Type": ADMIN_TYPES[name.split(".").pop()!] ?? "application/octet-stream",
+      "Cache-Control": "no-cache",
+      ETag: etag,
+      Vary: "Accept-Encoding",
+    };
+    if (c.req.header("if-none-match") === etag) return new Response(null, { status: 304, headers });
+    if (!/\bgzip\b/.test(c.req.header("accept-encoding") ?? "")) return new Response(body, { headers });
+    entry.zipped ??= Bun.gzipSync(body);
+    return new Response(entry.zipped, { headers: { ...headers, "Content-Encoding": "gzip" } });
   });
 
   app.notFound((c) => apiError(c, 404, "not_found", "Not Found"));

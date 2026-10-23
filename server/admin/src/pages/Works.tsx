@@ -1,0 +1,178 @@
+import { useMemo, useState } from "react";
+import { Link, useLocation } from "wouter";
+import { api } from "../api";
+import { KIND_LABEL } from "../format";
+import { keys, useAct, useLibraries, useWorks } from "../queries";
+import type { WorkDetail, WorkKind } from "../types";
+import { Cover } from "../ui/Cover";
+import { Modal } from "../ui/feedback";
+import { IconFolder, IconPlus, IconSearch } from "../ui/icons";
+import { Button, cx, Empty, Field, Input, PageHeader, Progress, Select } from "../ui/kit";
+
+export function WorksPage() {
+  const { data: works } = useWorks();
+  const scanning = useLibraries().data?.find((l) => l.status === "scanning");
+  const [filter, setFilter] = useState<WorkKind | "all">("all");
+  const [query, setQuery] = useState("");
+  const [creating, setCreating] = useState(false);
+
+  const kinds = useMemo(() => {
+    const counts = new Map<WorkKind, number>();
+    for (const w of works ?? []) counts.set(w.kind, (counts.get(w.kind) ?? 0) + 1);
+    return (Object.keys(KIND_LABEL) as WorkKind[]).filter((k) => counts.has(k)).map((k) => ({ kind: k, count: counts.get(k)! }));
+  }, [works]);
+
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (works ?? []).filter(
+      (w) =>
+        (filter === "all" || w.kind === filter) &&
+        (!q || [w.title, w.subtitle, w.author, w.narrator, w.seriesName, ...w.tags].some((s) => s?.toLowerCase().includes(q))),
+    );
+  }, [works, filter, query]);
+
+  if (!works) return null;
+  const episodes = works.reduce((n, w) => n + w.episodeCount, 0);
+  const fromLibrary = works.filter((w) => w.origin === "library").length;
+
+  return (
+    <>
+      {scanning && (
+        <Link href="/libraries" className="flex flex-wrap items-center gap-3.5 rounded-xl border border-line bg-surface px-4 py-3 text-sm text-ink">
+          <span aria-hidden className="size-2 rounded-full bg-scan" />
+          <span>
+            媒体库「{scanning.name}」正在扫描
+            {scanning.progress?.phase === "metadata" && scanning.progress.total ? ` · 读取元数据 ${scanning.progress.done} / ${scanning.progress.total}` : " · 遍历目录"}
+          </span>
+          {scanning.progress?.phase === "metadata" && scanning.progress.total > 0 && (
+            <Progress value={scanning.progress.done / scanning.progress.total} className="h-1 min-w-24 flex-1" label="扫描进度" />
+          )}
+          <span className="ml-auto font-medium text-amber-text">查看</span>
+        </Link>
+      )}
+
+      <PageHeader
+        title="作品"
+        subtitle={works.length ? `${works.length} 部 · ${episodes.toLocaleString()} 集${fromLibrary ? `，其中 ${fromLibrary} 部来自媒体库` : ""}` : undefined}
+        actions={
+          <>
+            {works.length > 0 && (
+              <label className="flex h-11 min-w-0 items-center gap-2 rounded-xl border border-line bg-surface px-3.5 text-muted focus-within:border-amber sm:w-64">
+                <IconSearch size={16} />
+                <input
+                  type="search"
+                  aria-label="搜索作品"
+                  placeholder="搜索书名、作者、系列"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-faint"
+                />
+              </label>
+            )}
+            <Button variant="primary" icon={<IconPlus size={16} strokeWidth={2.2} />} onClick={() => setCreating(true)}>
+              新建作品
+            </Button>
+          </>
+        }
+      />
+
+      {kinds.length > 1 && (
+        <div role="group" aria-label="按类型筛选" className="flex flex-wrap gap-2">
+          {[{ kind: "all" as const, count: works.length }, ...kinds].map(({ kind, count }) => (
+            <button
+              key={kind}
+              type="button"
+              aria-pressed={filter === kind}
+              onClick={() => setFilter(kind)}
+              className={cx(
+                "h-9 rounded-full border px-3.5 text-sm transition",
+                filter === kind ? "border-invert bg-invert text-on-invert" : "border-line-strong text-ink-2 hover:bg-surface",
+              )}
+            >
+              {kind === "all" ? "全部" : KIND_LABEL[kind]} <span className="text-xs opacity-60">{count}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {works.length === 0 ? (
+        <Empty>还没有作品。点「新建作品」上传，或者在「媒体库」里添加 NAS 上已有的文件夹。</Empty>
+      ) : shown.length === 0 ? (
+        <Empty>没有符合条件的作品。</Empty>
+      ) : (
+        <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-[22px] gap-y-7 sm:grid-cols-[repeat(auto-fill,minmax(168px,1fr))]">
+          {shown.map((w) => (
+            <li key={w.id}>
+              <Link href={`/works/${w.id}`} data-testid="work-tile" className="group flex flex-col gap-2.5 text-ink">
+                <Cover work={w} className="transition group-hover:-translate-y-0.5" />
+                <div className="flex flex-col gap-0.5">
+                  <span className="leading-snug font-semibold">{w.title}</span>
+                  <span className="text-[13px] text-muted" data-testid="work-meta">
+                    {[w.author, KIND_LABEL[w.kind], `${w.episodeCount} 集`].filter(Boolean).join(" · ")}
+                  </span>
+                </div>
+                {w.origin === "library" && (
+                  <span className="inline-flex items-center gap-1 self-start rounded-full border border-line-strong px-2 text-xs text-muted" data-testid="library-badge">
+                    <IconFolder size={12} />
+                    媒体库
+                  </span>
+                )}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <NewWorkDialog open={creating} onOpenChange={setCreating} />
+    </>
+  );
+}
+
+function NewWorkDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
+  const act = useAct();
+  const [, navigate] = useLocation();
+  return (
+    <Modal open={open} onOpenChange={onOpenChange} title="新建作品" description="建好之后在作品页上传文件，每个文件可以是一集。">
+      <form
+        className="flex flex-col gap-4"
+        data-testid="new-work-form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const f = new FormData(e.currentTarget);
+          const w = await act(
+            () => api<WorkDetail>("/works", { method: "POST", body: { title: String(f.get("title")), author: String(f.get("author")).trim() || null, kind: f.get("kind") } }),
+            { invalidate: [keys.works] },
+          );
+          if (w) {
+            onOpenChange(false);
+            navigate(`/works/${w.id}`);
+          }
+        }}
+      >
+        <Field label="标题">
+          <Input name="title" required autoFocus />
+        </Field>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label="作者">
+            <Input name="author" />
+          </Field>
+          <Field label="类型">
+            <Select name="kind" defaultValue="audiobook">
+              {Object.entries(KIND_LABEL).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        <div className="flex justify-end gap-2.5">
+          <Button onClick={() => onOpenChange(false)}>取消</Button>
+          <Button type="submit" variant="primary">
+            创建
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

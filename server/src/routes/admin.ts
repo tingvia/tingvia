@@ -13,11 +13,12 @@ import { inviteCode, newId, randomToken, sha256 } from "../lib/crypto";
 import { apiError, rateLimited } from "../lib/errors";
 import { fileResponse } from "../lib/range";
 import { RateLimiter } from "../lib/rate-limit";
-import { clientIp, rateKey } from "../lib/client-ip";
+import { clientIp, isLanClient, rateKey } from "../lib/client-ip";
 import { servablePath } from "../lib/safe-path";
 import { detectType, probeMedia } from "../media/probe";
 import { isIgnored } from "../library/rules";
 import { workDetail, workSummary, episodeCounts } from "../serialize";
+import { homeAdminRoutes } from "./home";
 
 const SESSION_TTL_MS = 30 * 24 * 3600_000;
 const LOGIN_WINDOW_MS = 15 * 60_000;
@@ -42,7 +43,7 @@ const seriesNameOf = (v: string | null | undefined) => (v == null ? null : v.tri
 
 export function adminRoutes(ctx: AppContext) {
   const app = new Hono();
-  // 按 IP 每 15 分钟 10 次；再加一个全局上限，换 IP 也只能慢慢试（argon2 校验本身也慢）
+  // 按 IP 每 15 分钟 10 次；外网请求再加一个全局上限，换 IP 也只能慢慢试（argon2 校验本身也慢）
   const loginLimiter = new RateLimiter(10, LOGIN_WINDOW_MS);
   const loginGlobal = new RateLimiter(100, LOGIN_WINDOW_MS);
   const { db } = ctx;
@@ -86,10 +87,14 @@ export function adminRoutes(ctx: AppContext) {
   app.post("/login", async (c) => {
     const ipKey = rateKey(clientIp(c, ctx.config.trustProxy));
     if (!loginLimiter.take(ipKey)) return rateLimited(c, loginLimiter.retryAfter(ipKey), "尝试过于频繁，请 15 分钟后再试");
-    if (!loginGlobal.take("all")) return rateLimited(c, loginGlobal.retryAfter("all"), "登录尝试过于频繁，请稍后再试");
+    // 局域网里的请求不占全局额度：外网换着 IP 试密码，最多把外网登录堵住，管理员在家里总能登录
+    if (!isLanClient(c, ctx.config.trustProxy) && !loginGlobal.take("all")) {
+      return rateLimited(c, loginGlobal.retryAfter("all"), "登录尝试过于频繁，请稍后再试");
+    }
     const { password } = await c.req.json<{ password?: string }>().catch(() => ({ password: undefined }));
     const hash = getSetting(db, "adminPasswordHash");
-    if (!password || password.length > MAX_PASSWORD_LENGTH || !hash || !(await Bun.password.verify(password, hash))) {
+    // 登录不限长度：老版本或 TINGVIA_ADMIN_PASSWORD 设的密码可能超过新密码的上限；请求体本身有 256 KB 上限
+    if (!password || !hash || !(await Bun.password.verify(password, hash))) {
       return apiError(c, 401, "wrong_password", "密码错误");
     }
     const token = randomToken();
@@ -116,6 +121,9 @@ export function adminRoutes(ctx: AppContext) {
   app.use("*", adminAuth(ctx));
 
   app.get("/session", (c) => c.json({ ok: true }));
+
+  // 推荐、公告（routes/home.ts）
+  app.route("/", homeAdminRoutes(ctx));
 
   // ───────────── 设置 ─────────────
 
@@ -321,7 +329,7 @@ export function adminRoutes(ctx: AppContext) {
   // 客户端封面接口走设备令牌，后台预览需要单独的 Cookie 鉴权入口
   app.get("/works/:id/cover", async (c) => {
     const w = liveWork(c.req.param("id"));
-    const path = w?.coverPath ? servablePath(ctx, w.coverPath) : null;
+    const path = w?.coverPath ? await servablePath(ctx, w.coverPath) : null;
     if (!path) return apiError(c, 404, "not_found", "没有封面");
     return fileResponse(c.req.raw, path, { mime: w!.coverMime ?? "image/jpeg" });
   });

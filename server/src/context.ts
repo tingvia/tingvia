@@ -15,7 +15,7 @@ export type AppContext = {
   libraries: LibraryManager;
 };
 
-export const PROTOCOL_VERSION = "1.0";
+export const PROTOCOL_VERSION = "1.1";
 /** 服务端实现版本，和 package.json 一致（单文件二进制里也能读到：编译时内联） */
 export const SERVER_VERSION: string = pkg.version;
 

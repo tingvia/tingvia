@@ -1,0 +1,671 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Link, useLocation } from "wouter";
+import { api, upload } from "../api";
+import { fmtDur, fmtSize, fmtTotal, KIND_LABEL, MEDIA_LABEL, ROLE_LABEL, swap } from "../format";
+import { keys, useAct, useLibraries, useWork } from "../queries";
+import type { Asset, AssetRole, Episode, MediaType, WorkDetail, WorkKind } from "../types";
+import { DropZone, Menu, SortableList } from "../ui/controls";
+import { Cover } from "../ui/Cover";
+import { useConfirm, useToast } from "../ui/feedback";
+import { IconBack, IconChevron, IconPlus, IconTrash } from "../ui/icons";
+import { Badge, Button, Card, cx, Field, IconButton, Input, inputClass, Mono, Progress, Select, Textarea } from "../ui/kit";
+
+const OVERRIDE_LABEL: Record<string, string> = { title: "标题", author: "作者", kind: "类型", series: "系列", cover: "封面" };
+
+export function WorkPage({ id }: { id: string }) {
+  const { data: work, error } = useWork(id);
+  if (error) return <p className="text-danger">{error.message}</p>;
+  if (!work) return null;
+  return (
+    <>
+      <MetaSection work={work} />
+      <EpisodesSection work={work} />
+      <DangerZone work={work} />
+    </>
+  );
+}
+
+/** 把服务端返回的作品放进缓存，作品列表也跟着刷新 */
+function useSetWork() {
+  const qc = useQueryClient();
+  return (w: WorkDetail | null | undefined) => {
+    if (!w) return;
+    qc.setQueryData(keys.work(w.id), w);
+    qc.invalidateQueries({ queryKey: keys.works });
+  };
+}
+
+// ───────────── 元数据 ─────────────
+
+type Draft = {
+  title: string;
+  subtitle: string;
+  author: string;
+  narrator: string;
+  kind: WorkKind;
+  tags: string[];
+  seriesName: string;
+  seriesIndex: string;
+  description: string;
+};
+
+const draftOf = (w: WorkDetail): Draft => ({
+  title: w.title,
+  subtitle: w.subtitle ?? "",
+  author: w.author ?? "",
+  narrator: w.narrator ?? "",
+  kind: w.kind,
+  tags: w.tags,
+  seriesName: w.seriesName ?? "",
+  seriesIndex: w.seriesIndex == null ? "" : String(w.seriesIndex),
+  description: w.description ?? "",
+});
+
+const sameDraft = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
+
+function MetaSection({ work }: { work: WorkDetail }) {
+  const act = useAct();
+  const toast = useToast();
+  const setWork = useSetWork();
+  const lib = work.origin === "library";
+  const libName = useLibraries().data?.find((l) => l.id === work.libraryId)?.name;
+  const [base, setBase] = useState(() => draftOf(work));
+  const [draft, setDraft] = useState(base);
+  const dirty = !sameDraft(draft, base);
+  // 别处改了作品（加集、恢复扫描结果）：没在编辑时跟上服务端
+  useEffect(() => {
+    const next = draftOf(work);
+    if (!dirty) setDraft(next);
+    setBase(next);
+  }, [work.updatedAt]);
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
+  const coverInput = useRef<HTMLInputElement>(null);
+
+  const save = async () => {
+    if (!draft.title.trim()) return toast.error(new Error("标题不能为空"));
+    const index = draft.seriesIndex.trim() === "" ? null : Number(draft.seriesIndex);
+    if (index !== null && !Number.isFinite(index)) return toast.error(new Error("卷号要是数字，比如 2 或 2.5"));
+    const v = (s: string) => s.trim() || null;
+    const saved = await act(
+      () =>
+        api<WorkDetail>(`/works/${work.id}`, {
+          method: "PATCH",
+          body: {
+            title: draft.title,
+            subtitle: v(draft.subtitle),
+            author: v(draft.author),
+            narrator: v(draft.narrator),
+            description: v(draft.description),
+            kind: draft.kind,
+            tags: draft.tags,
+            seriesName: v(draft.seriesName),
+            seriesIndex: index,
+          },
+        }),
+      { ok: "已保存" },
+    );
+    if (saved) {
+      setDraft(draftOf(saved));
+      setBase(draftOf(saved));
+      setWork(saved);
+    }
+  };
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <Link href="/works" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-amber-text">
+          <IconBack size={16} />
+          全部作品
+        </Link>
+        <div className="flex items-center gap-3">
+          {dirty && <span className="text-[13px] text-muted">有未保存的修改</span>}
+          <Button variant="primary" onClick={save} disabled={!dirty} data-testid="save-work">
+            保存
+          </Button>
+        </div>
+      </div>
+
+      {lib && (
+        <Card className="flex flex-col gap-1.5 border-amber/60 px-6 py-4" data-testid="library-note">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <strong>来自媒体库「{libName ?? "媒体库"}」</strong>
+            <Mono className="text-muted">{work.libraryPath}</Mono>
+          </div>
+          <p className="text-[13px] text-muted">
+            集和文件由文件夹决定，要增删请直接改媒体目录里的文件，Tingvia 会自动重新扫描。这里可以改标题、作者、简介等信息，改过的不会被扫描覆盖。
+          </p>
+          {work.overrides.length > 0 && (
+            <div className="mt-1 flex flex-wrap items-center gap-3 text-sm">
+              <span data-testid="overrides">已手动修改：{work.overrides.map((k) => OVERRIDE_LABEL[k] ?? k).join("、")}</span>
+              <Button
+                size="sm"
+                data-testid="reset-overrides"
+                onClick={async () => setWork(await act(() => api<WorkDetail>(`/works/${work.id}/reset-overrides`, { method: "POST" }), { ok: "已恢复成扫描结果" }))}
+              >
+                恢复成扫描结果
+              </Button>
+            </div>
+          )}
+        </Card>
+      )}
+
+      <Card className="flex flex-wrap gap-8 p-5 sm:p-7">
+        <div className="flex w-[200px] shrink-0 flex-col gap-3">
+          <Cover work={work} size="lg" className="w-[200px]" />
+          <Button size="sm" onClick={() => coverInput.current?.click()}>
+            更换封面
+          </Button>
+          <input
+            ref={coverInput}
+            type="file"
+            hidden
+            accept="image/jpeg,image/png,image/webp"
+            data-testid="cover-file"
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) setWork(await act(() => upload<WorkDetail>(`/works/${work.id}/cover`, f), { ok: "封面已更换" }));
+            }}
+          />
+          {!work.coverUrl && <p className="text-xs leading-relaxed text-muted">没有封面时，App 用书名和印章生成书封，和这里一样。</p>}
+        </div>
+
+        <form
+          className="flex min-w-0 flex-[1_1_420px] flex-col gap-[18px]"
+          data-testid="work-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+        >
+          <div className="flex flex-col gap-1">
+            <input
+              aria-label="标题"
+              name="title"
+              value={draft.title}
+              onChange={(e) => set("title", e.target.value)}
+              className="w-full min-w-0 rounded-md bg-transparent font-serif text-[30px] leading-tight font-bold text-ink outline-none focus-visible:ring-2 focus-visible:ring-amber/40"
+            />
+            <input
+              aria-label="副标题"
+              name="subtitle"
+              value={draft.subtitle}
+              onChange={(e) => set("subtitle", e.target.value)}
+              placeholder="添加副标题"
+              className="w-full min-w-0 rounded-md bg-transparent text-muted outline-none placeholder:text-faint focus-visible:ring-2 focus-visible:ring-amber/40"
+            />
+          </div>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-x-4 gap-y-3.5">
+            <Field label="作者">
+              <Input name="author" value={draft.author} onChange={(e) => set("author", e.target.value)} />
+            </Field>
+            <Field label="演播 / 讲者">
+              <Input name="narrator" value={draft.narrator} onChange={(e) => set("narrator", e.target.value)} placeholder="和作者相同" />
+            </Field>
+            <Field label="类型">
+              <Select name="kind" value={draft.kind} onChange={(e) => set("kind", e.target.value as WorkKind)}>
+                {Object.entries(KIND_LABEL).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <div className="flex min-w-0 flex-col gap-1.5 text-[13px] text-muted">
+              <span>系列 · 卷号</span>
+              <div className="grid grid-cols-[1fr_4rem] gap-2">
+                <Input aria-label="系列" name="seriesName" value={draft.seriesName} onChange={(e) => set("seriesName", e.target.value)} />
+                <Input
+                  aria-label="卷号"
+                  name="seriesIndex"
+                  inputMode="decimal"
+                  value={draft.seriesIndex}
+                  onChange={(e) => set("seriesIndex", e.target.value.replace(/[^\d.]/g, ""))}
+                  className="text-center"
+                />
+              </div>
+            </div>
+          </div>
+          <TagsInput tags={draft.tags} onChange={(t) => set("tags", t)} />
+          <Field label="简介">
+            <Textarea name="description" rows={3} value={draft.description} onChange={(e) => set("description", e.target.value)} />
+          </Field>
+          {/* 回车提交表单 */}
+          <button type="submit" hidden />
+        </form>
+      </Card>
+    </>
+  );
+}
+
+function TagsInput({ tags, onChange }: { tags: string[]; onChange: (t: string[]) => void }) {
+  const [text, setText] = useState("");
+  const commit = () => {
+    const added = text.split(/[,，、]/).map((t) => t.trim()).filter((t) => t && !tags.includes(t));
+    if (added.length) onChange([...tags, ...added]);
+    setText("");
+  };
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter" || e.key === "," || e.key === "，") {
+      e.preventDefault();
+      commit();
+    } else if (e.key === "Backspace" && !text && tags.length) onChange(tags.slice(0, -1));
+  };
+  return (
+    <div className="flex flex-col gap-1.5 text-[13px] text-muted">
+      <span id="tags-label">标签</span>
+      <div className={cx(inputClass, "flex min-h-[42px] flex-wrap items-center gap-1.5 px-2 py-1.5 focus-within:border-amber focus-within:bg-surface")}>
+        {tags.map((t) => (
+          <span key={t} className="inline-flex items-center gap-0.5 rounded-full bg-chip py-0.5 pr-0.5 pl-2.5 text-[13px] text-ink" data-testid="tag">
+            {t}
+            <button type="button" aria-label={`移除标签 ${t}`} onClick={() => onChange(tags.filter((x) => x !== t))} className="grid size-[22px] place-items-center rounded-full text-muted hover:bg-surface hover:text-ink">
+              ×
+            </button>
+          </span>
+        ))}
+        <input
+          aria-labelledby="tags-label"
+          name="tags"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKey}
+          onBlur={commit}
+          placeholder={tags.length ? "" : "输入后回车，多个用逗号隔开"}
+          className="min-w-20 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-faint"
+        />
+      </div>
+    </div>
+  );
+}
+
+// ───────────── 集 ─────────────
+
+type UploadState = { name: string; progress: number; index?: number; total?: number };
+
+const MEDIA_TONE: Record<MediaType, string> = {
+  video: "bg-[#1f2a3a] text-[#e9e1cf]",
+  audio: "bg-amber-soft text-amber-text",
+  pdf: "bg-danger-soft text-danger-text",
+  epub: "bg-ok-soft text-ok",
+  image: "bg-chip text-muted",
+  other: "bg-chip text-muted",
+};
+
+function MediaTag({ type }: { type: MediaType }) {
+  return <span className={cx("inline-grid h-[22px] min-w-11 shrink-0 place-items-center rounded-md px-1.5 font-mono text-[11px] font-medium", MEDIA_TONE[type])}>{MEDIA_LABEL[type]}</span>;
+}
+
+function EpisodesSection({ work }: { work: WorkDetail }) {
+  const qc = useQueryClient();
+  const act = useAct();
+  const toast = useToast();
+  const setWork = useSetWork();
+  const lib = work.origin === "library";
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(work.episodes.length <= 3 ? work.episodes.map((e) => e.id) : []));
+  const [adding, setAdding] = useState(false);
+  const [bulk, setBulk] = useState<UploadState | null>(null);
+  const [uploads, setUploads] = useState<Record<string, UploadState>>({});
+  const total = work.episodes.reduce((s, e) => s + (e.duration ?? 0), 0);
+
+  const toggle = (id: string) =>
+    setExpanded((s) => {
+      const next = new Set(s);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+
+  const reorder = (eps: Episode[]) => {
+    setWork({ ...work, episodes: eps });
+    // 先按新顺序显示；失败了重新拉取，退回服务端的顺序
+    return act(() => api<WorkDetail>(`/works/${work.id}/episodes/reorder`, { method: "POST", body: { ids: eps.map((e) => e.id) } })).then((w) =>
+      w ? setWork(w) : qc.invalidateQueries({ queryKey: keys.work(work.id) }),
+    );
+  };
+
+  const uploadTo = async (ep: Episode, files: File[]) => {
+    setExpanded((s) => new Set(s).add(ep.id));
+    let latest: WorkDetail | undefined;
+    for (const f of files) {
+      setUploads((u) => ({ ...u, [ep.id]: { name: f.name, progress: 0 } }));
+      try {
+        latest = await upload<WorkDetail>(`/episodes/${ep.id}/assets?fileName=${encodeURIComponent(f.name)}`, f, (p) => setUploads((u) => ({ ...u, [ep.id]: { name: f.name, progress: p } })));
+      } catch (err) {
+        toast.error(new Error(`${f.name}：${(err as Error).message}`));
+      }
+    }
+    setUploads(({ [ep.id]: _, ...rest }) => rest);
+    setWork(latest);
+  };
+
+  /** 批量建集：按文件名自然排序，每个文件一集，集名是去掉扩展名的文件名 */
+  const bulkUpload = async (files: File[]) => {
+    const list = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    let latest: WorkDetail | undefined;
+    for (const [i, f] of list.entries()) {
+      setBulk({ name: f.name, progress: 0, index: i + 1, total: list.length });
+      try {
+        const created = await api<WorkDetail>(`/works/${work.id}/episodes`, { method: "POST", body: { title: f.name.replace(/\.[^.]+$/, "") } });
+        const ep = created.episodes.at(-1)!;
+        latest = await upload<WorkDetail>(`/episodes/${ep.id}/assets?fileName=${encodeURIComponent(f.name)}`, f, (p) => setBulk({ name: f.name, progress: p, index: i + 1, total: list.length }));
+      } catch (err) {
+        toast.error(new Error(`${f.name}：${(err as Error).message}`));
+      }
+    }
+    setBulk(null);
+    if (latest) setWork(latest);
+    else setWork(await api<WorkDetail>(`/works/${work.id}`).catch(() => undefined));
+  };
+
+  const row = (ep: Episode, i: number, handle?: React.ReactNode) => (
+    <EpisodeRow
+      key={ep.id}
+      work={work}
+      ep={ep}
+      index={i}
+      handle={handle}
+      expanded={expanded.has(ep.id)}
+      onToggle={() => toggle(ep.id)}
+      upload={uploads[ep.id]}
+      onUpload={(files) => uploadTo(ep, files)}
+      onMove={(d) => reorder(swap(work.episodes, i, i + d))}
+    />
+  );
+
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line-soft px-6 py-5">
+        <div className="flex items-baseline gap-2.5">
+          <h2 className="font-serif text-[22px] font-bold">集</h2>
+          <span className="text-sm text-muted">
+            {work.episodes.length} 集{total > 0 && ` · 共 ${fmtTotal(total)}`}
+          </span>
+        </div>
+        {!lib && (
+          <Button size="sm" icon={<IconPlus size={16} />} onClick={() => setAdding(true)}>
+            添加一集
+          </Button>
+        )}
+      </div>
+
+      {!lib && (
+        <div className="flex flex-col gap-3 border-b border-line-soft px-6 py-4">
+          {adding && (
+            <form
+              className="flex flex-wrap gap-2.5"
+              data-testid="new-episode"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const input = e.currentTarget.elements.namedItem("title") as HTMLInputElement;
+                const w = await act(() => api<WorkDetail>(`/works/${work.id}/episodes`, { method: "POST", body: { title: input.value } }));
+                if (w) {
+                  setWork(w);
+                  setExpanded((s) => new Set(s).add(w.episodes.at(-1)!.id));
+                  input.value = "";
+                }
+              }}
+            >
+              <Input name="title" placeholder="新一集的标题" required autoFocus className="flex-[1_1_240px]" />
+              <Button type="submit" variant="dark">
+                添加
+              </Button>
+              <Button onClick={() => setAdding(false)}>完成</Button>
+            </form>
+          )}
+          {bulk ? (
+            <div className="flex flex-col gap-2 text-sm text-muted" data-testid="bulk-progress">
+              <span>
+                正在上传（{bulk.index}/{bulk.total}）{bulk.name}
+              </span>
+              <Progress value={bulk.progress} label="上传进度" />
+            </div>
+          ) : (
+            <DropZone onFiles={bulkUpload} testId="bulk-file">
+              批量建集：拖入文件，或点击选择（每个文件一集，按文件名排序）
+            </DropZone>
+          )}
+        </div>
+      )}
+
+      {work.episodes.length === 0 ? (
+        <p className="px-6 py-8 text-center text-sm text-muted">还没有集。</p>
+      ) : lib ? (
+        <ol>{work.episodes.map((ep, i) => <li key={ep.id}>{row(ep, i)}</li>)}</ol>
+      ) : (
+        <SortableList items={work.episodes} onReorder={reorder} renderItem={(ep, i, handle) => row(ep, i, handle)} />
+      )}
+    </Card>
+  );
+}
+
+function EpisodeRow({
+  work,
+  ep,
+  index,
+  handle,
+  expanded,
+  onToggle,
+  upload,
+  onUpload,
+  onMove,
+}: {
+  work: WorkDetail;
+  ep: Episode;
+  index: number;
+  handle?: React.ReactNode;
+  expanded: boolean;
+  onToggle: () => void;
+  upload?: UploadState;
+  onUpload: (files: File[]) => void;
+  onMove: (delta: -1 | 1) => void;
+}) {
+  const act = useAct();
+  const confirm = useConfirm();
+  const setWork = useSetWork();
+  const lib = work.origin === "library";
+  const [renaming, setRenaming] = useState(false);
+  const kinds = [...new Set(ep.assets.map((a) => a.mediaType))];
+
+  const rename = async (title: string) => {
+    setRenaming(false);
+    if (!title.trim() || title === ep.title) return;
+    setWork(await act(() => api<WorkDetail>(`/episodes/${ep.id}`, { method: "PATCH", body: { title } })));
+  };
+
+  return (
+    <div className="border-b border-line-soft last:border-b-0" data-testid="episode" data-episode-id={ep.id}>
+      <div className={cx("flex items-center gap-3 py-2.5 pr-4", lib ? "pl-5" : "pl-2")}>
+        {handle}
+        <span className="w-7 shrink-0 font-mono text-[13px] text-faint">{String(index + 1).padStart(2, "0")}</span>
+        {renaming ? (
+          <input
+            autoFocus
+            aria-label="这一集的标题"
+            defaultValue={ep.title}
+            data-testid="rename-input"
+            onBlur={(e) => rename(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") rename(e.currentTarget.value);
+              if (e.key === "Escape") setRenaming(false);
+            }}
+            className={cx(inputClass, "h-10 flex-1")}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={expanded}
+            data-testid="ep-toggle"
+            className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-left"
+          >
+            <span className="font-semibold" data-testid="ep-title">
+              {ep.title}
+            </span>
+            {ep.duration != null && <span className="text-[13px] text-muted">{fmtDur(ep.duration)}</span>}
+            <span className="flex gap-1.5">
+              {kinds.map((k) => (
+                <MediaTag key={k} type={k} />
+              ))}
+            </span>
+            {ep.assets.length === 0 && <span className="text-[13px] text-faint">还没有文件</span>}
+            <IconChevron size={14} className={cx("ml-auto shrink-0 text-faint transition", expanded && "rotate-90")} />
+          </button>
+        )}
+        {upload && (
+          <span className="flex items-center gap-2 text-[13px] whitespace-nowrap text-muted">
+            <Progress value={upload.progress} className="w-24" label={`上传 ${upload.name}`} />
+            {Math.round(upload.progress * 100)}%
+          </span>
+        )}
+        {!lib && (
+          <Menu
+            items={[
+              { label: "重命名", onSelect: () => setRenaming(true) },
+              { label: "上移", onSelect: () => onMove(-1), disabled: index === 0 },
+              { label: "下移", onSelect: () => onMove(1), disabled: index === work.episodes.length - 1 },
+              {
+                label: "删除这一集",
+                danger: true,
+                onSelect: async () => {
+                  if (!(await confirm({ title: `删除「${ep.title}」？`, body: `这一集和它的 ${ep.assets.length} 个文件会一起删除，不能撤销。`, action: "删除", danger: true }))) return;
+                  await act(() => api(`/episodes/${ep.id}`, { method: "DELETE" }), { invalidate: [keys.work(work.id), keys.works] });
+                },
+              },
+            ]}
+          />
+        )}
+      </div>
+
+      {expanded && (
+        <div className={cx("flex flex-col gap-2 pr-6 pb-5", lib ? "pl-16" : "pl-6 sm:pl-[76px]")}>
+          {ep.assets.map((a) => (lib ? <LibraryAssetRow key={a.id} asset={a} /> : <AssetRow key={a.id} work={work} asset={a} />))}
+          {!lib && (
+            <>
+              <DropZone onFiles={onUpload} testId="episode-file">
+                拖入文件，或点击选择 — 视频、音频、PDF、EPUB 都可以
+              </DropZone>
+              <p className="text-xs leading-relaxed text-muted">同一进度组的音视频共用播放进度（比如视频和它的音频版）；PDF、EPUB 这类附件不参与播放。</p>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function assetInfo(a: Asset) {
+  return [fmtSize(a.fileSize), a.duration ? fmtDur(a.duration) : null, a.chapters?.length ? `${a.chapters.length} 章` : null].filter(Boolean).join(" · ");
+}
+
+function AssetRow({ work, asset: a }: { work: WorkDetail; asset: Asset }) {
+  const act = useAct();
+  const confirm = useConfirm();
+  const setWork = useSetWork();
+  const [group, setGroup] = useState(a.timelineGroup ?? "");
+  useEffect(() => setGroup(a.timelineGroup ?? ""), [a.timelineGroup]);
+  const patch = async (body: { role?: AssetRole; timelineGroup?: string | null }) => setWork(await act(() => api<WorkDetail>(`/assets/${a.id}`, { method: "PATCH", body })));
+
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line-soft bg-sunken px-3 py-2.5" data-testid="asset">
+      <MediaTag type={a.mediaType} />
+      <span className="flex min-w-0 flex-[1_1_220px] flex-col leading-snug">
+        <span className="truncate text-sm font-medium">{a.title ?? a.fileName}</span>
+        <span className="text-xs text-muted">{assetInfo(a)}</span>
+      </span>
+      <label className="flex items-center gap-1.5 text-xs text-muted">
+        用途
+        <select
+          name="role"
+          value={a.role}
+          onChange={(e) => patch({ role: e.target.value as AssetRole })}
+          className="h-9 rounded-lg border border-line bg-surface px-2 text-[13px] text-ink"
+        >
+          {Object.entries(ROLE_LABEL).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex items-center gap-1.5 text-xs text-muted" title="同组的音视频共用播放进度">
+        进度组
+        <input
+          name="timelineGroup"
+          value={group}
+          placeholder="—"
+          onChange={(e) => setGroup(e.target.value)}
+          onBlur={() => group.trim() !== (a.timelineGroup ?? "") && patch({ timelineGroup: group.trim() || null })}
+          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+          className="h-9 w-16 rounded-lg border border-line bg-surface px-2 text-center font-mono text-[13px] text-ink"
+        />
+      </label>
+      <IconButton
+        label="删除这个文件"
+        tone="danger"
+        data-testid="delete-asset"
+        onClick={async () => {
+          if (!(await confirm({ title: `删除「${a.fileName}」？`, body: "文件会从服务器上删除，不能撤销。", action: "删除", danger: true }))) return;
+          await act(() => api(`/assets/${a.id}`, { method: "DELETE" }), { invalidate: [keys.work(work.id), keys.works] });
+        }}
+      >
+        <IconTrash size={16} />
+      </IconButton>
+    </div>
+  );
+}
+
+function LibraryAssetRow({ asset: a }: { asset: Asset }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line-soft bg-sunken px-3 py-2.5" data-testid="asset">
+      <MediaTag type={a.mediaType} />
+      <span className="flex min-w-0 flex-[1_1_220px] flex-col leading-snug">
+        <span className="truncate text-sm font-medium">{a.fileName}</span>
+        <span className="text-xs text-muted">{assetInfo(a)}</span>
+      </span>
+      <Badge>{ROLE_LABEL[a.role]}</Badge>
+    </div>
+  );
+}
+
+// ───────────── 删除 / 隐藏 ─────────────
+
+function DangerZone({ work }: { work: WorkDetail }) {
+  const act = useAct();
+  const confirm = useConfirm();
+  const [, navigate] = useLocation();
+  const lib = work.origin === "library";
+  const files = work.episodes.reduce((n, e) => n + e.assets.length, 0);
+  return (
+    <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-danger-line bg-danger-soft px-6 py-5">
+      <div className="flex flex-col gap-0.5">
+        <strong>{lib ? "隐藏作品" : "删除作品"}</strong>
+        <span className="text-[13px] text-danger-text">
+          {lib
+            ? "App 里将看不到它，媒体目录里的文件不会被删除。之后可以在「媒体库」页恢复。"
+            : `连同 ${work.episodes.length} 集和全部 ${files} 个文件一起删除，不能撤销。`}
+        </span>
+      </div>
+      <Button
+        variant="danger"
+        size="sm"
+        data-testid="delete-work"
+        onClick={async () => {
+          const ok = await confirm(
+            lib
+              ? { title: `隐藏「${work.title}」？`, body: "App 里将看不到它，媒体目录里的文件不会被删除。", action: "隐藏" }
+              : { title: `删除「${work.title}」？`, body: "作品和全部文件都会删除，不能撤销。", action: "删除", danger: true },
+          );
+          if (!ok) return;
+          const done = await act(() => api(`/works/${work.id}`, { method: "DELETE" }).then(() => true), {
+            ok: lib ? "已隐藏" : "已删除",
+            invalidate: [keys.works],
+          });
+          if (done) navigate("/works");
+        }}
+      >
+        {lib ? "隐藏作品…" : "删除作品…"}
+      </Button>
+    </section>
+  );
+}

@@ -43,7 +43,7 @@ jobs:
           info=$(curl -sf http://127.0.0.1:18080/api/v1/server/info)
           echo "$info"
           [ "$(echo "$info" | jq -r .version)" = "$(jq -r .version server/package.json)" ]
-          curl -sf http://127.0.0.1:18080/admin/ | grep -q '<script src="app.js">'
+          curl -sf http://127.0.0.1:18080/admin/ | grep -q 'src="/admin/index.js"'
 
   docker:
     runs-on: ubuntu-latest

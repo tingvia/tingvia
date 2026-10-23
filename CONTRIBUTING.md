@@ -14,13 +14,14 @@
 ```bash
 cd server
 bun install
-bun run dev          # http://localhost:8080/admin/
+bun run dev          # http://localhost:8080/admin/（同时自动重新打包管理后台，改完刷新浏览器）
 bun test             # 单元、接口、协议一致性测试
 bun run typecheck
 ```
 
 - 改了导入规则：先改 `spec/import-rules/cases.json` 的用例，再改实现（App 端也用同一份用例）。
-- 新增后台静态文件或数据库迁移：加进 `server/src/embedded.js`（单文件二进制只带这里列出的文件，`test/embedded.test.ts` 会检查）。
+- 新增数据库迁移：加进 `server/src/embedded.js`（单文件二进制只带这里列出的文件，`test/embedded.test.ts` 会检查）。
+- 管理后台在 `server/admin`：React + TypeScript + Tailwind CSS，`admin/build.ts` 用 Bun 打包到 `admin/dist`（不进 git，测试前会自动打包）。颜色只用 `admin/src/app.css` 里的语义 token，深浅色自动适配；接口返回的类型手写在 `admin/src/types.ts`，改了后台接口的返回字段要同步。
 - 数据库迁移只新增表和列，不删、不改已有列：老版本的库要能直接升级。
 - 改了客户端接口的响应：同步更新 `spec/openapi.yaml`，`test/protocol.test.ts` 会把真实响应和文档对一遍。
 - 管理后台浏览器测试：`scripts/admin-ui.sh`（需要 Playwright 的 chromium）。

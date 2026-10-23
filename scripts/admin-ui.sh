@@ -16,7 +16,7 @@ trap cleanup EXIT
 
 [[ -d "$DEPS/node_modules/playwright-core" ]] || npm install --prefix "$DEPS" --silent playwright-core@1 >/dev/null
 
-(cd "$ROOT/server" && TINGVIA_DATA_DIR="$DATA" PORT="$PORT" TINGVIA_ADMIN_PASSWORD="$PASSWORD" exec bun src/index.ts >"$DATA/server.log" 2>&1) &
+(cd "$ROOT/server" && bun admin/build.ts >/dev/null && TINGVIA_DATA_DIR="$DATA" PORT="$PORT" TINGVIA_ADMIN_PASSWORD="$PASSWORD" exec bun src/index.ts >"$DATA/server.log" 2>&1) &
 SERVER_PID=$!
 for _ in $(seq 50); do curl -sf "$BASE/api/v1/server/info" >/dev/null && break; sleep 0.1; done
 

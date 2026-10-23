@@ -186,6 +186,16 @@ describe("协议一致性（spec/openapi.yaml）", () => {
     expect(found.items.length).toBe(1);
   });
 
+  test("/home：推荐和公告", async () => {
+    await admin("/featured", { method: "POST", body: JSON.stringify({ workId, blurb: "从第一集听起" }) });
+    await admin("/notices", { method: "POST", body: JSON.stringify({ title: "上新了", body: "第二季", workId, endsAt: "2099-01-01T00:00:00Z" }) });
+    const info: any = await (await client("/server/info", { auth: false })).json();
+    expect(info.capabilities).toContain("home");
+    const home = await conforms(await client("/home"), "/home");
+    expect(home.featured.length).toBe(1);
+    expect(home.notices.length).toBe(1);
+  });
+
   test("封面、资源流、下载按文档的状态码返回", async () => {
     const detail: any = await (await client(`/works/${workId}`)).json();
     const asset = detail.episodes[0].assets.find((a: any) => a.mediaType === "audio");

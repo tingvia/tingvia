@@ -26,5 +26,7 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false,
     "noPropertyAccessFromIndexSignature": false
-  }
+  },
+  // 管理后台源码另有 admin/tsconfig.json（浏览器环境）
+  "exclude": ["admin/src", "admin/dist", "node_modules", "dist"]
 }

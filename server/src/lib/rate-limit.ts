@@ -12,6 +12,8 @@ export class RateLimiter {
   take(key: string, now = Date.now()): boolean {
     const entry = this.hits.get(key);
     if (!entry || entry.resetAt <= now) {
+      // 先删再插：过期后重新计数的键要排到最后，淘汰时才不会被当成最早的
+      this.hits.delete(key);
       if (this.hits.size >= this.maxKeys) this.evict(now);
       this.hits.set(key, { count: 1, resetAt: now + this.windowMs });
       return true;

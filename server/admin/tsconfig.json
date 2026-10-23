@@ -1,0 +1,10 @@
+{
+  // 管理后台（浏览器）的类型检查：和服务端分开，服务端代码里不该出现 DOM 类型
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "types": []
+  },
+  "include": ["src"],
+  "exclude": []
+}

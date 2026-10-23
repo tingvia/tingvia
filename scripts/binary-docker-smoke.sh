@@ -26,7 +26,7 @@ docker run -d --name "$NAME" -p "$PORT:8080" --user "$(id -u):$(id -g)" \
   -e TINGVIA_DATA_DIR=/data -e TINGVIA_LIBRARIES=/media -e TINGVIA_ADMIN_PASSWORD=smoke-password -e TINGVIA_WATCH_DEBOUNCE_MS=500 \
   debian:10 /app/tingvia-server >/dev/null
 for _ in $(seq 100); do curl -sf "$BASE/api/v1/server/info" >/dev/null && break; sleep 0.2; done
-curl -sf "$BASE/admin/" | grep -q '<script src="app.js">' || fail "管理后台页面"
+curl -sf "$BASE/admin/" | grep -q 'src="/admin/index.js"' || fail "管理后台页面"
 
 J=(-s -b "$WORK/cookie" -c "$WORK/cookie" -H "x-tingvia-admin: 1" -H "content-type: application/json")
 curl "${J[@]}" -d '{"password":"smoke-password"}' "$BASE/admin/api/login" >/dev/null

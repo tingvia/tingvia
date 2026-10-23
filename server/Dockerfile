@@ -1,3 +1,13 @@
+# 第一段：打包管理后台（React、Tailwind 只在这里用到）。产物是纯静态文件，和架构无关，
+# 所以固定在构建机自己的平台上跑，多架构镜像不用在 QEMU 里各打包一遍
+FROM --platform=$BUILDPLATFORM oven/bun:1.4-alpine AS admin
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+COPY admin ./admin
+RUN bun admin/build.ts
+
+# 第二段：运行时只装生产依赖，带上后台的打包产物
 FROM oven/bun:1.4-alpine
 
 WORKDIR /app
@@ -6,7 +16,7 @@ RUN bun install --frozen-lockfile --production
 
 COPY src ./src
 COPY drizzle ./drizzle
-COPY admin ./admin
+COPY --from=admin /app/admin/dist ./admin/dist
 
 # 媒体库默认是 /media：把 NAS 上的媒体目录只读挂到这里（-v /volume1/有声书:/media:ro）就会被扫描。
 # 元数据用内置的 music-metadata 读取；需要 ffprobe 兜底时自己加一层：RUN apk add --no-cache ffmpeg

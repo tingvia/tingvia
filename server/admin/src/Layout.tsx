@@ -1,0 +1,89 @@
+// 外壳：左侧导航（手机上变成顶部一行可横向滑动的导航）+ 内容区
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, type ReactNode } from "react";
+import { Link, useLocation } from "wouter";
+import { keys, useLibraries, useServerInfo, useSettings, useWorks } from "./queries";
+import { Seal } from "./ui/Cover";
+import { IconBooks, IconDevices, IconFolder, IconLogout, IconMegaphone, IconSliders } from "./ui/icons";
+import { cx } from "./ui/kit";
+
+const NAV = [
+  { href: "/works", label: "作品", icon: IconBooks },
+  { href: "/home", label: "首页运营", icon: IconMegaphone },
+  { href: "/libraries", label: "媒体库", icon: IconFolder },
+  { href: "/access", label: "设备与邀请", icon: IconDevices },
+  { href: "/settings", label: "设置", icon: IconSliders },
+];
+
+export function Layout({ children, onLogout }: { children: ReactNode; onLogout: () => void }) {
+  const [location] = useLocation();
+  const settings = useSettings().data;
+  const info = useServerInfo().data;
+  const works = useWorks().data;
+  const libraries = useLibraries().data;
+  const scanning = libraries?.some((l) => l.status === "scanning");
+  // 媒体库扫完一次（上次扫描时间变了），作品列表和打开过的作品详情跟着刷新；第一次拿到媒体库不算
+  const qc = useQueryClient();
+  const scannedAt = libraries?.map((l) => l.lastScanAt).join();
+  const lastScannedAt = useRef(scannedAt);
+  useEffect(() => {
+    const prev = lastScannedAt.current;
+    lastScannedAt.current = scannedAt;
+    if (prev === undefined || prev === scannedAt) return;
+    qc.invalidateQueries({ queryKey: keys.works });
+    qc.invalidateQueries({ queryKey: keys.workDetails });
+  }, [qc, scannedAt]);
+
+  return (
+    <div className="flex min-h-screen flex-col bg-bg md:flex-row">
+      <aside className="flex shrink-0 flex-col gap-3 border-b border-line bg-side px-3 pt-4 pb-2 md:sticky md:top-0 md:h-screen md:w-[232px] md:gap-7 md:border-r md:border-b-0 md:px-4 md:py-7">
+        <div className="flex items-center gap-3 px-2.5">
+          <Seal className="size-9 text-xl" />
+          <div className="flex min-w-0 flex-col leading-tight">
+            <span className="font-serif text-lg font-bold">Tingvia</span>
+            <span className="truncate text-xs text-muted" data-testid="server-name">
+              {settings?.name ?? " "}
+              {info?.version && <span> · {info.version}</span>}
+            </span>
+          </div>
+        </div>
+        <nav aria-label="主导航" className="-mx-1 flex gap-0.5 overflow-x-auto px-1 md:mx-0 md:flex-col md:overflow-visible md:px-0">
+          {NAV.map(({ href, label, icon: Icon }) => {
+            const active = location === href || location.startsWith(`${href}/`);
+            return (
+              <Link
+                key={href}
+                href={href}
+                aria-current={active ? "page" : undefined}
+                className={cx(
+                  "flex min-h-11 shrink-0 items-center gap-3 rounded-[10px] px-3 whitespace-nowrap transition",
+                  active ? "bg-amber-soft font-semibold text-amber-text" : "text-ink-2 hover:bg-sunken/60 hover:text-ink",
+                )}
+              >
+                <Icon />
+                <span className="md:flex-1">{label}</span>
+                {href === "/works" && works && <span className={cx("text-xs", !active && "text-muted")}>{works.length}</span>}
+                {href === "/libraries" && scanning && <span role="img" aria-label="正在扫描" className="size-2 rounded-full bg-scan" />}
+              </Link>
+            );
+          })}
+        </nav>
+        <button
+          type="button"
+          onClick={onLogout}
+          className="hidden min-h-11 items-center gap-3 rounded-[10px] px-3 text-sm text-muted transition hover:text-ink md:mt-auto md:flex"
+        >
+          <IconLogout />
+          退出登录
+        </button>
+      </aside>
+      <main className="min-w-0 flex-1 px-4 pt-8 pb-20 sm:px-8 lg:px-14 lg:pt-10">
+        <div className="mx-auto flex max-w-[1120px] flex-col gap-6">{children}</div>
+        <button type="button" onClick={onLogout} className="mx-auto mt-12 flex min-h-11 items-center gap-2 text-sm text-muted md:hidden">
+          <IconLogout />
+          退出登录
+        </button>
+      </main>
+    </div>
+  );
+}

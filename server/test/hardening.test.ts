@@ -35,6 +35,12 @@ describe("请求体上限", () => {
       expect(((await res.json()) as any).error.code).toBe("payload_too_large");
     }
   });
+
+  test("客户端接口的 413 也带跨域头，浏览器能读到错误", async () => {
+    const res = await post("/api/v1/auth/join", JSON.stringify({ code: "x".repeat(1024 * 1024) }), { origin: "https://web.example", "x-forwarded-for": "203.0.113.51" });
+    expect(res.status).toBe(413);
+    expect(res.headers.get("access-control-allow-origin")).toBe("*");
+  });
 });
 
 describe("限流", () => {
@@ -63,6 +69,40 @@ describe("限流", () => {
     expect(l.take("d", 1)).toBe(false);
     expect(l.retryAfter("d", 1)).toBe(60);
   });
+
+  test("过期后重新计数的键排到最后，不会被当成最早的挤掉", () => {
+    const l = new RateLimiter(1, 10, 3);
+    l.take("a", 0);
+    l.take("b", 5);
+    // a 过期后重新开始计数（表没满，不触发淘汰），现在 b 才是最早的
+    expect(l.take("a", 11)).toBe(true);
+    l.take("c", 11);
+    // 表满：挤掉的应该是 b，a 还在计数
+    l.take("d", 12);
+    expect(l.take("a", 13)).toBe(false);
+    expect(l.take("b", 13)).toBe(true);
+  });
+
+  test("外网的全局登录上限不影响局域网里的管理员；超长的旧密码仍能登录", async () => {
+    const longPassword = "长".repeat(300);
+    const d = mkdtempSync(join(tmpdir(), "tingvia-hard2-"));
+    try {
+      const c2 = await createContext(loadConfig({ TINGVIA_DATA_DIR: d, TINGVIA_ADMIN_PASSWORD: longPassword, TINGVIA_TRUST_PROXY: "1" }), () => {});
+      const a2 = createApp(c2);
+      const login = (ip: string, password: string) =>
+        a2.request(`${BASE}/admin/api/login`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ip }, body: JSON.stringify({ password }) });
+      // 10 个外网 IP 各试 10 次，把全局额度用完
+      for (let i = 0; i < 10; i++) for (let j = 0; j < 10; j++) expect((await login(`203.0.113.${100 + i}`, "nope")).status).toBe(401);
+      const fresh = await login("203.0.113.200", longPassword);
+      expect(fresh.status).toBe(429);
+      expect(((await fresh.json()) as any).error.message).toContain("登录尝试过于频繁");
+      // 局域网里不受全局上限影响
+      expect((await login("192.168.1.20", longPassword)).status).toBe(200);
+      expect((await login("fd00::20", "nope")).status).toBe(401);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
 
 describe("响应头与后台静态文件", () => {
@@ -74,6 +114,10 @@ describe("响应头与后台静态文件", () => {
     const api = await app.request(`${BASE}/api/v1/server/info`);
     expect(api.headers.get("x-content-type-options")).toBe("nosniff");
     expect(api.headers.get("referrer-policy")).toBe("no-referrer");
+    // 跳转、404 这类 Hono 生成的响应也带上
+    for (const path of ["/", "/admin", "/api/v1/nope"]) {
+      expect([path, (await app.request(`${BASE}${path}`)).headers.get("x-content-type-options")]).toEqual([path, "nosniff"]);
+    }
   });
 
   test("原型上的属性名不会被当成后台文件", async () => {
@@ -89,4 +133,23 @@ describe("响应头与后台静态文件", () => {
     const plain = await post("/admin/api/login", JSON.stringify({ password: PASSWORD }), { "x-forwarded-for": "203.0.113.21" });
     expect(plain.headers.get("set-cookie")).not.toContain("Secure");
   });
+});
+
+describe("启动", () => {
+  test("端口被占用时以非 0 退出，NAS / Docker 才会报错或重启", async () => {
+    const blocker = Bun.serve({ port: 0, fetch: () => new Response() });
+    const d = mkdtempSync(join(tmpdir(), "tingvia-boot-"));
+    try {
+      const proc = Bun.spawn(["bun", "src/index.ts"], {
+        cwd: join(import.meta.dir, ".."),
+        env: { ...process.env, PORT: String(blocker.port), TINGVIA_DATA_DIR: d, TINGVIA_ADMIN_PASSWORD: PASSWORD },
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      expect(await proc.exited).not.toBe(0);
+    } finally {
+      blocker.stop(true);
+      rmSync(d, { recursive: true, force: true });
+    }
+  }, 20_000);
 });

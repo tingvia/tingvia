@@ -177,3 +177,38 @@ export const libraryFiles = sqliteTable(
   },
   (t) => [uniqueIndex("library_files_path").on(t.libraryId, t.relPath)],
 );
+
+/** 首页推荐：App 首页顶部的推荐轮播（spec/openapi.yaml `/home`） */
+export const featured = sqliteTable(
+  "featured",
+  {
+    id: text("id").primaryKey(),
+    workId: text("work_id")
+      .notNull()
+      .references(() => works.id),
+    // 推荐语，可以为空
+    blurb: text("blurb"),
+    sortOrder: integer("sort_order").notNull(),
+    // 显示时间段，都可选：没有开始时间 = 立即，没有结束时间 = 一直显示
+    startsAt: integer("starts_at"),
+    endsAt: integer("ends_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [index("featured_order").on(t.sortOrder)],
+);
+
+/** 服务器公告：App 首页最上面，每台设备看过收起后不再出现 */
+export const notices = sqliteTable("notices", {
+  id: text("id").primaryKey(),
+  title: text("title").notNull(),
+  body: text("body").notNull().default(""),
+  // 「去听」链接的作品，可选
+  workId: text("work_id").references(() => works.id),
+  startsAt: integer("starts_at"),
+  endsAt: integer("ends_at"),
+  // 管理员撤下的时间；重新发布时清空
+  withdrawnAt: integer("withdrawn_at"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});

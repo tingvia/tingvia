@@ -19,8 +19,8 @@ PID=$!
 for _ in $(seq 50); do curl -sf "$BASE/api/v1/server/info" >/dev/null && break; sleep 0.1; done
 
 fail() { echo "✘ $1"; cat "$WORK/server.log"; exit 1; }
-curl -sf "$BASE/admin/" | grep -q '<script src="app.js">' || fail "管理后台页面"
-curl -sf "$BASE/admin/app.js" | grep -q "renderLibraries" || fail "管理后台脚本"
+curl -sf "$BASE/admin/" | grep -q 'src="/admin/index.js"' || fail "管理后台页面"
+curl -sf "$BASE/admin/index.js" | grep "首页运营" >/dev/null || fail "管理后台脚本"
 curl -sf "$BASE/api/v1/server/info" | grep -q '"protocolVersion"' || fail "server/info"
 J=(-s -b "$WORK/cookie" -c "$WORK/cookie" -H "x-tingvia-admin: 1" -H "content-type: application/json")
 curl "${J[@]}" -d '{"password":"smoke-password"}' "$BASE/admin/api/login" >/dev/null

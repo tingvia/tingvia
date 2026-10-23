@@ -1,0 +1,3 @@
+[test]
+# 测试前确保管理后台打包过：src/embedded.js 引用的是 admin/dist 里的产物
+preload = ["./test/preload.ts"]

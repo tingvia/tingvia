@@ -1,0 +1,181 @@
+@import "tailwindcss";
+
+/*
+ * 墨与琥珀（和 App 同一套）：浅色是纸面，深色是墨色。
+ * 颜色都是语义 token，组件里只用 bg-surface、text-muted 这类名字；换深浅色只换下面的变量。
+ * 跟随系统时看 prefers-color-scheme，设置里选了「纸面」/「墨色」时 <html data-theme> 覆盖它。
+ */
+:root {
+  --c-bg: #f5f2ec;
+  --c-side: #ede8df;
+  --c-surface: #ffffff;
+  --c-sunken: #faf8f4;
+  --c-line: #e2dcd1;
+  --c-line-soft: #ece7de;
+  --c-line-strong: #dcd5c8;
+  --c-ink: #1a1916;
+  --c-ink-2: #3f3a33;
+  --c-muted: #5f594f;
+  --c-faint: #8a8377;
+  --c-amber: #f0a640;
+  --c-on-amber: #1f1405;
+  --c-amber-text: #9a5a08;
+  --c-amber-soft: #f7e3c2;
+  --c-amber-wash: #fdf6ea;
+  --c-ok: #25683f;
+  --c-ok-soft: #e3f1e7;
+  --c-danger: #b3261e;
+  --c-danger-text: #8c2f27;
+  --c-danger-soft: #fbf1ee;
+  --c-danger-line: #ebcfc9;
+  --c-invert: #1a1916;
+  --c-on-invert: #f5f2ec;
+  --c-chip: #ede8df;
+  --c-track: #eae4d9;
+  --shadow-pop: 0 16px 40px -16px rgb(26 25 22 / 0.45);
+  color-scheme: light;
+}
+
+/* 深色写了两遍（手动选「墨色」、跟随系统）：CSS 没法共用一段声明，改的时候两处一起改 */
+:root[data-theme="dark"] {
+  --c-bg: #0b0c0f;
+  --c-side: #111317;
+  --c-surface: #15171c;
+  --c-sunken: #0f1115;
+  --c-line: #262a33;
+  --c-line-soft: #1f2229;
+  --c-line-strong: #2c3039;
+  --c-ink: #ece8e1;
+  --c-ink-2: #c9c3b9;
+  --c-muted: #a39e95;
+  --c-faint: #7d786f;
+  --c-amber-text: #f0a640;
+  --c-amber-soft: rgb(240 166 64 / 0.16);
+  --c-amber-wash: rgb(240 166 64 / 0.07);
+  --c-ok: #7ad3a0;
+  --c-ok-soft: rgb(91 196 138 / 0.14);
+  --c-danger: #f2726a;
+  --c-danger-text: #f2948d;
+  --c-danger-soft: rgb(242 114 106 / 0.1);
+  --c-danger-line: rgb(242 114 106 / 0.28);
+  --c-invert: #ece8e1;
+  --c-on-invert: #0b0c0f;
+  --c-chip: #1f2229;
+  --c-track: #1c1f26;
+  --shadow-pop: 0 16px 40px -16px rgb(0 0 0 / 0.8);
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --c-bg: #0b0c0f;
+    --c-side: #111317;
+    --c-surface: #15171c;
+    --c-sunken: #0f1115;
+    --c-line: #262a33;
+    --c-line-soft: #1f2229;
+    --c-line-strong: #2c3039;
+    --c-ink: #ece8e1;
+    --c-ink-2: #c9c3b9;
+    --c-muted: #a39e95;
+    --c-faint: #7d786f;
+    --c-amber-text: #f0a640;
+    --c-amber-soft: rgb(240 166 64 / 0.16);
+    --c-amber-wash: rgb(240 166 64 / 0.07);
+    --c-ok: #7ad3a0;
+    --c-ok-soft: rgb(91 196 138 / 0.14);
+    --c-danger: #f2726a;
+    --c-danger-text: #f2948d;
+    --c-danger-soft: rgb(242 114 106 / 0.1);
+    --c-danger-line: rgb(242 114 106 / 0.28);
+    --c-invert: #ece8e1;
+    --c-on-invert: #0b0c0f;
+    --c-chip: #1f2229;
+    --c-track: #1c1f26;
+    --shadow-pop: 0 16px 40px -16px rgb(0 0 0 / 0.8);
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--c-bg);
+  --color-side: var(--c-side);
+  --color-surface: var(--c-surface);
+  --color-sunken: var(--c-sunken);
+  --color-line: var(--c-line);
+  --color-line-soft: var(--c-line-soft);
+  --color-line-strong: var(--c-line-strong);
+  --color-ink: var(--c-ink);
+  --color-ink-2: var(--c-ink-2);
+  --color-muted: var(--c-muted);
+  --color-faint: var(--c-faint);
+  --color-amber: var(--c-amber);
+  --color-on-amber: var(--c-on-amber);
+  --color-amber-text: var(--c-amber-text);
+  --color-amber-soft: var(--c-amber-soft);
+  --color-amber-wash: var(--c-amber-wash);
+  --color-ok: var(--c-ok);
+  --color-ok-soft: var(--c-ok-soft);
+  --color-danger: var(--c-danger);
+  --color-danger-text: var(--c-danger-text);
+  --color-danger-soft: var(--c-danger-soft);
+  --color-danger-line: var(--c-danger-line);
+  --color-invert: var(--c-invert);
+  --color-on-invert: var(--c-on-invert);
+  --color-chip: var(--c-chip);
+  --color-track: var(--c-track);
+  --color-seal: #b8432f;
+  --color-on-seal: #fff6ea;
+  --color-scan: #e08a1e;
+  --shadow-pop: var(--shadow-pop);
+}
+
+@theme {
+  /* 不加载网络字体：NAS 可能不联网，CSP 也只允许本站资源。宋体标题用系统自带的 */
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", system-ui, sans-serif;
+  --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", "SimSun", serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --animate-toast-in: toast-in 180ms ease-out;
+  @keyframes toast-in {
+    from { opacity: 0; transform: translateY(-6px); }
+  }
+}
+
+@layer base {
+  html,
+  body {
+    background: var(--c-bg);
+    color: var(--c-ink);
+  }
+  body {
+    @apply font-sans text-[15px] leading-relaxed antialiased;
+  }
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--c-amber);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: rgb(240 166 64 / 0.35);
+  }
+}
+
+/* 打印邀请卡片：只留卡片本身 */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .print-card,
+  .print-card * {
+    visibility: visible;
+  }
+  .print-card {
+    position: fixed;
+    inset: 24px auto auto 24px;
+    border: 1px solid #ccc !important;
+    box-shadow: none !important;
+  }
+}
