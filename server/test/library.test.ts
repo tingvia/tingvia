@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config";
@@ -287,7 +287,7 @@ describe("删除", () => {
     mkdirSync(media);
     const r = await scan();
     expect(r.status).toBe("offline");
-    expect(r.message).toContain("空");
+    expect(r.message).toContain("empty");
     expect((await works()).length).toBe(3);
     const lib = (await json(admin("/libraries"))).items[0];
     expect(lib.status).toBe("offline");
@@ -609,7 +609,7 @@ describe("隐藏、删除与扫描的交错", () => {
 
     const res = await admin(`/works/${book.id}/unhide`, { method: "POST" });
     expect(res.status).toBe(409);
-    expect((await json(res)).error.message).toContain("没能恢复");
+    expect((await json(res)).error.message).toStartWith("Couldn't restore: ");
     expect((await json(admin("/works?hidden=1"))).items.map((w: any) => w.id)).toEqual([book.id]);
   });
 
@@ -647,7 +647,7 @@ describe("隐藏、删除与扫描的交错", () => {
         },
       });
       expect(removed).toBe(true);
-      expect(result.message).toBe("媒体库已删除，扫描中止");
+      expect(result.message?.key).toBe("媒体库已删除，扫描中止");
       expect(await works()).toEqual([]);
       expect(ctx.db.select().from(libraryFiles).all()).toEqual([]);
     });
@@ -665,7 +665,10 @@ describe("隐藏、删除与扫描的交错", () => {
     expect(failing).rejects.toThrow("磁盘错误");
     await failing.catch(() => {});
     const dto = (await json(admin("/libraries"))).items[0];
-    expect(dto).toMatchObject({ status: "error", statusMessage: "扫描出错：磁盘错误" });
+    expect(dto).toMatchObject({ status: "error", statusMessage: "Scan failed: 磁盘错误" });
+    // 数据库里存的是词条和参数，换一种语言请求就是另一种文字
+    const zh = (await json(admin("/libraries", { headers: { "accept-language": "zh-CN" } }))).items[0];
+    expect(zh.statusMessage).toBe("扫描出错：磁盘错误");
   });
 
   test("进程退出打断的扫描（数据库里留着 scanning）显示为正常", async () => {
@@ -716,3 +719,23 @@ describe("文件访问边界", () => {
   });
 });
 
+
+describe("封面", () => {
+  test("文件夹里的封面图被同名覆盖后，coverUrl 跟着变（客户端会重新下载）", async () => {
+    sampleLibrary();
+    await boot();
+    await scan();
+    const before = (await works()).find((w) => w.title === "本地示例书");
+    expect(before.coverUrl).toBeTruthy();
+    // 没变化：再扫一次 coverUrl 不变
+    await scan();
+    expect((await works()).find((w) => w.title === "本地示例书").coverUrl).toBe(before.coverUrl);
+
+    await Bun.sleep(5);
+    file("本地示例书/cover.jpg", 80);
+    utimesSync(join(media, "本地示例书/cover.jpg"), new Date(), new Date());
+    await scan();
+    const after = (await works()).find((w) => w.title === "本地示例书");
+    expect(after.coverUrl).not.toBe(before.coverUrl);
+  });
+});

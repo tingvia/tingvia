@@ -11,9 +11,11 @@ import { ACCESS_MODES, getAccessMode, getAddresses, getDevicePairing, getLanUrls
 import { ADMIN_COOKIE, adminAuth } from "../auth";
 import { inviteCode, newId, randomToken, sha256 } from "../lib/crypto";
 import { apiError, rateLimited } from "../lib/errors";
+import { langOf, Msg, msg, renderStored } from "../i18n";
 import { fileResponse } from "../lib/range";
 import { RateLimiter } from "../lib/rate-limit";
 import { clientIp, isLanClient, rateKey } from "../lib/client-ip";
+import { jsonBody } from "../lib/body";
 import { servablePath } from "../lib/safe-path";
 import { detectType, probeMedia } from "../media/probe";
 import { isIgnored } from "../library/rules";
@@ -37,6 +39,19 @@ type WorkInput = Partial<{
   seriesName: string | null;
   seriesIndex: number | null;
 }>;
+
+/** WorkInput 各字段的运行时类型（kind、tags 的内容由 validateWork 再查） */
+const WORK_FIELDS = {
+  title: "string",
+  subtitle: "string|null",
+  author: "string|null",
+  narrator: "string|null",
+  description: "string|null",
+  kind: "string",
+  tags: "array",
+  seriesName: "string|null",
+  seriesIndex: "number|null",
+} as const;
 
 /** 系列名去空格，空串当作没有 */
 const seriesNameOf = (v: string | null | undefined) => (v == null ? null : v.trim() || null);
@@ -86,10 +101,10 @@ export function adminRoutes(ctx: AppContext) {
 
   app.post("/login", async (c) => {
     const ipKey = rateKey(clientIp(c, ctx.config.trustProxy));
-    if (!loginLimiter.take(ipKey)) return rateLimited(c, loginLimiter.retryAfter(ipKey), "尝试过于频繁，请 15 分钟后再试");
+    if (!loginLimiter.take(ipKey)) return rateLimited(c, loginLimiter.retryAfter(ipKey), msg("尝试过于频繁，请 15 分钟后再试"));
     // 局域网里的请求不占全局额度：外网换着 IP 试密码，最多把外网登录堵住，管理员在家里总能登录
     if (!isLanClient(c, ctx.config.trustProxy) && !loginGlobal.take("all")) {
-      return rateLimited(c, loginGlobal.retryAfter("all"), "登录尝试过于频繁，请稍后再试");
+      return rateLimited(c, loginGlobal.retryAfter("all"), msg("登录尝试过于频繁，请稍后再试"));
     }
     const { password } = await c.req.json<{ password?: string }>().catch(() => ({ password: undefined }));
     const hash = getSetting(db, "adminPasswordHash");
@@ -157,7 +172,14 @@ export function adminRoutes(ctx: AppContext) {
   app.get("/settings", (c) => c.json(settingsDto(c)));
 
   app.patch("/settings", async (c) => {
-    const body = await c.req.json<{ name?: string; accessMode?: string; devicePairing?: boolean; publicUrl?: string; lanUrls?: string[] }>();
+    const body = await jsonBody<{ name?: string; accessMode?: string; devicePairing?: boolean; publicUrl?: string; lanUrls?: string[] }>(c, {
+      name: "string",
+      accessMode: "string",
+      devicePairing: "boolean",
+      publicUrl: "string",
+      lanUrls: "array",
+    });
+    if (body instanceof Response) return body;
     if (body.name !== undefined) {
       const name = body.name.trim();
       if (!name) return apiError(c, 400, "invalid_request", "名称不能为空");
@@ -183,21 +205,23 @@ export function adminRoutes(ctx: AppContext) {
       if (!Array.isArray(body.lanUrls)) return apiError(c, 400, "invalid_request", "lanUrls 需为数组");
       const urls = [...new Set(body.lanUrls.map((u) => String(u).trim().replace(/\/+$/, "")).filter(Boolean))];
       const bad = urls.find((u) => !/^https?:\/\/[^/]+$/.test(u));
-      if (bad) return apiError(c, 400, "invalid_request", `局域网地址格式不对：${bad}（如 http://192.168.1.10:8080）`);
+      if (bad) return apiError(c, 400, "invalid_request", "局域网地址格式不对：{url}（如 http://192.168.1.10:8080）", { url: bad });
       setSetting(db, "lanUrls", JSON.stringify(urls));
     }
     return c.json(settingsDto(c));
   });
 
   app.post("/password", async (c) => {
-    const { current, next } = await c.req.json<{ current?: string; next?: string }>();
+    const body = await jsonBody<{ current?: string; next?: string }>(c, { current: "string", next: "string" });
+    if (body instanceof Response) return body;
+    const { current, next } = body;
     const hash = getSetting(db, "adminPasswordHash");
     // 不能用 401：后台把 401 当作登录失效，会直接踢回登录页
     if (!current || !hash || !(await Bun.password.verify(current, hash))) {
       return apiError(c, 403, "wrong_password", "当前密码错误");
     }
     if (!next || next.length < 8) return apiError(c, 400, "invalid_request", "新密码至少 8 位");
-    if (next.length > MAX_PASSWORD_LENGTH) return apiError(c, 400, "invalid_request", `新密码最多 ${MAX_PASSWORD_LENGTH} 位`);
+    if (next.length > MAX_PASSWORD_LENGTH) return apiError(c, 400, "invalid_request", "新密码最多 {max} 位", { max: MAX_PASSWORD_LENGTH });
     setSetting(db, "adminPasswordHash", await Bun.password.hash(next));
     // 其他会话全部失效，只保留当前
     const token = getCookie(c, ADMIN_COOKIE)!;
@@ -223,7 +247,8 @@ export function adminRoutes(ctx: AppContext) {
   });
 
   app.post("/works", async (c) => {
-    const body = await c.req.json<WorkInput>();
+    const body = await jsonBody<WorkInput>(c, WORK_FIELDS);
+    if (body instanceof Response) return body;
     const err = validateWork(body, true);
     if (err) return apiError(c, 400, "invalid_request", err);
     const now = Date.now();
@@ -255,7 +280,8 @@ export function adminRoutes(ctx: AppContext) {
   app.patch("/works/:id", async (c) => {
     const w = liveWork(c.req.param("id"));
     if (!w) return apiError(c, 404, "not_found", "作品不存在");
-    const body = await c.req.json<WorkInput>();
+    const body = await jsonBody<WorkInput>(c, WORK_FIELDS);
+    if (body instanceof Response) return body;
     const err = validateWork(body, false);
     if (err) return apiError(c, 400, "invalid_request", err);
     const patch: Partial<typeof works.$inferInsert> = { updatedAt: Date.now() };
@@ -306,12 +332,14 @@ export function adminRoutes(ctx: AppContext) {
       return apiError(c, 409, "library_missing", "这部作品所在的媒体库已经删除，无法恢复");
     }
     db.update(works).set({ hiddenAt: null }).where(eq(works.id, w.id)).run();
-    const result = await ctx.libraries.scan(w.libraryId).catch((e: Error) => ({ status: "error" as const, message: e.message }));
+    const result = await ctx.libraries
+      .scan(w.libraryId)
+      .catch((e: Error) => ({ status: "error" as const, message: msg("扫描出错：{error}", { error: e.message }) }));
     // 没恢复成（目录离线、待确认、文件已经不在）：放回隐藏列表，否则它既不在隐藏列表也不在作品列表里
     if (db.select({ deletedAt: works.deletedAt }).from(works).where(eq(works.id, w.id)).get()?.deletedAt != null) {
       db.update(works).set({ hiddenAt: w.hiddenAt }).where(and(eq(works.id, w.id), isNull(works.hiddenAt))).run();
-      const reason = result.status === "idle" ? "媒体库里找不到这部作品的文件" : (result.message ?? "扫描没有完成");
-      return apiError(c, 409, "unhide_failed", `没能恢复：${reason}`);
+      const reason = result.status === "idle" ? msg("媒体库里找不到这部作品的文件") : (result.message ?? msg("扫描没有完成"));
+      return apiError(c, 409, "unhide_failed", "没能恢复：{reason}", { reason: reason.render(langOf(c)) });
     }
     return c.body(null, 204);
   });
@@ -357,7 +385,8 @@ export function adminRoutes(ctx: AppContext) {
     const w = liveWork(c.req.param("id"));
     if (!w) return apiError(c, 404, "not_found", "作品不存在");
     if (w.origin === "library") return libraryLocked(c);
-    const body = await c.req.json<{ title?: string; description?: string; index?: number }>();
+    const body = await jsonBody<{ title?: string; description?: string; index?: number }>(c, { title: "string", description: "string|null", index: "number" });
+    if (body instanceof Response) return body;
     const title = body.title?.trim();
     if (!title) return apiError(c, 400, "invalid_request", "标题不能为空");
     const now = Date.now();
@@ -375,7 +404,8 @@ export function adminRoutes(ctx: AppContext) {
     const e = liveEpisode(c.req.param("id"));
     if (!e) return apiError(c, 404, "not_found", "集不存在");
     if (isLibrary(e.workId)) return libraryLocked(c);
-    const body = await c.req.json<{ title?: string; description?: string | null; index?: number }>();
+    const body = await jsonBody<{ title?: string; description?: string | null; index?: number }>(c, { title: "string", description: "string|null", index: "number" });
+    if (body instanceof Response) return body;
     if (body.title !== undefined && !body.title.trim()) return apiError(c, 400, "invalid_request", "标题不能为空");
     const now = Date.now();
     db.update(episodes)
@@ -396,7 +426,9 @@ export function adminRoutes(ctx: AppContext) {
     const w = liveWork(c.req.param("id"));
     if (!w) return apiError(c, 404, "not_found", "作品不存在");
     if (w.origin === "library") return libraryLocked(c);
-    const { ids } = await c.req.json<{ ids?: string[] }>();
+    const body = await jsonBody<{ ids?: string[] }>(c, { ids: "array" });
+    if (body instanceof Response) return body;
+    const { ids } = body;
     if (!Array.isArray(ids)) return apiError(c, 400, "invalid_request", "需要 ids 数组");
     const now = Date.now();
     db.transaction((tx) => {
@@ -444,7 +476,7 @@ export function adminRoutes(ctx: AppContext) {
     const playable = mediaType === "audio" || mediaType === "video";
     const role =
       (roleQ as (typeof ASSET_ROLES)[number] | undefined) ??
-      (!hasPrimary && (playable || mediaType === "epub" || mediaType === "pdf") ? "primary" : hasPrimary && playable ? "variant" : "attachment");
+      (!hasPrimary && (playable || mediaType === "epub" || mediaType === "pdf" || mediaType === "markdown") ? "primary" : hasPrimary && playable ? "variant" : "attachment");
     if (role === "primary" && hasPrimary) return apiError(c, 409, "conflict", "本集已有 primary 资源，请先修改原资源的 role");
     if (!c.req.raw.body) return apiError(c, 400, "invalid_request", "请求体为空");
     const timelineGroup = c.req.query("timelineGroup") || (playable && role !== "attachment" ? "main" : null);
@@ -485,7 +517,13 @@ export function adminRoutes(ctx: AppContext) {
     const a = liveAsset(c.req.param("id"));
     if (!a) return apiError(c, 404, "not_found", "资源不存在");
     if (isLibrary(liveEpisode(a.episodeId)!.workId)) return libraryLocked(c);
-    const body = await c.req.json<{ role?: string; timelineGroup?: string | null; title?: string | null; sortOrder?: number }>();
+    const body = await jsonBody<{ role?: string; timelineGroup?: string | null; title?: string | null; sortOrder?: number }>(c, {
+      role: "string",
+      timelineGroup: "string|null",
+      title: "string|null",
+      sortOrder: "number",
+    });
+    if (body instanceof Response) return body;
     if (body.role !== undefined && !(ASSET_ROLES as readonly string[]).includes(body.role)) {
       return apiError(c, 400, "invalid_request", "未知 role");
     }
@@ -552,7 +590,12 @@ export function adminRoutes(ctx: AppContext) {
 
   /** private 模式下强制一次性、默认 24 小时有效；invite 模式下可多次使用，默认 7 天 */
   app.post("/invites", async (c) => {
-    const body = await c.req.json<{ label?: string; maxUses?: number | null; expiresInHours?: number | null }>().catch(() => ({}) as never);
+    const body = await jsonBody<{ label?: string; maxUses?: number | null; expiresInHours?: number | null }>(c, {
+      label: "string",
+      maxUses: "number|null",
+      expiresInHours: "number|null",
+    });
+    if (body instanceof Response) return body;
     const isPrivate = getAccessMode(ctx) === "private";
     const maxUses = isPrivate ? 1 : body.maxUses === undefined ? 5 : body.maxUses;
     const hours = body.expiresInHours === undefined ? (isPrivate ? 24 : 24 * 7) : body.expiresInHours;
@@ -593,7 +636,11 @@ export function adminRoutes(ctx: AppContext) {
 
   // ───────────── 媒体库 ─────────────
 
-  const libraryDto = (l: NonNullable<ReturnType<typeof ctx.libraries.get>>) => ({
+  /** 状态说明、监听错误存的是词条（Msg），按这次请求的语言生成文字 */
+  const libraryDto = (c: Context, l: NonNullable<ReturnType<typeof ctx.libraries.get>>) => {
+    const lang = langOf(c);
+    const watch = ctx.libraries.watchState(l.id);
+    return {
     id: l.id,
     path: l.path,
     name: l.name,
@@ -602,39 +649,42 @@ export function adminRoutes(ctx: AppContext) {
     enabled: l.enabled,
     // 数据库里是 scanning 但其实没在扫：上次扫描被进程退出打断了
     status: ctx.libraries.isScanning(l.id) ? "scanning" : l.status === "scanning" ? "idle" : l.status,
-    statusMessage: l.statusMessage,
+    statusMessage: renderStored(lang, l.statusMessage),
     progress: ctx.libraries.progressOf(l.id),
-    watch: ctx.libraries.watchState(l.id),
+    watch: watch && { ok: watch.ok, error: watch.error?.render(lang) ?? null },
     lastScanAt: l.lastScanAt == null ? null : new Date(l.lastScanAt).toISOString(),
     lastScan: l.lastScan,
     ...ctx.libraries.counts(l.id),
-  });
+    };
+  };
 
-  app.get("/libraries", (c) => c.json({ items: ctx.libraries.list().map(libraryDto) }));
+  app.get("/libraries", (c) => c.json({ items: ctx.libraries.list().map((l) => libraryDto(c, l)) }));
 
   app.post("/libraries", async (c) => {
-    const body = await c.req.json<{ path?: string; name?: string; depth?: number }>().catch(() => ({}) as never);
+    const body = await jsonBody<{ path?: string; name?: string; depth?: number }>(c, { path: "string", name: "string", depth: "number" });
+    if (body instanceof Response) return body;
     if (!body?.path) return apiError(c, 400, "invalid_request", "缺少目录");
     const result = ctx.libraries.add({ path: body.path, name: body.name, depth: body.depth });
-    if (typeof result === "string") return apiError(c, 400, "invalid_request", result);
+    if (result instanceof Msg) return apiError(c, 400, "invalid_request", result);
     ctx.libraries.scan(result.id).catch(() => {});
-    return c.json(libraryDto(ctx.libraries.get(result.id)!), 201);
+    return c.json(libraryDto(c, ctx.libraries.get(result.id)!), 201);
   });
 
   app.patch("/libraries/:id", async (c) => {
     const lib = ctx.libraries.get(c.req.param("id"));
     if (!lib) return apiError(c, 404, "not_found", "媒体库不存在");
-    const body = await c.req.json<{ name?: string; depth?: number; enabled?: boolean }>();
+    const body = await jsonBody<{ name?: string; depth?: number; enabled?: boolean }>(c, { name: "string", depth: "number", enabled: "boolean" });
+    if (body instanceof Response) return body;
     const result = ctx.libraries.update(lib.id, body);
-    if (typeof result === "string") return apiError(c, 400, "invalid_request", result);
+    if (result instanceof Msg) return apiError(c, 400, "invalid_request", result);
     // 层级变了、重新启用：重新扫描
     if ((body.depth !== undefined && body.depth !== lib.depth) || (body.enabled && !lib.enabled)) ctx.libraries.scan(lib.id).catch(() => {});
-    return c.json(libraryDto(result));
+    return c.json(libraryDto(c, result));
   });
 
   app.delete("/libraries/:id", (c) => {
     const err = ctx.libraries.remove(c.req.param("id"));
-    if (err) return apiError(c, err === "媒体库不存在" ? 404 : 409, "invalid_request", err);
+    if (err) return apiError(c, err.key === "媒体库不存在" ? 404 : 409, "invalid_request", err);
     return c.body(null, 204);
   });
 
@@ -659,9 +709,12 @@ export function adminRoutes(ctx: AppContext) {
     if (!lib) return apiError(c, 404, "not_found", "媒体库不存在");
     const body = await c.req.json<{ confirmDeletions?: boolean; reprobe?: boolean }>().catch(() => ({}) as never);
     const run = ctx.libraries.scan(lib.id, { confirmDeletions: body?.confirmDeletions === true, reprobe: body?.reprobe === true });
-    if (c.req.query("wait") === "1") return c.json({ result: await run, library: libraryDto(ctx.libraries.get(lib.id)!) });
+    if (c.req.query("wait") === "1") {
+      const result = await run;
+      return c.json({ result: { ...result, message: result.message?.render(langOf(c)) ?? null }, library: libraryDto(c, ctx.libraries.get(lib.id)!) });
+    }
     run.catch(() => {});
-    return c.json({ library: libraryDto(ctx.libraries.get(lib.id)!) }, 202);
+    return c.json({ library: libraryDto(c, ctx.libraries.get(lib.id)!) }, 202);
   });
 
   // ───────────── 设备 ─────────────
@@ -689,15 +742,15 @@ export function adminRoutes(ctx: AppContext) {
   return app;
 }
 
-function validateWork(body: WorkInput, creating: boolean): string | null {
+function validateWork(body: WorkInput, creating: boolean): Msg | null {
   if (creating || body.title !== undefined) {
-    if (typeof body.title !== "string" || !body.title.trim()) return "标题不能为空";
+    if (typeof body.title !== "string" || !body.title.trim()) return msg("标题不能为空");
   }
-  if (body.kind !== undefined && !(WORK_KINDS as readonly string[]).includes(body.kind)) return "未知作品类型";
-  if (body.tags !== undefined && (!Array.isArray(body.tags) || body.tags.some((t) => typeof t !== "string"))) return "tags 需为字符串数组";
-  if (body.seriesName !== undefined && body.seriesName !== null && typeof body.seriesName !== "string") return "seriesName 需为字符串";
+  if (body.kind !== undefined && !(WORK_KINDS as readonly string[]).includes(body.kind)) return msg("未知作品类型");
+  if (body.tags !== undefined && (!Array.isArray(body.tags) || body.tags.some((t) => typeof t !== "string"))) return msg("tags 需为字符串数组");
+  if (body.seriesName !== undefined && body.seriesName !== null && typeof body.seriesName !== "string") return msg("seriesName 需为字符串");
   if (body.seriesIndex !== undefined && body.seriesIndex !== null && (typeof body.seriesIndex !== "number" || !Number.isFinite(body.seriesIndex))) {
-    return "seriesIndex 需为数字";
+    return msg("seriesIndex 需为数字");
   }
   return null;
 }

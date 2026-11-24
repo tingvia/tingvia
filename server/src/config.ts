@@ -21,6 +21,8 @@ export type Config = {
   trustProxy: boolean;
   // 首次启动时的管理员密码；未设置则随机生成并打印到日志
   adminPassword: string | null;
+  // TINGVIA_RESET_ADMIN_PASSWORD=1：启动时把管理员密码重设成 TINGVIA_ADMIN_PASSWORD（没设就随机生成），并让所有后台登录失效
+  resetAdminPassword: boolean;
   defaultServerName: string;
 };
 
@@ -45,6 +47,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       : null,
     trustProxy: env.TINGVIA_TRUST_PROXY === "1" || env.TINGVIA_TRUST_PROXY === "true",
     adminPassword: env.TINGVIA_ADMIN_PASSWORD || null,
+    resetAdminPassword: env.TINGVIA_RESET_ADMIN_PASSWORD === "1" || env.TINGVIA_RESET_ADMIN_PASSWORD === "true",
     defaultServerName: env.TINGVIA_SERVER_NAME ?? "Tingvia",
   };
 }

@@ -5,6 +5,7 @@ import { featured, notices, works } from "../db/schema";
 import type { AppContext } from "../context";
 import { newId } from "../lib/crypto";
 import { apiError } from "../lib/errors";
+import { msg } from "../i18n";
 
 // 首页推荐和服务器公告：后台编辑，客户端从 /home 一次拿到（spec/openapi.yaml `/home`）。
 
@@ -76,8 +77,8 @@ function parseTimes(body: TimeInput, current: { startsAt: number | null; endsAt:
   };
   const startsAt = parse(body.startsAt, current.startsAt);
   const endsAt = parse(body.endsAt, current.endsAt);
-  if (startsAt === "bad" || endsAt === "bad") return { error: "时间格式不对" };
-  if (startsAt != null && endsAt != null && endsAt <= startsAt) return { error: "结束时间要晚于开始时间" };
+  if (startsAt === "bad" || endsAt === "bad") return { error: msg("时间格式不对") };
+  if (startsAt != null && endsAt != null && endsAt <= startsAt) return { error: msg("结束时间要晚于开始时间") };
   return { startsAt, endsAt };
 }
 
@@ -135,7 +136,7 @@ export function homeAdminRoutes(ctx: AppContext) {
     const body = await c.req.json<{ workId?: string; blurb?: string | null } & TimeInput>().catch(() => null);
     if (!body || !liveWork(body.workId)) return apiError(c, 400, "invalid_request", "请选择一部作品");
     const blurb = blurbOf(body.blurb);
-    if (blurb === "bad") return apiError(c, 400, "invalid_request", `推荐语最多 ${BLURB_MAX} 字`);
+    if (blurb === "bad") return apiError(c, 400, "invalid_request", "推荐语最多 {max} 字", { max: BLURB_MAX });
     const times = parseTimes(body, { startsAt: null, endsAt: null });
     if ("error" in times) return apiError(c, 400, "invalid_request", times.error!);
     const now = Date.now();
@@ -152,7 +153,7 @@ export function homeAdminRoutes(ctx: AppContext) {
     if (!body) return apiError(c, 400, "invalid_request", "请求格式不对");
     if (body.workId !== undefined && !liveWork(body.workId)) return apiError(c, 400, "invalid_request", "请选择一部作品");
     const blurb = body.blurb === undefined ? f.blurb : blurbOf(body.blurb);
-    if (blurb === "bad") return apiError(c, 400, "invalid_request", `推荐语最多 ${BLURB_MAX} 字`);
+    if (blurb === "bad") return apiError(c, 400, "invalid_request", "推荐语最多 {max} 字", { max: BLURB_MAX });
     const times = parseTimes(body, f);
     if ("error" in times) return apiError(c, 400, "invalid_request", times.error!);
     db.update(featured).set({ workId: body.workId ?? f.workId, blurb, ...times, updatedAt: Date.now() }).where(eq(featured.id, f.id)).run();
@@ -186,13 +187,13 @@ export function homeAdminRoutes(ctx: AppContext) {
   /** 校验并算出要写的字段；current 为空表示新建 */
   const noticeFields = (body: NoticeInput, current?: NoticeRow) => {
     const title = body.title === undefined ? current?.title : typeof body.title === "string" ? body.title.trim() : null;
-    if (!title) return { error: "标题不能为空" };
-    if ([...title].length > NOTICE_TITLE_MAX) return { error: `标题最多 ${NOTICE_TITLE_MAX} 字` };
+    if (!title) return { error: msg("标题不能为空") };
+    if ([...title].length > NOTICE_TITLE_MAX) return { error: msg("标题最多 {max} 字", { max: NOTICE_TITLE_MAX }) };
     const text = body.body === undefined ? (current?.body ?? "") : typeof body.body === "string" ? body.body.trim() : null;
-    if (text == null) return { error: "正文格式不对" };
-    if ([...text].length > NOTICE_BODY_MAX) return { error: `正文最多 ${NOTICE_BODY_MAX} 字` };
+    if (text == null) return { error: msg("正文格式不对") };
+    if ([...text].length > NOTICE_BODY_MAX) return { error: msg("正文最多 {max} 字", { max: NOTICE_BODY_MAX }) };
     const workId = body.workId === undefined ? (current?.workId ?? null) : body.workId || null;
-    if (workId != null && workId !== current?.workId && !liveWork(workId)) return { error: "链接的作品不存在" };
+    if (workId != null && workId !== current?.workId && !liveWork(workId)) return { error: msg("链接的作品不存在") };
     const times = parseTimes(body, current ?? { startsAt: null, endsAt: null });
     if ("error" in times) return { error: times.error! };
     return { title, body: text, workId, ...times };

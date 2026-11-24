@@ -8,7 +8,7 @@ import type { MediaType } from "../media/probe";
  * - 文件夹 = 一部作品，单个文件 = 一部单集作品
  * - 文件按自然排序成集（2 在 10 前面，「第二章」在「第十章」前面）
  * - 去掉扩展名后同名的音频和视频合并为同一集，共用时间轴（视频为主资源，音频为变体）
- * - 同名 PDF / EPUB 是该集附件；没有同名音视频的文档单独成集
+ * - 同名 PDF / EPUB / Markdown 是该集附件；没有同名音视频的文档单独成集
  * - 文件夹根目录的 cover / folder 图片是封面
  * - 隐藏文件、NAS 系统目录、不认识的格式忽略
  * - 子文件夹都带卷号和书名（1. 三体、第二部 黑暗森林）的文件夹是系列，每个子文件夹一部作品
@@ -18,7 +18,7 @@ import type { MediaType } from "../media/probe";
 
 export const AUDIO_EXTENSIONS = new Set(["mp3", "m4a", "m4b", "aac", "wav", "aif", "aiff", "aifc", "caf", "flac"]);
 export const VIDEO_EXTENSIONS = new Set(["mp4", "m4v", "mov"]);
-export const DOCUMENT_EXTENSIONS = new Set(["pdf", "epub"]);
+export const DOCUMENT_EXTENSIONS = new Set(["pdf", "epub", "md", "markdown"]);
 export const IMAGE_EXTENSIONS = ["jpg", "jpeg", "png"];
 export const COVER_NAMES = ["cover", "folder"];
 /** 与上传时的自动推断一致：同一集的音视频都在 "main" 时间轴上 */
@@ -82,6 +82,7 @@ export function mediaType(path: string): MediaType | null {
   if (VIDEO_EXTENSIONS.has(ext)) return "video";
   if (ext === "pdf") return "pdf";
   if (ext === "epub") return "epub";
+  if (ext === "md" || ext === "markdown") return "markdown";
   if (IMAGE_EXTENSIONS.includes(ext)) return "image";
   return null;
 }

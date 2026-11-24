@@ -4,17 +4,18 @@ import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from "@dnd-kit/utilities";
 import { DropdownMenu, Switch as RSwitch } from "radix-ui";
 import { useRef, useState, type ReactNode } from "react";
+import { t } from "../i18n";
 import { IconDots, IconGrip, IconUpload } from "./icons";
 import { cx, IconButton } from "./kit";
 
 export type MenuItem = { label: string; onSelect: () => void; danger?: boolean; disabled?: boolean };
 
 /** 「…」更多操作 */
-export function Menu({ label = "更多操作", items }: { label?: string; items: (MenuItem | null | false)[] }) {
+export function Menu({ label, items }: { label?: string; items: (MenuItem | null | false)[] }) {
   return (
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
-        <IconButton label={label}>
+        <IconButton label={label ?? t("更多操作")}>
           <IconDots />
         </IconButton>
       </DropdownMenu.Trigger>
@@ -85,12 +86,12 @@ export function SortableList<T extends { id: string }>({
       collisionDetection={closestCenter}
       onDragEnd={onDragEnd}
       accessibility={{
-        screenReaderInstructions: { draggable: "按空格键拿起，用上下方向键移动，再按空格键放下；按 Esc 取消。" },
+        screenReaderInstructions: { draggable: t("按空格键拿起，用上下方向键移动，再按空格键放下；按 Esc 取消。") },
         announcements: {
-          onDragStart: () => "已拿起",
+          onDragStart: () => t("已拿起"),
           onDragOver: () => "",
-          onDragEnd: ({ over }) => (over ? "已放下" : "已取消"),
-          onDragCancel: () => "已取消",
+          onDragEnd: ({ over }) => (over ? t("已放下") : t("已取消")),
+          onDragCancel: () => t("已取消"),
         },
       }}
     >
@@ -115,7 +116,7 @@ function SortableRow({ id, className, children }: { id: string; className?: stri
       ref={setActivatorNodeRef}
       {...attributes}
       {...listeners}
-      aria-label="拖动排序"
+      aria-label={t("拖动排序")}
       className="grid h-11 w-7 shrink-0 cursor-grab touch-none place-items-center rounded-md text-faint hover:text-muted active:cursor-grabbing"
     >
       <IconGrip />

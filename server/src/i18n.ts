@@ -1,0 +1,219 @@
+import type { Context } from "hono";
+
+/**
+ * 返回给人看的文字（接口报错的 message、媒体库状态说明等）的中英双语。
+ *
+ * 中文是源语言：代码里照旧写中文原文，它就是词条的键，下面的表给出英文；插值用 `{name}` 占位。
+ * 键和参数都有类型检查：写了表里没有的中文、或少传 / 多传参数，typecheck 会报错。
+ *
+ *   apiError(c, 404, "not_found", "作品不存在")
+ *   apiError(c, 400, "invalid_request", "新密码最多 {max} 位", { max: 256 })
+ *   t(langOf(c), "未命名设备")
+ *
+ * 不在请求里产生的文字（媒体库扫描、监听）用 msg() 先记下键和参数，响应时再按请求语言 render()；
+ * 要存进数据库的用 encodeMsg() 存成 JSON，读出来用 renderStored()。
+ *
+ * 新增文字：在 EN 里加一行「中文: 英文」。英文用句子大小写，术语沿用 admin/src/i18n/en.ts 里已有的译法。
+ */
+const EN = {
+  // ── 通用 ──
+  请求体太大: "Request body is too large",
+  服务器内部错误: "Internal server error",
+  请求格式不对: "Malformed request",
+  "字段 {field} 的类型不对": "Field {field} has the wrong type",
+  接口不存在: "Not found",
+  请求体为空: "Request body is empty",
+  "尝试过于频繁，请稍后再试": "Too many attempts. Try again later.",
+
+  // ── 鉴权 ──
+  需要设备令牌: "A device token is required",
+  设备令牌无效或已被吊销: "The device token is invalid or has been revoked",
+  请先登录: "Please sign in first",
+  "缺少 X-Tingvia-Admin 请求头": "Missing X-Tingvia-Admin header",
+  "尝试过于频繁，请 15 分钟后再试": "Too many attempts. Try again in 15 minutes.",
+  "登录尝试过于频繁，请稍后再试": "Too many sign-in attempts. Try again later.",
+  密码错误: "Wrong password",
+  当前密码错误: "Current password is wrong",
+  "新密码至少 8 位": "New password must be at least 8 characters",
+  "新密码最多 {max} 位": "New password can be at most {max} characters",
+
+  // ── 加入 / 配对 ──
+  缺少邀请码: "Missing invite code",
+  "邀请码无效、已过期或已用完": "The invite code is invalid, expired, or used up",
+  "服务器不允许设备配对新设备，请让管理员在后台生成邀请码":
+    "This server doesn't allow devices to pair new devices. Ask the admin to create an invite code.",
+  未命名设备: "Unnamed device",
+  "由 {device} 配对": "Paired by {device}",
+  "maxUses 需为正整数": "maxUses must be a positive integer",
+  "expiresInHours 需大于 0": "expiresInHours must be greater than 0",
+  邀请不存在: "Invite not found",
+
+  // ── 设置 ──
+  名称不能为空: "Name can't be empty",
+  未知访问模式: "Unknown access mode",
+  "devicePairing 需为布尔值": "devicePairing must be a boolean",
+  "地址需以 http:// 或 https:// 开头": "Address must start with http:// or https://",
+  "lanUrls 需为数组": "lanUrls must be an array",
+  "局域网地址格式不对：{url}（如 http://192.168.1.10:8080）": "Invalid LAN address: {url} (e.g. http://192.168.1.10:8080)",
+
+  // ── 作品、集、资源 ──
+  作品不存在: "Title not found",
+  没有封面: "No cover",
+  资源不存在: "File not found",
+  集不存在: "Episode not found",
+  没有这个隐藏的作品: "No such hidden title",
+  "这部作品所在的媒体库已经删除，无法恢复": "The library this title belonged to has been removed, so it can't be restored",
+  "没能恢复：{reason}": "Couldn't restore: {reason}",
+  媒体库里找不到这部作品的文件: "The title's files aren't in the library",
+  扫描没有完成: "The scan didn't finish",
+  "媒体库作品的集和资源由文件夹决定，请直接修改媒体目录里的文件":
+    "Episodes and files of a library title come from its folder. Change the files in the media folder instead.",
+  "封面仅支持 JPEG / PNG / WebP": "Covers must be JPEG, PNG, or WebP",
+  标题不能为空: "Title can't be empty",
+  未知作品类型: "Unknown title type",
+  "tags 需为字符串数组": "tags must be an array of strings",
+  "seriesName 需为字符串": "seriesName must be a string",
+  "seriesIndex 需为数字": "seriesIndex must be a number",
+  "需要 ids 数组": "ids must be an array",
+  "ids 需为字符串数组": "ids must be an array of strings",
+  "缺少 fileName": "Missing fileName",
+  "未知 role": "Unknown role",
+  "本集已有 primary 资源，请先修改原资源的 role": "This episode already has a primary file. Change that file's role first.",
+
+  // ── 首页运营 ──
+  请选择一部作品: "Choose a title",
+  "推荐语最多 {max} 字": "Featured blurb can be at most {max} characters",
+  推荐不存在: "Featured item not found",
+  时间格式不对: "Invalid time format",
+  结束时间要晚于开始时间: "End time must be after start time",
+  "标题最多 {max} 字": "Title can be at most {max} characters",
+  正文格式不对: "Invalid body",
+  "正文最多 {max} 字": "Body can be at most {max} characters",
+  链接的作品不存在: "The linked title doesn't exist",
+  公告不存在: "Announcement not found",
+  "withdrawn 需为布尔值": "withdrawn must be a boolean",
+
+  // ── 媒体库 ──
+  缺少目录: "Missing folder",
+  媒体库不存在: "Library not found",
+  无法读取这个目录: "Can't read this folder",
+  "这个媒体库来自环境变量 TINGVIA_LIBRARIES，要删除请修改环境变量":
+    "This library comes from the TINGVIA_LIBRARIES environment variable. Change the variable to remove it.",
+  "作品层级需为 1～5 的整数": "Title depth must be a whole number from 1 to 5",
+  需要绝对路径: "An absolute path is required",
+  "不能是数据目录，也不能和数据目录互相包含": "Can't be the data folder, inside it, or contain it",
+  "和媒体库 {path} 互相包含": "Overlaps with library {path}",
+  // 扫描状态（存进 libraries.status_message，响应时按语言生成）
+  "扫描出错：{error}": "Scan failed: {error}",
+  "媒体库已删除，扫描中止": "The library was removed, so the scan stopped",
+  "目录是空的（可能是磁盘没挂上或权限变了），这次不做改动":
+    "The folder is empty (the disk may not be mounted, or permissions changed). Nothing was changed this time.",
+  "有 {missing} 个文件不见了（共 {total} 个），确认后才会删除":
+    "{missing} of {total} files are missing. They'll be removed only after you confirm.",
+  不是目录: "Not a folder",
+  目录不存在或无法访问: "The folder doesn't exist or can't be accessed",
+  "无法读取 {paths}（检查权限），这次不做改动": "Can't read {paths} (check permissions). Nothing was changed this time.",
+  "无法读取 {paths} 等 {count} 处（检查权限），这次不做改动":
+    "Can't read some locations, including {paths} ({count} in total). Check permissions. Nothing was changed this time.",
+  // 监听状态
+  "监听中断：{error}，只靠定时扫描": "Watching stopped: {error}. Relying on scheduled scans only.",
+  "监听不可用：{error}，只靠定时扫描": "Watching isn't available: {error}. Relying on scheduled scans only.",
+} as const satisfies Record<string, string>;
+
+export type Lang = "zh" | "en";
+export type MsgKey = keyof typeof EN;
+/** 插值参数；数组按语言用「、」或「, 」连起来 */
+export type Param = string | number | readonly string[];
+
+/** 从 "a {x} b {y}" 取出 "x" | "y" */
+type Slots<S extends string> = S extends `${string}{${infer P}}${infer Rest}` ? P | Slots<Rest> : never;
+/** 没有占位的词条不收参数，有占位的必须给齐 */
+export type ParamsArg<K extends MsgKey> = [Slots<K>] extends [never] ? [] : [params: Record<Slots<K>, Param>];
+
+/**
+ * 从 Accept-Language 判断语言：按 q 值取第一个（q 相同保持原顺序，q=0 表示不要），
+ * `zh` 开头用中文，其他或没带用英文。
+ */
+export function langFromHeader(header: string | null | undefined): Lang {
+  if (!header) return "en";
+  let best: { tag: string; q: number } | null = null;
+  for (const part of header.split(",")) {
+    const [tag = "", ...attrs] = part.trim().split(";");
+    if (!tag.trim()) continue;
+    const qAttr = attrs.map((a) => a.trim()).find((a) => a.startsWith("q="));
+    const q = qAttr ? Number(qAttr.slice(2)) : 1;
+    if (!(q > 0)) continue;
+    if (!best || q > best.q) best = { tag: tag.trim(), q };
+  }
+  return best && /^zh(-|$)/i.test(best.tag) ? "zh" : "en";
+}
+
+/** 这次请求的语言 */
+export function langOf(c: Context): Lang {
+  return langFromHeader(c.req.header("accept-language"));
+}
+
+function format(template: string, lang: Lang, params?: Readonly<Record<string, Param>>): string {
+  if (!params) return template;
+  return template.replace(/\{(\w+)\}/g, (all, name: string) => {
+    const v = params[name];
+    if (v == null) return all;
+    return typeof v === "object" ? v.join(lang === "zh" ? "、" : ", ") : String(v);
+  });
+}
+
+/** 取词条：中文原文就是键 */
+export function t<K extends MsgKey>(lang: Lang, key: K, ...[params]: ParamsArg<K>): string {
+  return translate(lang, key, params);
+}
+
+/** t() 不带参数类型检查的版本，给已经检查过参数的包装函数（apiError 的重载）用 */
+export function translate(lang: Lang, key: MsgKey, params?: Readonly<Record<string, Param>>): string {
+  return format(lang === "zh" ? key : EN[key], lang, params);
+}
+
+/** 记下来、之后再按语言生成的文字（扫描状态、校验函数的返回值） */
+export class Msg {
+  private constructor(
+    readonly key: MsgKey,
+    readonly params?: Readonly<Record<string, Param>>,
+  ) {}
+
+  static of<K extends MsgKey>(key: K, ...[params]: ParamsArg<K>): Msg {
+    return new Msg(key, params);
+  }
+
+  render(lang: Lang): string {
+    return translate(lang, this.key, this.params);
+  }
+
+  /** 存进数据库的形式：{"key":"…","params":{…}} */
+  encode(): string {
+    return JSON.stringify(this.params ? { key: this.key, params: this.params } : { key: this.key });
+  }
+
+  /**
+   * 从数据库读回。老版本存的是中文原文、或词条后来改了键：原样返回文字（用存下来的参数填占位）。
+   * 状态说明每次扫描都会重写，键改了也只影响到下次扫描为止。
+   */
+  static decode(stored: string): Msg | string {
+    try {
+      const v = JSON.parse(stored) as { key?: unknown; params?: unknown };
+      if (typeof v?.key !== "string") return stored;
+      const params = v.params && typeof v.params === "object" ? (v.params as Record<string, Param>) : undefined;
+      if (Object.hasOwn(EN, v.key)) return new Msg(v.key as MsgKey, params);
+      return format(v.key, "zh", params);
+    } catch {
+      return stored;
+    }
+  }
+}
+
+export const msg = Msg.of;
+
+/** 存在数据库里的文字（encode() 的结果，或老版本的纯文字）按语言生成 */
+export function renderStored(lang: Lang, stored: string | null): string | null {
+  if (stored == null) return null;
+  const m = Msg.decode(stored);
+  return typeof m === "string" ? m : m.render(lang);
+}

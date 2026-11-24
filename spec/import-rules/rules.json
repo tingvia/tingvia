@@ -2,7 +2,7 @@
   "$comment": "导入规则的常量。客户端 LocalImportRules（Swift）和服务端 src/library/rules.ts（TS）各写一份常量，各自有测试检查和这个文件一致。规则说明见 README.md。",
   "audioExtensions": ["aac", "aif", "aifc", "aiff", "caf", "flac", "m4a", "m4b", "mp3", "wav"],
   "videoExtensions": ["m4v", "mov", "mp4"],
-  "documentExtensions": ["epub", "pdf"],
+  "documentExtensions": ["epub", "markdown", "md", "pdf"],
   "imageExtensions": ["jpg", "jpeg", "png"],
   "coverNames": ["cover", "folder"],
   "timelineGroup": "main",

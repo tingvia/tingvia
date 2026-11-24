@@ -2,6 +2,7 @@
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { api } from "./api";
+import { langTag } from "./i18n";
 import type { Device, Featured, Invite, Library, Notice, ServerInfo, Settings, WorkDetail, WorkSummary } from "./types";
 import { useToast } from "./ui/feedback";
 
@@ -25,7 +26,7 @@ type Items<T> = { items: T[] };
 export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: () => api<Settings>("/settings") });
 /** 版本号：客户端接口，不用鉴权 */
 export const useServerInfo = () =>
-  useQuery({ queryKey: keys.info, queryFn: () => fetch("/api/v1/server/info").then((r) => r.json() as Promise<ServerInfo>), staleTime: Infinity });
+  useQuery({ queryKey: keys.info, queryFn: () => fetch("/api/v1/server/info", { headers: { "Accept-Language": langTag() } }).then((r) => r.json() as Promise<ServerInfo>), staleTime: Infinity });
 export const useWorks = () => useQuery({ queryKey: keys.works, queryFn: () => api<Items<WorkSummary>>("/works").then((r) => r.items) });
 export const useHiddenWorks = () => useQuery({ queryKey: keys.hidden, queryFn: () => api<Items<WorkSummary>>("/works?hidden=1").then((r) => r.items) });
 export const useWork = (id: string) => useQuery({ queryKey: keys.work(id), queryFn: () => api<WorkDetail>(`/works/${id}`) });

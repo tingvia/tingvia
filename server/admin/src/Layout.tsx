@@ -2,7 +2,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
+import { t } from "./i18n";
 import { keys, useLibraries, useServerInfo, useSettings, useWorks } from "./queries";
+import { Art, hasArt } from "./ui/Art";
 import { Seal } from "./ui/Cover";
 import { IconBooks, IconDevices, IconFolder, IconLogout, IconMegaphone, IconSliders } from "./ui/icons";
 import { cx } from "./ui/kit";
@@ -13,7 +15,7 @@ const NAV = [
   { href: "/libraries", label: "媒体库", icon: IconFolder },
   { href: "/access", label: "设备与邀请", icon: IconDevices },
   { href: "/settings", label: "设置", icon: IconSliders },
-];
+] as const;
 
 export function Layout({ children, onLogout }: { children: ReactNode; onLogout: () => void }) {
   const [location] = useLocation();
@@ -36,18 +38,18 @@ export function Layout({ children, onLogout }: { children: ReactNode; onLogout: 
 
   return (
     <div className="flex min-h-screen flex-col bg-bg md:flex-row">
-      <aside className="flex shrink-0 flex-col gap-3 border-b border-line bg-side px-3 pt-4 pb-2 md:sticky md:top-0 md:h-screen md:w-[232px] md:gap-7 md:border-r md:border-b-0 md:px-4 md:py-7">
+      <aside className="bg-linen flex shrink-0 flex-col gap-3 border-b border-line px-3 pt-4 pb-2 md:sticky md:top-0 md:h-screen md:w-[232px] md:gap-7 md:border-r md:border-b-0 md:border-r-gilt/45 md:px-4 md:py-7">
         <div className="flex items-center gap-3 px-2.5">
           <Seal className="size-9 text-xl" />
           <div className="flex min-w-0 flex-col leading-tight">
-            <span className="font-serif text-lg font-bold">Tingvia</span>
+            <span className="font-display text-[22px] leading-none font-semibold tracking-wide">Tingvia</span>
             <span className="truncate text-xs text-muted" data-testid="server-name">
               {settings?.name ?? " "}
               {info?.version && <span> · {info.version}</span>}
             </span>
           </div>
         </div>
-        <nav aria-label="主导航" className="-mx-1 flex gap-0.5 overflow-x-auto px-1 md:mx-0 md:flex-col md:overflow-visible md:px-0">
+        <nav aria-label={t("主导航")} className="-mx-1 flex gap-0.5 overflow-x-auto px-1 md:mx-0 md:flex-col md:overflow-visible md:px-0">
           {NAV.map(({ href, label, icon: Icon }) => {
             const active = location === href || location.startsWith(`${href}/`);
             return (
@@ -61,27 +63,37 @@ export function Layout({ children, onLogout }: { children: ReactNode; onLogout: 
                 )}
               >
                 <Icon />
-                <span className="md:flex-1">{label}</span>
+                <span className="md:flex-1">{t(label)}</span>
                 {href === "/works" && works && <span className={cx("text-xs", !active && "text-muted")}>{works.length}</span>}
-                {href === "/libraries" && scanning && <span role="img" aria-label="正在扫描" className="size-2 rounded-full bg-scan" />}
+                {href === "/libraries" && scanning && <span role="img" aria-label={t("正在扫描")} className="size-2 rounded-full bg-scan" />}
               </Link>
             );
           })}
         </nav>
+        {hasArt("exlibris") && (
+          // 藏书票：图下方留了一条空白，代码在那里写服务器名（像票主的名字）；矮屏幕上让给导航
+          <div aria-hidden className="relative mx-auto mt-auto hidden w-[120px] [@media(min-height:640px)]:md:block">
+            <Art name="exlibris" className="h-auto w-full drop-shadow-[0_6px_10px_rgb(26_25_22/0.18)]" />
+            <span className="absolute inset-x-3 bottom-[9%] truncate text-center font-serif text-[10px] tracking-[0.2em] text-ink-2/80">
+              {settings?.name}
+            </span>
+          </div>
+        )}
+        <div aria-hidden className={cx("mx-2.5 -mb-4 hidden border-t border-gilt/35 md:block", !hasArt("exlibris") && "md:mt-auto")} />
         <button
           type="button"
           onClick={onLogout}
-          className="hidden min-h-11 items-center gap-3 rounded-[10px] px-3 text-sm text-muted transition hover:text-ink md:mt-auto md:flex"
+          className="hidden min-h-11 items-center gap-3 rounded-[10px] px-3 text-sm text-muted transition hover:text-ink md:flex"
         >
           <IconLogout />
-          退出登录
+          {t("退出登录")}
         </button>
       </aside>
       <main className="min-w-0 flex-1 px-4 pt-8 pb-20 sm:px-8 lg:px-14 lg:pt-10">
         <div className="mx-auto flex max-w-[1120px] flex-col gap-6">{children}</div>
         <button type="button" onClick={onLogout} className="mx-auto mt-12 flex min-h-11 items-center gap-2 text-sm text-muted md:hidden">
           <IconLogout />
-          退出登录
+          {t("退出登录")}
         </button>
       </main>
     </div>

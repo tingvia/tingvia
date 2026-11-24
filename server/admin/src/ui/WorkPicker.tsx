@@ -1,5 +1,6 @@
 // 选一部作品：输入书名或作者搜索，点一下选中
 import { useMemo, useState } from "react";
+import { t } from "../i18n";
 import type { WorkSummary } from "../types";
 import { Cover } from "./Cover";
 import { IconClose, IconSearch } from "./icons";
@@ -35,7 +36,7 @@ export function WorkPicker({
             <span className="truncate text-sm font-medium text-ink">{selected.title}</span>
             {selected.author && <span className="truncate text-xs">{selected.author}</span>}
           </span>
-          <IconButton label={optional ? "不链接作品" : "换一部"} onClick={() => onChange(null)}>
+          <IconButton label={optional ? t("不链接作品") : t("换一部")} onClick={() => onChange(null)}>
             <IconClose size={16} />
           </IconButton>
         </div>
@@ -45,8 +46,8 @@ export function WorkPicker({
             <IconSearch size={16} />
             <input
               type="search"
-              aria-label={`${label}：搜索`}
-              placeholder="输入书名或作者"
+              aria-label={t("{label}：搜索", { label })}
+              placeholder={t("输入书名或作者")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className={cx(inputClass, "h-[42px] border-0 bg-transparent px-0 focus:bg-transparent focus:ring-0")}
@@ -71,7 +72,7 @@ export function WorkPicker({
                 </button>
               </li>
             ))}
-            {matches.length === 0 && <li className="px-3 py-2 text-sm text-muted">没有找到</li>}
+            {matches.length === 0 && <li className="px-3 py-2 text-sm text-muted">{t("没有找到")}</li>}
           </ul>
         </div>
       )}

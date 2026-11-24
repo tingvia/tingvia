@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { api } from "../api";
 import { KIND_LABEL } from "../format";
+import { t } from "../i18n";
 import { keys, useAct, useLibraries, useWorks } from "../queries";
 import type { WorkDetail, WorkKind } from "../types";
 import { Cover } from "../ui/Cover";
@@ -41,19 +42,29 @@ export function WorksPage() {
         <Link href="/libraries" className="flex flex-wrap items-center gap-3.5 rounded-xl border border-line bg-surface px-4 py-3 text-sm text-ink">
           <span aria-hidden className="size-2 rounded-full bg-scan" />
           <span>
-            媒体库「{scanning.name}」正在扫描
-            {scanning.progress?.phase === "metadata" && scanning.progress.total ? ` · 读取元数据 ${scanning.progress.done} / ${scanning.progress.total}` : " · 遍历目录"}
+            {t("媒体库「{name}」正在扫描", { name: scanning.name })}
+            {" · "}
+            {scanning.progress?.phase === "metadata" && scanning.progress.total
+              ? t("读取元数据 {done} / {total}", { done: scanning.progress.done, total: scanning.progress.total })
+              : t("遍历目录")}
           </span>
           {scanning.progress?.phase === "metadata" && scanning.progress.total > 0 && (
-            <Progress value={scanning.progress.done / scanning.progress.total} className="h-1 min-w-24 flex-1" label="扫描进度" />
+            <Progress value={scanning.progress.done / scanning.progress.total} className="h-1 min-w-24 flex-1" label={t("扫描进度")} />
           )}
-          <span className="ml-auto font-medium text-amber-text">查看</span>
+          <span className="ml-auto font-medium text-amber-text">{t("查看")}</span>
         </Link>
       )}
 
       <PageHeader
-        title="作品"
-        subtitle={works.length ? `${works.length} 部 · ${episodes.toLocaleString()} 集${fromLibrary ? `，其中 ${fromLibrary} 部来自媒体库` : ""}` : undefined}
+        ornament="works"
+        title={t("作品")}
+        subtitle={
+          works.length
+            ? [t("{n} 部", { n: works.length }), t("{n} 集", { n: episodes }), fromLibrary ? t("{n} 部来自媒体库", { n: fromLibrary }) : null]
+                .filter(Boolean)
+                .join(" · ")
+            : undefined
+        }
         actions={
           <>
             {works.length > 0 && (
@@ -61,8 +72,8 @@ export function WorksPage() {
                 <IconSearch size={16} />
                 <input
                   type="search"
-                  aria-label="搜索作品"
-                  placeholder="搜索书名、作者、系列"
+                  aria-label={t("搜索作品")}
+                  placeholder={t("搜索书名、作者、系列")}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-faint"
@@ -70,14 +81,14 @@ export function WorksPage() {
               </label>
             )}
             <Button variant="primary" icon={<IconPlus size={16} strokeWidth={2.2} />} onClick={() => setCreating(true)}>
-              新建作品
+              {t("新建作品")}
             </Button>
           </>
         }
       />
 
       {kinds.length > 1 && (
-        <div role="group" aria-label="按类型筛选" className="flex flex-wrap gap-2">
+        <div role="group" aria-label={t("按类型筛选")} className="flex flex-wrap gap-2">
           {[{ kind: "all" as const, count: works.length }, ...kinds].map(({ kind, count }) => (
             <button
               key={kind}
@@ -89,16 +100,16 @@ export function WorksPage() {
                 filter === kind ? "border-invert bg-invert text-on-invert" : "border-line-strong text-ink-2 hover:bg-surface",
               )}
             >
-              {kind === "all" ? "全部" : KIND_LABEL[kind]} <span className="text-xs opacity-60">{count}</span>
+              {kind === "all" ? t("全部") : t(KIND_LABEL[kind])} <span className="text-xs opacity-60">{count}</span>
             </button>
           ))}
         </div>
       )}
 
       {works.length === 0 ? (
-        <Empty>还没有作品。点「新建作品」上传，或者在「媒体库」里添加 NAS 上已有的文件夹。</Empty>
+        <Empty art="empty-works">{t("还没有作品。点「新建作品」上传，或者在「媒体库」里添加 NAS 上已有的文件夹。")}</Empty>
       ) : shown.length === 0 ? (
-        <Empty>没有符合条件的作品。</Empty>
+        <Empty>{t("没有符合条件的作品。")}</Empty>
       ) : (
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-[22px] gap-y-7 sm:grid-cols-[repeat(auto-fill,minmax(168px,1fr))]">
           {shown.map((w) => (
@@ -108,13 +119,13 @@ export function WorksPage() {
                 <div className="flex flex-col gap-0.5">
                   <span className="leading-snug font-semibold">{w.title}</span>
                   <span className="text-[13px] text-muted" data-testid="work-meta">
-                    {[w.author, KIND_LABEL[w.kind], `${w.episodeCount} 集`].filter(Boolean).join(" · ")}
+                    {[w.author, t(KIND_LABEL[w.kind]), t("{n} 集", { n: w.episodeCount })].filter(Boolean).join(" · ")}
                   </span>
                 </div>
                 {w.origin === "library" && (
                   <span className="inline-flex items-center gap-1 self-start rounded-full border border-line-strong px-2 text-xs text-muted" data-testid="library-badge">
                     <IconFolder size={12} />
-                    媒体库
+                    {t("媒体库|单个")}
                   </span>
                 )}
               </Link>
@@ -132,7 +143,7 @@ function NewWorkDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v
   const act = useAct();
   const [, navigate] = useLocation();
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title="新建作品" description="建好之后在作品页上传文件，每个文件可以是一集。">
+    <Modal open={open} onOpenChange={onOpenChange} title={t("新建作品")} description={t("建好之后在作品页上传文件，每个文件可以是一集。")}>
       <form
         className="flex flex-col gap-4"
         data-testid="new-work-form"
@@ -149,27 +160,27 @@ function NewWorkDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v
           }
         }}
       >
-        <Field label="标题">
+        <Field label={t("标题")}>
           <Input name="title" required autoFocus />
         </Field>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="作者">
+          <Field label={t("作者")}>
             <Input name="author" />
           </Field>
-          <Field label="类型">
+          <Field label={t("类型")}>
             <Select name="kind" defaultValue="audiobook">
               {Object.entries(KIND_LABEL).map(([k, v]) => (
                 <option key={k} value={k}>
-                  {v}
+                  {t(v)}
                 </option>
               ))}
             </Select>
           </Field>
         </div>
         <div className="flex justify-end gap-2.5">
-          <Button onClick={() => onOpenChange(false)}>取消</Button>
+          <Button onClick={() => onOpenChange(false)}>{t("取消")}</Button>
           <Button type="submit" variant="primary">
-            创建
+            {t("创建")}
           </Button>
         </div>
       </form>

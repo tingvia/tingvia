@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useLocation } from "wouter";
 import { api, upload } from "../api";
 import { fmtDur, fmtSize, fmtTotal, KIND_LABEL, MEDIA_LABEL, ROLE_LABEL, swap } from "../format";
+import { t, type Key } from "../i18n";
 import { keys, useAct, useLibraries, useWork } from "../queries";
 import type { Asset, AssetRole, Episode, MediaType, WorkDetail, WorkKind } from "../types";
 import { DropZone, Menu, SortableList } from "../ui/controls";
@@ -11,7 +12,7 @@ import { useConfirm, useToast } from "../ui/feedback";
 import { IconBack, IconChevron, IconPlus, IconTrash } from "../ui/icons";
 import { Badge, Button, Card, cx, Field, IconButton, Input, inputClass, Mono, Progress, Select, Textarea } from "../ui/kit";
 
-const OVERRIDE_LABEL: Record<string, string> = { title: "标题", author: "作者", kind: "类型", series: "系列", cover: "封面" };
+const OVERRIDE_LABEL: Record<string, Key> = { title: "标题", author: "作者", kind: "类型", series: "系列", cover: "封面" };
 
 export function WorkPage({ id }: { id: string }) {
   const { data: work, error } = useWork(id);
@@ -83,9 +84,9 @@ function MetaSection({ work }: { work: WorkDetail }) {
   const coverInput = useRef<HTMLInputElement>(null);
 
   const save = async () => {
-    if (!draft.title.trim()) return toast.error(new Error("标题不能为空"));
+    if (!draft.title.trim()) return toast.error(new Error(t("标题不能为空")));
     const index = draft.seriesIndex.trim() === "" ? null : Number(draft.seriesIndex);
-    if (index !== null && !Number.isFinite(index)) return toast.error(new Error("卷号要是数字，比如 2 或 2.5"));
+    if (index !== null && !Number.isFinite(index)) return toast.error(new Error(t("卷号要是数字，比如 2 或 2.5")));
     const v = (s: string) => s.trim() || null;
     const saved = await act(
       () =>
@@ -103,7 +104,7 @@ function MetaSection({ work }: { work: WorkDetail }) {
             seriesIndex: index,
           },
         }),
-      { ok: "已保存" },
+      { ok: t("已保存") },
     );
     if (saved) {
       setDraft(draftOf(saved));
@@ -117,12 +118,12 @@ function MetaSection({ work }: { work: WorkDetail }) {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <Link href="/works" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-amber-text">
           <IconBack size={16} />
-          全部作品
+          {t("全部作品")}
         </Link>
         <div className="flex items-center gap-3">
-          {dirty && <span className="text-[13px] text-muted">有未保存的修改</span>}
+          {dirty && <span className="text-[13px] text-muted">{t("有未保存的修改")}</span>}
           <Button variant="primary" onClick={save} disabled={!dirty} data-testid="save-work">
-            保存
+            {t("保存")}
           </Button>
         </div>
       </div>
@@ -130,21 +131,21 @@ function MetaSection({ work }: { work: WorkDetail }) {
       {lib && (
         <Card className="flex flex-col gap-1.5 border-amber/60 px-6 py-4" data-testid="library-note">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <strong>来自媒体库「{libName ?? "媒体库"}」</strong>
+            <strong>{t("来自媒体库「{name}」", { name: libName ?? t("媒体库|单个") })}</strong>
             <Mono className="text-muted">{work.libraryPath}</Mono>
           </div>
           <p className="text-[13px] text-muted">
-            集和文件由文件夹决定，要增删请直接改媒体目录里的文件，Tingvia 会自动重新扫描。这里可以改标题、作者、简介等信息，改过的不会被扫描覆盖。
+            {t("集和文件由文件夹决定，要增删请直接改媒体目录里的文件，Tingvia 会自动重新扫描。这里可以改标题、作者、简介等信息，改过的不会被扫描覆盖。")}
           </p>
           {work.overrides.length > 0 && (
             <div className="mt-1 flex flex-wrap items-center gap-3 text-sm">
-              <span data-testid="overrides">已手动修改：{work.overrides.map((k) => OVERRIDE_LABEL[k] ?? k).join("、")}</span>
+              <span data-testid="overrides">{t("已手动修改：{fields}", { fields: work.overrides.map((k) => (OVERRIDE_LABEL[k] ? t(OVERRIDE_LABEL[k]) : k)).join(t("、")) })}</span>
               <Button
                 size="sm"
                 data-testid="reset-overrides"
-                onClick={async () => setWork(await act(() => api<WorkDetail>(`/works/${work.id}/reset-overrides`, { method: "POST" }), { ok: "已恢复成扫描结果" }))}
+                onClick={async () => setWork(await act(() => api<WorkDetail>(`/works/${work.id}/reset-overrides`, { method: "POST" }), { ok: t("已恢复成扫描结果") }))}
               >
-                恢复成扫描结果
+                {t("恢复成扫描结果")}
               </Button>
             </div>
           )}
@@ -155,7 +156,7 @@ function MetaSection({ work }: { work: WorkDetail }) {
         <div className="flex w-[200px] shrink-0 flex-col gap-3">
           <Cover work={work} size="lg" className="w-[200px]" />
           <Button size="sm" onClick={() => coverInput.current?.click()}>
-            更换封面
+            {t("更换封面")}
           </Button>
           <input
             ref={coverInput}
@@ -166,10 +167,10 @@ function MetaSection({ work }: { work: WorkDetail }) {
             onChange={async (e) => {
               const f = e.target.files?.[0];
               e.target.value = "";
-              if (f) setWork(await act(() => upload<WorkDetail>(`/works/${work.id}/cover`, f), { ok: "封面已更换" }));
+              if (f) setWork(await act(() => upload<WorkDetail>(`/works/${work.id}/cover`, f), { ok: t("封面已更换") }));
             }}
           />
-          {!work.coverUrl && <p className="text-xs leading-relaxed text-muted">没有封面时，App 用书名和印章生成书封，和这里一样。</p>}
+          {!work.coverUrl && <p className="text-xs leading-relaxed text-muted">{t("没有封面时，App 用书名和印章生成书封，和这里一样。")}</p>}
         </div>
 
         <form
@@ -182,43 +183,43 @@ function MetaSection({ work }: { work: WorkDetail }) {
         >
           <div className="flex flex-col gap-1">
             <input
-              aria-label="标题"
+              aria-label={t("标题")}
               name="title"
               value={draft.title}
               onChange={(e) => set("title", e.target.value)}
               className="w-full min-w-0 rounded-md bg-transparent font-serif text-[30px] leading-tight font-bold text-ink outline-none focus-visible:ring-2 focus-visible:ring-amber/40"
             />
             <input
-              aria-label="副标题"
+              aria-label={t("副标题")}
               name="subtitle"
               value={draft.subtitle}
               onChange={(e) => set("subtitle", e.target.value)}
-              placeholder="添加副标题"
+              placeholder={t("添加副标题")}
               className="w-full min-w-0 rounded-md bg-transparent text-muted outline-none placeholder:text-faint focus-visible:ring-2 focus-visible:ring-amber/40"
             />
           </div>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-x-4 gap-y-3.5">
-            <Field label="作者">
+            <Field label={t("作者")}>
               <Input name="author" value={draft.author} onChange={(e) => set("author", e.target.value)} />
             </Field>
-            <Field label="演播 / 讲者">
-              <Input name="narrator" value={draft.narrator} onChange={(e) => set("narrator", e.target.value)} placeholder="和作者相同" />
+            <Field label={t("演播 / 讲者")}>
+              <Input name="narrator" value={draft.narrator} onChange={(e) => set("narrator", e.target.value)} placeholder={t("和作者相同")} />
             </Field>
-            <Field label="类型">
+            <Field label={t("类型")}>
               <Select name="kind" value={draft.kind} onChange={(e) => set("kind", e.target.value as WorkKind)}>
                 {Object.entries(KIND_LABEL).map(([k, v]) => (
                   <option key={k} value={k}>
-                    {v}
+                    {t(v)}
                   </option>
                 ))}
               </Select>
             </Field>
             <div className="flex min-w-0 flex-col gap-1.5 text-[13px] text-muted">
-              <span>系列 · 卷号</span>
+              <span>{t("系列 · 卷号")}</span>
               <div className="grid grid-cols-[1fr_4rem] gap-2">
-                <Input aria-label="系列" name="seriesName" value={draft.seriesName} onChange={(e) => set("seriesName", e.target.value)} />
+                <Input aria-label={t("系列")} name="seriesName" value={draft.seriesName} onChange={(e) => set("seriesName", e.target.value)} />
                 <Input
-                  aria-label="卷号"
+                  aria-label={t("卷号")}
                   name="seriesIndex"
                   inputMode="decimal"
                   value={draft.seriesIndex}
@@ -229,7 +230,7 @@ function MetaSection({ work }: { work: WorkDetail }) {
             </div>
           </div>
           <TagsInput tags={draft.tags} onChange={(t) => set("tags", t)} />
-          <Field label="简介">
+          <Field label={t("简介")}>
             <Textarea name="description" rows={3} value={draft.description} onChange={(e) => set("description", e.target.value)} />
           </Field>
           {/* 回车提交表单 */}
@@ -243,24 +244,24 @@ function MetaSection({ work }: { work: WorkDetail }) {
 function TagsInput({ tags, onChange }: { tags: string[]; onChange: (t: string[]) => void }) {
   const [text, setText] = useState("");
   const commit = () => {
-    const added = text.split(/[,，、]/).map((t) => t.trim()).filter((t) => t && !tags.includes(t));
+    const added = text.split(/[,，、]/).map((t) => t.trim()).filter((t) => t && !tags.includes(t)); // i18n-ignore
     if (added.length) onChange([...tags, ...added]);
     setText("");
   };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter" || e.key === "," || e.key === "，") {
+    if (e.key === "Enter" || e.key === "," || e.key === "，") { // i18n-ignore 中文逗号也能分隔标签
       e.preventDefault();
       commit();
     } else if (e.key === "Backspace" && !text && tags.length) onChange(tags.slice(0, -1));
   };
   return (
     <div className="flex flex-col gap-1.5 text-[13px] text-muted">
-      <span id="tags-label">标签</span>
+      <span id="tags-label">{t("标签")}</span>
       <div className={cx(inputClass, "flex min-h-[42px] flex-wrap items-center gap-1.5 px-2 py-1.5 focus-within:border-amber focus-within:bg-surface")}>
-        {tags.map((t) => (
-          <span key={t} className="inline-flex items-center gap-0.5 rounded-full bg-chip py-0.5 pr-0.5 pl-2.5 text-[13px] text-ink" data-testid="tag">
-            {t}
-            <button type="button" aria-label={`移除标签 ${t}`} onClick={() => onChange(tags.filter((x) => x !== t))} className="grid size-[22px] place-items-center rounded-full text-muted hover:bg-surface hover:text-ink">
+        {tags.map((tag) => (
+          <span key={tag} className="inline-flex items-center gap-0.5 rounded-full bg-chip py-0.5 pr-0.5 pl-2.5 text-[13px] text-ink" data-testid="tag">
+            {tag}
+            <button type="button" aria-label={t("移除标签 {tag}", { tag })} onClick={() => onChange(tags.filter((x) => x !== tag))} className="grid size-[22px] place-items-center rounded-full text-muted hover:bg-surface hover:text-ink">
               ×
             </button>
           </span>
@@ -272,7 +273,7 @@ function TagsInput({ tags, onChange }: { tags: string[]; onChange: (t: string[])
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKey}
           onBlur={commit}
-          placeholder={tags.length ? "" : "输入后回车，多个用逗号隔开"}
+          placeholder={tags.length ? "" : t("输入后回车，多个用逗号隔开")}
           className="min-w-20 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-faint"
         />
       </div>
@@ -289,12 +290,13 @@ const MEDIA_TONE: Record<MediaType, string> = {
   audio: "bg-amber-soft text-amber-text",
   pdf: "bg-danger-soft text-danger-text",
   epub: "bg-ok-soft text-ok",
+  markdown: "bg-ok-soft text-ok",
   image: "bg-chip text-muted",
   other: "bg-chip text-muted",
 };
 
 function MediaTag({ type }: { type: MediaType }) {
-  return <span className={cx("inline-grid h-[22px] min-w-11 shrink-0 place-items-center rounded-md px-1.5 font-mono text-[11px] font-medium", MEDIA_TONE[type])}>{MEDIA_LABEL[type]}</span>;
+  return <span className={cx("inline-grid h-[22px] min-w-11 shrink-0 place-items-center rounded-md px-1.5 font-mono text-[11px] font-medium", MEDIA_TONE[type])}>{t(MEDIA_LABEL[type])}</span>;
 }
 
 function EpisodesSection({ work }: { work: WorkDetail }) {
@@ -332,7 +334,7 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
       try {
         latest = await upload<WorkDetail>(`/episodes/${ep.id}/assets?fileName=${encodeURIComponent(f.name)}`, f, (p) => setUploads((u) => ({ ...u, [ep.id]: { name: f.name, progress: p } })));
       } catch (err) {
-        toast.error(new Error(`${f.name}：${(err as Error).message}`));
+        toast.error(new Error(t("{file}：{error}", { file: f.name, error: (err as Error).message })));
       }
     }
     setUploads(({ [ep.id]: _, ...rest }) => rest);
@@ -350,7 +352,7 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
         const ep = created.episodes.at(-1)!;
         latest = await upload<WorkDetail>(`/episodes/${ep.id}/assets?fileName=${encodeURIComponent(f.name)}`, f, (p) => setBulk({ name: f.name, progress: p, index: i + 1, total: list.length }));
       } catch (err) {
-        toast.error(new Error(`${f.name}：${(err as Error).message}`));
+        toast.error(new Error(t("{file}：{error}", { file: f.name, error: (err as Error).message })));
       }
     }
     setBulk(null);
@@ -377,14 +379,15 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
     <Card className="overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line-soft px-6 py-5">
         <div className="flex items-baseline gap-2.5">
-          <h2 className="font-serif text-[22px] font-bold">集</h2>
+          <h2 className="font-serif text-[22px] font-bold">{t("集|标题")}</h2>
           <span className="text-sm text-muted">
-            {work.episodes.length} 集{total > 0 && ` · 共 ${fmtTotal(total)}`}
+            {t("{n} 集", { n: work.episodes.length })}
+            {total > 0 && " · " + t("共 {duration}", { duration: fmtTotal(total) })}
           </span>
         </div>
         {!lib && (
           <Button size="sm" icon={<IconPlus size={16} />} onClick={() => setAdding(true)}>
-            添加一集
+            {t("添加一集")}
           </Button>
         )}
       </div>
@@ -406,30 +409,30 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
                 }
               }}
             >
-              <Input name="title" placeholder="新一集的标题" required autoFocus className="flex-[1_1_240px]" />
+              <Input name="title" placeholder={t("新一集的标题")} required autoFocus className="flex-[1_1_240px]" />
               <Button type="submit" variant="dark">
-                添加
+                {t("添加")}
               </Button>
-              <Button onClick={() => setAdding(false)}>完成</Button>
+              <Button onClick={() => setAdding(false)}>{t("完成")}</Button>
             </form>
           )}
           {bulk ? (
             <div className="flex flex-col gap-2 text-sm text-muted" data-testid="bulk-progress">
               <span>
-                正在上传（{bulk.index}/{bulk.total}）{bulk.name}
+                {t("正在上传（{index}/{total}）{file}", { index: bulk.index ?? 1, total: bulk.total ?? 1, file: bulk.name })}
               </span>
-              <Progress value={bulk.progress} label="上传进度" />
+              <Progress value={bulk.progress} label={t("上传进度")} />
             </div>
           ) : (
             <DropZone onFiles={bulkUpload} testId="bulk-file">
-              批量建集：拖入文件，或点击选择（每个文件一集，按文件名排序）
+              {t("批量建集：拖入文件，或点击选择（每个文件一集，按文件名排序）")}
             </DropZone>
           )}
         </div>
       )}
 
       {work.episodes.length === 0 ? (
-        <p className="px-6 py-8 text-center text-sm text-muted">还没有集。</p>
+        <p className="px-6 py-8 text-center text-sm text-muted">{t("还没有集。")}</p>
       ) : lib ? (
         <ol>{work.episodes.map((ep, i) => <li key={ep.id}>{row(ep, i)}</li>)}</ol>
       ) : (
@@ -481,7 +484,7 @@ function EpisodeRow({
         {renaming ? (
           <input
             autoFocus
-            aria-label="这一集的标题"
+            aria-label={t("这一集的标题")}
             defaultValue={ep.title}
             data-testid="rename-input"
             onBlur={(e) => rename(e.target.value)}
@@ -508,27 +511,27 @@ function EpisodeRow({
                 <MediaTag key={k} type={k} />
               ))}
             </span>
-            {ep.assets.length === 0 && <span className="text-[13px] text-faint">还没有文件</span>}
+            {ep.assets.length === 0 && <span className="text-[13px] text-faint">{t("还没有文件")}</span>}
             <IconChevron size={14} className={cx("ml-auto shrink-0 text-faint transition", expanded && "rotate-90")} />
           </button>
         )}
         {upload && (
           <span className="flex items-center gap-2 text-[13px] whitespace-nowrap text-muted">
-            <Progress value={upload.progress} className="w-24" label={`上传 ${upload.name}`} />
+            <Progress value={upload.progress} className="w-24" label={t("上传 {file}", { file: upload.name })} />
             {Math.round(upload.progress * 100)}%
           </span>
         )}
         {!lib && (
           <Menu
             items={[
-              { label: "重命名", onSelect: () => setRenaming(true) },
-              { label: "上移", onSelect: () => onMove(-1), disabled: index === 0 },
-              { label: "下移", onSelect: () => onMove(1), disabled: index === work.episodes.length - 1 },
+              { label: t("重命名"), onSelect: () => setRenaming(true) },
+              { label: t("上移"), onSelect: () => onMove(-1), disabled: index === 0 },
+              { label: t("下移"), onSelect: () => onMove(1), disabled: index === work.episodes.length - 1 },
               {
-                label: "删除这一集",
+                label: t("删除这一集"),
                 danger: true,
                 onSelect: async () => {
-                  if (!(await confirm({ title: `删除「${ep.title}」？`, body: `这一集和它的 ${ep.assets.length} 个文件会一起删除，不能撤销。`, action: "删除", danger: true }))) return;
+                  if (!(await confirm({ title: t("删除「{name}」？", { name: ep.title }), body: t("这一集和它的 {n} 个文件会一起删除，不能撤销。", { n: ep.assets.length }), action: t("删除"), danger: true }))) return;
                   await act(() => api(`/episodes/${ep.id}`, { method: "DELETE" }), { invalidate: [keys.work(work.id), keys.works] });
                 },
               },
@@ -543,9 +546,9 @@ function EpisodeRow({
           {!lib && (
             <>
               <DropZone onFiles={onUpload} testId="episode-file">
-                拖入文件，或点击选择 — 视频、音频、PDF、EPUB 都可以
+                {t("拖入文件，或点击选择 — 视频、音频、PDF、EPUB 都可以")}
               </DropZone>
-              <p className="text-xs leading-relaxed text-muted">同一进度组的音视频共用播放进度（比如视频和它的音频版）；PDF、EPUB 这类附件不参与播放。</p>
+              <p className="text-xs leading-relaxed text-muted">{t("同一进度组的音视频共用播放进度（比如视频和它的音频版）；PDF、EPUB 这类附件不参与播放。")}</p>
             </>
           )}
         </div>
@@ -555,7 +558,7 @@ function EpisodeRow({
 }
 
 function assetInfo(a: Asset) {
-  return [fmtSize(a.fileSize), a.duration ? fmtDur(a.duration) : null, a.chapters?.length ? `${a.chapters.length} 章` : null].filter(Boolean).join(" · ");
+  return [fmtSize(a.fileSize), a.duration ? fmtDur(a.duration) : null, a.chapters?.length ? t("{n} 章", { n: a.chapters.length }) : null].filter(Boolean).join(" · ");
 }
 
 function AssetRow({ work, asset: a }: { work: WorkDetail; asset: Asset }) {
@@ -574,7 +577,7 @@ function AssetRow({ work, asset: a }: { work: WorkDetail; asset: Asset }) {
         <span className="text-xs text-muted">{assetInfo(a)}</span>
       </span>
       <label className="flex items-center gap-1.5 text-xs text-muted">
-        用途
+        {t("用途")}
         <select
           name="role"
           value={a.role}
@@ -583,13 +586,13 @@ function AssetRow({ work, asset: a }: { work: WorkDetail; asset: Asset }) {
         >
           {Object.entries(ROLE_LABEL).map(([k, v]) => (
             <option key={k} value={k}>
-              {v}
+              {t(v)}
             </option>
           ))}
         </select>
       </label>
-      <label className="flex items-center gap-1.5 text-xs text-muted" title="同组的音视频共用播放进度">
-        进度组
+      <label className="flex items-center gap-1.5 text-xs text-muted" title={t("同组的音视频共用播放进度")}>
+        {t("进度组")}
         <input
           name="timelineGroup"
           value={group}
@@ -601,11 +604,11 @@ function AssetRow({ work, asset: a }: { work: WorkDetail; asset: Asset }) {
         />
       </label>
       <IconButton
-        label="删除这个文件"
+        label={t("删除这个文件")}
         tone="danger"
         data-testid="delete-asset"
         onClick={async () => {
-          if (!(await confirm({ title: `删除「${a.fileName}」？`, body: "文件会从服务器上删除，不能撤销。", action: "删除", danger: true }))) return;
+          if (!(await confirm({ title: t("删除「{name}」？", { name: a.fileName }), body: t("文件会从服务器上删除，不能撤销。"), action: t("删除"), danger: true }))) return;
           await act(() => api(`/assets/${a.id}`, { method: "DELETE" }), { invalidate: [keys.work(work.id), keys.works] });
         }}
       >
@@ -623,7 +626,7 @@ function LibraryAssetRow({ asset: a }: { asset: Asset }) {
         <span className="truncate text-sm font-medium">{a.fileName}</span>
         <span className="text-xs text-muted">{assetInfo(a)}</span>
       </span>
-      <Badge>{ROLE_LABEL[a.role]}</Badge>
+      <Badge>{t(ROLE_LABEL[a.role])}</Badge>
     </div>
   );
 }
@@ -639,11 +642,11 @@ function DangerZone({ work }: { work: WorkDetail }) {
   return (
     <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-danger-line bg-danger-soft px-6 py-5">
       <div className="flex flex-col gap-0.5">
-        <strong>{lib ? "隐藏作品" : "删除作品"}</strong>
+        <strong>{lib ? t("隐藏作品") : t("删除作品")}</strong>
         <span className="text-[13px] text-danger-text">
           {lib
-            ? "App 里将看不到它，媒体目录里的文件不会被删除。之后可以在「媒体库」页恢复。"
-            : `连同 ${work.episodes.length} 集和全部 ${files} 个文件一起删除，不能撤销。`}
+            ? t("App 里将看不到它，媒体目录里的文件不会被删除。之后可以在「媒体库」页恢复。")
+            : t("连同 {episodes} 集和全部 {files} 个文件一起删除，不能撤销。", { episodes: work.episodes.length, files })}
         </span>
       </div>
       <Button
@@ -653,18 +656,18 @@ function DangerZone({ work }: { work: WorkDetail }) {
         onClick={async () => {
           const ok = await confirm(
             lib
-              ? { title: `隐藏「${work.title}」？`, body: "App 里将看不到它，媒体目录里的文件不会被删除。", action: "隐藏" }
-              : { title: `删除「${work.title}」？`, body: "作品和全部文件都会删除，不能撤销。", action: "删除", danger: true },
+              ? { title: t("隐藏「{name}」？", { name: work.title }), body: t("App 里将看不到它，媒体目录里的文件不会被删除。"), action: t("隐藏") }
+              : { title: t("删除「{name}」？", { name: work.title }), body: t("作品和全部文件都会删除，不能撤销。"), action: t("删除"), danger: true },
           );
           if (!ok) return;
           const done = await act(() => api(`/works/${work.id}`, { method: "DELETE" }).then(() => true), {
-            ok: lib ? "已隐藏" : "已删除",
+            ok: lib ? t("已隐藏") : t("已删除"),
             invalidate: [keys.works],
           });
           if (done) navigate("/works");
         }}
       >
-        {lib ? "隐藏作品…" : "删除作品…"}
+        {lib ? t("隐藏作品…") : t("删除作品…")}
       </Button>
     </section>
   );

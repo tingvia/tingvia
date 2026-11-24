@@ -5,6 +5,7 @@ import { and, eq, inArray, isNull, lt } from "drizzle-orm";
 import type { DB } from "../db";
 import { assets, episodes, libraries, libraryFiles, works, type Chapter } from "../db/schema";
 import { newId } from "../lib/crypto";
+import { msg, type Msg } from "../i18n";
 import { detectType, readMediaInfo } from "../media/probe";
 import { applying, deletingExtension, isIgnored, mediaType, parseVolume, plan, splitSeries, type ImportPlan, type MediaMetadata } from "./rules";
 
@@ -42,7 +43,8 @@ export type ScanOptions = {
 export type ScanProgress = { phase: "walk" | "metadata"; done: number; total: number };
 
 export type ScanStats = { works: number; files: number; added: number; moved: number; modified: number; removed: number; probed: number; ms: number };
-export type ScanResult = ScanStats & { status: LibraryRow["status"]; message: string | null };
+/** message 是词条，响应时按请求语言生成；存进 libraries.status_message 时用 Msg.encode() */
+export type ScanResult = ScanStats & { status: LibraryRow["status"]; message: Msg | null };
 
 type Entry = { rel: string; size: number; mtimeMs: number; devIno: string };
 
@@ -78,9 +80,9 @@ export function libraryNameFor(path: string): string {
 }
 
 /** 媒体库路径检查：不能和数据目录互相包含，也不能和其他媒体库互相包含 */
-export function validateLibraryPath(path: string, dataDir: string, others: string[]): string | null {
+export function validateLibraryPath(path: string, dataDir: string, others: string[]): Msg | null {
   const within = (a: string, b: string) => a === b || a.startsWith(b.endsWith("/") ? b : `${b}/`);
-  if (!path.startsWith("/")) return "需要绝对路径";
+  if (!path.startsWith("/")) return msg("需要绝对路径");
   // 先去掉 ..、解析符号链接再比较：/srv/../data、指向数据目录的链接都绕不过去
   const canon = (p: string): string => {
     const abs = resolvePath(p);
@@ -93,9 +95,9 @@ export function validateLibraryPath(path: string, dataDir: string, others: strin
     }
   };
   const [p, data] = [canon(path), canon(dataDir)];
-  if (within(p, data) || within(data, p)) return "不能是数据目录，也不能和数据目录互相包含";
+  if (within(p, data) || within(data, p)) return msg("不能是数据目录，也不能和数据目录互相包含");
   const clash = others.find((o) => within(p, canon(o)) || within(canon(o), p));
-  return clash ? `和媒体库 ${clash} 互相包含` : null;
+  return clash ? msg("和媒体库 {path} 互相包含", { path: clash }) : null;
 }
 
 export class Scanner {
@@ -113,9 +115,9 @@ export class Scanner {
     const lib = this.db.select().from(libraries).where(eq(libraries.id, libraryId)).get();
     if (!lib) throw new Error(`media library ${libraryId} not found`);
     const stats: ScanStats = { works: 0, files: 0, added: 0, moved: 0, modified: 0, removed: 0, probed: 0, ms: 0 };
-    const finish = (status: LibraryRow["status"], message: string | null): ScanResult => {
+    const finish = (status: LibraryRow["status"], message: Msg | null): ScanResult => {
       stats.ms = Date.now() - started;
-      this.db.update(libraries).set({ status, statusMessage: message, lastScanAt: Date.now(), lastScan: stats }).where(eq(libraries.id, lib.id)).run();
+      this.db.update(libraries).set({ status, statusMessage: message?.encode() ?? null, lastScanAt: Date.now(), lastScan: stats }).where(eq(libraries.id, lib.id)).run();
       return { ...stats, status, message };
     };
 
@@ -125,7 +127,7 @@ export class Scanner {
       return await this.run(lib, opts, stats, finish);
     } catch (e) {
       // 出错也要把状态改掉，否则后台一直显示「扫描中」
-      finish("error", `扫描出错：${(e as Error).message}`);
+      finish("error", msg("扫描出错：{error}", { error: (e as Error).message }));
       throw e;
     }
   }
@@ -139,9 +141,9 @@ export class Scanner {
     lib: LibraryRow,
     opts: ScanOptions,
     stats: ScanStats,
-    finish: (status: LibraryRow["status"], message: string | null) => ScanResult,
+    finish: (status: LibraryRow["status"], message: Msg | null) => ScanResult,
   ): Promise<ScanResult> {
-    const aborted = (): ScanResult => ({ ...stats, status: "idle", message: "媒体库已删除，扫描中止" });
+    const aborted = (): ScanResult => ({ ...stats, status: "idle", message: msg("媒体库已删除，扫描中止") });
 
     // ── 1. 遍历 ──
     const walked = await walk(lib.path);
@@ -151,7 +153,7 @@ export class Scanner {
     const mine = allRows.filter((r) => r.libraryId === lib.id);
     const liveCount = mine.filter((r) => r.missingSince == null).length;
     if (entries.length === 0 && liveCount > 0) {
-      return finish("offline", "目录是空的（可能是磁盘没挂上或权限变了），这次不做改动");
+      return finish("offline", msg("目录是空的（可能是磁盘没挂上或权限变了），这次不做改动"));
     }
 
     // ── 2. 认领 id ──
@@ -161,7 +163,7 @@ export class Scanner {
     const vanished = mine.filter((r) => !claimedIds.has(r.id) && r.missingSince == null);
     stats.removed = vanished.length;
     if (!opts.confirmDeletions && vanished.length > HOLD_MIN_FILES && vanished.length > liveCount * HOLD_RATIO) {
-      return finish("held", `有 ${vanished.length} 个文件不见了（共 ${liveCount} 个），确认后才会删除`);
+      return finish("held", msg("有 {missing} 个文件不见了（共 {total} 个），确认后才会删除", { missing: vanished.length, total: liveCount }));
     }
 
     // ── 3. 分作品、分集，分配 id ──
@@ -316,10 +318,18 @@ export class Scanner {
     const isLibraryWork = new Set(libraryWorks.map((w) => w.id));
     const votes = new Map(units.map((u) => [u, ranked([...u.assetIds.keys()].map((inner) => prevOf(u, inner)?.workId)).filter((id) => isLibraryWork.has(id))]));
     const support = (u: Unit) => [...u.assetIds.keys()].filter((inner) => prevOf(u, inner)?.workId === votes.get(u)![0]).length;
+    // 按路径找旧作品、按合并键找旧集都先建索引：逐个 find 是平方复杂度，几万集的媒体库会把事件循环卡住几十秒
+    const worksByPath = new Map<string, string[]>();
+    for (const w of libraryWorks) {
+      if (w.libraryId !== lib.id || w.libraryPath == null) continue;
+      const list = worksByPath.get(w.libraryPath);
+      if (list) list.push(w.id);
+      else worksByPath.set(w.libraryPath, [w.id]);
+    }
     const takenWorks = new Set<string>();
     for (const u of [...units].sort((a, b) => support(b) - support(a))) {
       const voted = votes.get(u)!.find((id) => !takenWorks.has(id));
-      const byPath = libraryWorks.find((w) => w.libraryId === lib.id && w.libraryPath === u.path && !takenWorks.has(w.id))?.id;
+      const byPath = voted ? undefined : worksByPath.get(u.path)?.find((id) => !takenWorks.has(id));
       u.workId = voted ?? byPath ?? newId();
       takenWorks.add(u.workId);
     }
@@ -327,11 +337,19 @@ export class Scanner {
     // 集：同理按资源投票；投不出来就找同一作品里合并键相同的旧集
     const oldEpisodes = this.db.select({ id: episodes.id, workId: episodes.workId, libraryKey: episodes.libraryKey }).from(episodes).all();
     const episodeExists = new Set(oldEpisodes.map((e) => e.id));
+    const episodesByKey = new Map<string, string[]>();
+    for (const e of oldEpisodes) {
+      if (e.libraryKey == null) continue;
+      const k = `${e.workId}\n${e.libraryKey}`;
+      const list = episodesByKey.get(k);
+      if (list) list.push(e.id);
+      else episodesByKey.set(k, [e.id]);
+    }
     const takenEpisodes = new Set<string>();
     for (const u of units) {
       for (const ep of u.plan.episodes) {
         const voted = ranked(ep.assets.map((a) => prevOf(u, a.path)?.episodeId)).find((id) => episodeExists.has(id) && !takenEpisodes.has(id));
-        const byKey = oldEpisodes.find((e) => e.workId === u.workId && e.libraryKey === ep.key && !takenEpisodes.has(e.id))?.id;
+        const byKey = voted ? undefined : episodesByKey.get(`${u.workId}\n${ep.key}`)?.find((id) => !takenEpisodes.has(id));
         const id = voted ?? byKey ?? newId();
         takenEpisodes.add(id);
         u.episodeIds.set(ep.key, id);
@@ -379,6 +397,13 @@ export class Scanner {
         db.update(works).set({ ...scanned, ...(restore ? { deletedAt: null } : {}) }).where(eq(works.id, u.workId)).run();
         changed = true;
       }
+    }
+
+    // 文件夹里的封面图被同名覆盖：路径没变，但图片比作品上次更新还新。算作有变化，
+    // updatedAt 跟着变，客户端拿到新的 coverUrl（?v=updatedAt）才会重新下载。时间在未来的（时钟不准）不算，免得每次扫描都改
+    if (existing && !overrides.has("cover") && p.coverPath) {
+      const coverFile = u.files.get(p.coverPath);
+      if (coverFile && coverFile.mtimeMs > existing.updatedAt && coverFile.mtimeMs <= now) changed = true;
     }
 
     const keepEpisodes = new Set<string>();
@@ -626,11 +651,11 @@ function pruneWork(db: DB, workId: string, now: number) {
 }
 
 /** 遍历媒体库：只 readdir + stat。根目录不在、读不了，或有子目录 / 文件读不了，都算离线（这次不做任何改动） */
-async function walk(root: string): Promise<{ entries: Entry[] } | { offline: string }> {
+async function walk(root: string): Promise<{ entries: Entry[] } | { offline: Msg }> {
   try {
-    if (!(await stat(root)).isDirectory()) return { offline: "不是目录" };
+    if (!(await stat(root)).isDirectory()) return { offline: msg("不是目录") };
   } catch {
-    return { offline: "目录不存在或无法访问" };
+    return { offline: msg("目录不存在或无法访问") };
   }
   const entries: Entry[] = [];
   const unreadable: string[] = [];
@@ -659,8 +684,9 @@ async function walk(root: string): Promise<{ entries: Entry[] } | { offline: str
   };
   await visit("");
   if (unreadable.length > 0) {
-    const shown = unreadable.slice(0, 3).join("、") + (unreadable.length > 3 ? ` 等 ${unreadable.length} 处` : "");
-    return { offline: `无法读取 ${shown}（检查权限），这次不做改动` };
+    const paths = unreadable.slice(0, 3);
+    if (unreadable.length > 3) return { offline: msg("无法读取 {paths} 等 {count} 处（检查权限），这次不做改动", { paths, count: unreadable.length }) };
+    return { offline: msg("无法读取 {paths}（检查权限），这次不做改动", { paths }) };
   }
   return { entries };
 }

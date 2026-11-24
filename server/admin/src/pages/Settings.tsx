@@ -1,16 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../api";
+import { getLangChoice, setLangChoice, t, tr, type Key, type LangChoice } from "../i18n";
 import { keys, useAct, useServerInfo, useSettings } from "../queries";
 import { applyTheme, loadTheme, type ThemeChoice } from "../theme";
 import type { AccessMode, Settings } from "../types";
 import { Switch } from "../ui/controls";
 import { useConfirm, useToast } from "../ui/feedback";
 import { IconLock } from "../ui/icons";
-import { Button, Card, cx, Field, Input, Mono, Segmented, Textarea } from "../ui/kit";
+import { Button, Card, cx, Field, Input, Mono, PageHeader, Segmented, Textarea } from "../ui/kit";
 
-const MODES: { value: AccessMode; title: string; desc: string }[] = [
-  { value: "invite", title: "邀请", desc: "推荐。邀请码可以用几次、可以设有效期，适合家人朋友一起用。" },
+const MODES: { value: AccessMode; title: Key; desc: Key }[] = [
+  { value: "invite", title: "邀请|访问模式", desc: "推荐。邀请码可以用几次、可以设有效期，适合家人朋友一起用。" },
   { value: "private", title: "私密", desc: "每个邀请码只能用一次，默认 24 小时内有效。适合只给自己用。" },
   { value: "public", title: "公开", desc: "不需要邀请，知道地址的人都能浏览和播放（只读）。" },
 ];
@@ -45,13 +46,14 @@ function SettingsForm({ settings: s }: { settings: Settings }) {
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
   const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
   useEffect(() => applyTheme(theme), [theme]);
+  const [langChoice, setLang] = useState<LangChoice>(getLangChoice);
 
   const save = async () => {
     if (draft.accessMode === "public" && s.accessMode !== "public") {
       const ok = await confirm({
-        title: "切换到公开模式？",
-        body: "任何能访问这个地址的人都可以播放和下载全部内容，可能消耗你的带宽，也可能涉及版权问题。",
-        action: "切换",
+        title: t("切换到公开模式？"),
+        body: t("任何能访问这个地址的人都可以播放和下载全部内容，可能消耗你的带宽，也可能涉及版权问题。"),
+        action: t("切换"),
         danger: true,
       });
       if (!ok) return;
@@ -61,7 +63,7 @@ function SettingsForm({ settings: s }: { settings: Settings }) {
     if (draft.devicePairing !== s.devicePairing) body.devicePairing = draft.devicePairing;
     if (!s.publicUrlLocked) body.publicUrl = draft.publicUrl;
     if (!s.lanUrlsLocked) body.lanUrls = lines(draft.lanUrls);
-    const next = await act(() => api<Settings>("/settings", { method: "PATCH", body }), { ok: "已保存", invalidate: [keys.invites] });
+    const next = await act(() => api<Settings>("/settings", { method: "PATCH", body }), { ok: t("已保存"), invalidate: [keys.invites] });
     if (next) {
       qc.setQueryData(keys.settings, next);
       setDraft(draftOf(next));
@@ -77,45 +79,45 @@ function SettingsForm({ settings: s }: { settings: Settings }) {
         save();
       }}
     >
-      <h1 className="font-serif text-[34px] font-bold tracking-wide">设置</h1>
+      <PageHeader title={t("设置")} ornament="settings" />
 
-      <Section title="服务器">
+      <Section title={t("服务器")}>
         <Card className="flex flex-col gap-[18px] p-6">
-          <Field label="名称（显示在 App 里）">
+          <Field label={t("名称（显示在 App 里）")}>
             <Input name="name" value={draft.name} onChange={(e) => set("name", e.target.value)} required />
           </Field>
           {s.publicUrlLocked ? (
             <div className="flex flex-col gap-1.5 text-[13px] text-muted">
-              <span id="public-url-label">对外地址（离家时 App 用它，也用来生成二维码）</span>
+              <span id="public-url-label">{t("对外地址（离家时 App 用它，也用来生成二维码）")}</span>
               <div className="flex h-[42px] items-center gap-2.5 rounded-[10px] border border-dashed border-line-strong px-3">
                 <IconLock size={14} className="text-faint" />
                 <span aria-labelledby="public-url-label" className="truncate font-mono text-sm">{s.publicUrl}</span>
               </div>
               <span className="text-xs">
-                由环境变量 <Mono className="text-xs">TINGVIA_PUBLIC_URL</Mono> 指定，要改请改部署配置。
+                {tr("由环境变量 {env} 指定，要改请改部署配置。", { env: <Mono className="text-xs">TINGVIA_PUBLIC_URL</Mono> })}
               </span>
             </div>
           ) : (
-            <Field label="对外地址（离家时 App 用它，也用来生成二维码）">
+            <Field label={t("对外地址（离家时 App 用它，也用来生成二维码）")}>
               <Input name="publicUrl" value={draft.publicUrl} onChange={(e) => set("publicUrl", e.target.value)} placeholder="https://audio.example.com" className="font-mono text-sm" />
             </Field>
           )}
           {s.lanUrlsLocked ? (
             <div className="flex flex-col gap-1.5 text-[13px] text-muted">
-              <span>局域网地址</span>
-              <Mono className="text-ink-2">{s.lanUrls.join("、")}</Mono>
+              <span>{t("局域网地址")}</span>
+              <Mono className="text-ink-2">{s.lanUrls.join(t("、"))}</Mono>
               <span className="text-xs">
-                由环境变量 <Mono className="text-xs">TINGVIA_LAN_URL</Mono> 指定。
+                {tr("由环境变量 {env} 指定。", { env: <Mono className="text-xs">TINGVIA_LAN_URL</Mono> })}
               </span>
             </div>
           ) : (
             <div className="flex flex-col gap-2">
-              <Field label="局域网地址（在家时 App 优先用它，离家后自动换成对外地址；每行一个）">
+              <Field label={t("局域网地址（在家时 App 优先用它，离家后自动换成对外地址；每行一个）")}>
                 <Textarea name="lanUrls" rows={2} value={draft.lanUrls} onChange={(e) => set("lanUrls", e.target.value)} placeholder="http://192.168.1.10:8080" className="font-mono text-sm" />
               </Field>
               {s.lanSuggestions.filter((u) => !lines(draft.lanUrls).includes(u)).length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
-                  检测到：
+                  {t("检测到：")}
                   {s.lanSuggestions
                     .filter((u) => !lines(draft.lanUrls).includes(u))
                     .map((u) => (
@@ -130,17 +132,21 @@ function SettingsForm({ settings: s }: { settings: Settings }) {
                     ))}
                 </div>
               )}
-              <span className="text-xs text-muted">用 Docker 的 bridge 网络时，检测到的是容器内的地址，请填 NAS 自己的局域网 IP。</span>
+              <span className="text-xs text-muted">{t("用 Docker 的 bridge 网络时，检测到的是容器内的地址，请填 NAS 自己的局域网 IP。")}</span>
             </div>
           )}
           <p className="text-xs text-muted" data-testid="addresses">
-            二维码里的地址：{s.addresses.length ? s.addresses.map((a) => `${a.url}（${a.scope === "lan" ? "局域网" : "外网"}）`).join("、") : "还没有"}
+            {t("二维码里的地址：{list}", {
+              list: s.addresses.length
+                ? s.addresses.map((a) => t("{url}（{scope}）", { url: a.url, scope: a.scope === "lan" ? t("局域网") : t("外网") })).join(t("、"))
+                : t("还没有"),
+            })}
           </p>
         </Card>
       </Section>
 
-      <Section title="谁能连进来">
-        <div role="radiogroup" aria-label="访问模式" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <Section title={t("谁能连进来")}>
+        <div role="radiogroup" aria-label={t("访问模式")} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {MODES.map((m) => {
             const on = draft.accessMode === m.value;
             return (
@@ -152,68 +158,86 @@ function SettingsForm({ settings: s }: { settings: Settings }) {
                 )}
               >
                 <span className="flex items-center justify-between gap-2">
-                  <strong className="text-base">{m.title}</strong>
+                  <strong className="text-base">{t(m.title)}</strong>
                   <input type="radio" name="accessMode" value={m.value} checked={on} onChange={() => set("accessMode", m.value)} className="size-[18px] accent-amber" />
                 </span>
-                <span className="text-[13px] leading-relaxed text-muted">{m.desc}</span>
+                <span className="text-[13px] leading-relaxed text-muted">{t(m.desc)}</span>
               </label>
             );
           })}
         </div>
         {draft.accessMode === "public" ? (
           <p role="alert" className="rounded-xl bg-danger-soft px-4 py-3 text-[13px] text-danger-text" data-testid="public-warn">
-            公开模式下，任何能访问这个地址的人都可以播放和下载全部内容，可能消耗你的带宽，也可能涉及版权问题。
+            {t("公开模式下，任何能访问这个地址的人都可以播放和下载全部内容，可能消耗你的带宽，也可能涉及版权问题。")}
           </p>
         ) : (
           <div className="flex items-center gap-4 rounded-2xl border border-line bg-surface px-5 py-[18px]">
             <span className="flex flex-1 flex-col gap-0.5">
-              <span className="font-semibold">允许已加入的设备给新设备配对</span>
-              <span className="text-[13px] text-muted">比如在 iPhone 上给客厅的 Apple TV 生成 10 分钟有效的加入码，不用回后台发邀请。新设备会单独出现在设备列表里。</span>
+              <span className="font-semibold">{t("允许已加入的设备给新设备配对")}</span>
+              <span className="text-[13px] text-muted">{t("比如在 iPhone 上给客厅的 Apple TV 生成 10 分钟有效的加入码，不用回后台发邀请。新设备会单独出现在设备列表里。")}</span>
             </span>
-            <Switch checked={draft.devicePairing} onChange={(v) => set("devicePairing", v)} label="允许设备配对" />
+            <Switch checked={draft.devicePairing} onChange={(v) => set("devicePairing", v)} label={t("允许设备配对")} />
           </div>
         )}
       </Section>
 
-      <Section title="后台外观">
+      <Section title={t("后台外观")}>
         <Segmented
-          label="后台外观"
+          label={t("后台外观")}
           style="track"
           value={theme}
           onChange={setTheme}
           options={[
-            { value: "system", label: "跟随系统" },
-            { value: "light", label: "纸面" },
-            { value: "dark", label: "墨色" },
+            { value: "system", label: t("跟随系统") },
+            { value: "light", label: t("纸面") },
+            { value: "dark", label: t("墨色") },
           ]}
         />
       </Section>
 
-      <Section title="管理员密码">
+      {/* 只存在这台浏览器里，切换立即生效；语言名用各自的写法，看不懂当前语言也能找到 */}
+      <Section title={t("语言")}>
+        <Segmented
+          label={t("语言")}
+          style="track"
+          value={langChoice}
+          onChange={(v) => {
+            setLang(v);
+            setLangChoice(v);
+          }}
+          options={[
+            { value: "browser", label: t("跟随浏览器") },
+            { value: "zh", label: <span lang="zh-CN">中文</span> }, // i18n-ignore 语言自称
+            { value: "en", label: <span lang="en">English</span> },
+          ]}
+        />
+      </Section>
+
+      <Section title={t("管理员密码")}>
         <PasswordForm />
       </Section>
 
       <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-line pt-3 text-xs text-muted">
         <span>
-          服务器 ID <Mono className="text-xs text-ink-2">{s.serverId}</Mono>
+          {t("服务器 ID")} <Mono className="text-xs text-ink-2">{s.serverId}</Mono>
         </span>
         <span>
           {version && `Tingvia ${version} · `}
           <a href="https://github.com/tingvia/tingvia" target="_blank" rel="noreferrer" className="text-amber-text">
-            开源地址
+            {t("开源地址")}
           </a>
         </span>
       </footer>
 
       {changed > 0 && (
         <div className="sticky bottom-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-invert py-3 pr-3 pl-5 text-on-invert shadow-pop" data-testid="save-bar">
-          <span className="text-sm">有 {changed} 项修改还没保存</span>
+          <span className="text-sm">{t("有 {n} 项修改还没保存", { n: changed })}</span>
           <div className="flex gap-2">
             <Button size="sm" className="border-on-invert/25 text-on-invert hover:bg-on-invert/10" onClick={() => setDraft(base)}>
-              还原
+              {t("还原")}
             </Button>
             <Button type="submit" size="sm" variant="primary" data-testid="save-settings">
-              保存
+              {t("保存")}
             </Button>
           </div>
         </div>
@@ -229,8 +253,8 @@ function PasswordForm() {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const submit = async () => {
-    if (next.length < 8) return toast.error(new Error("新密码至少 8 位"));
-    const ok = await act(() => api("/password", { method: "POST", body: { current, next } }), { ok: "密码已修改，其他浏览器里的登录已退出" });
+    if (next.length < 8) return toast.error(new Error(t("新密码至少 8 位")));
+    const ok = await act(() => api("/password", { method: "POST", body: { current, next } }), { ok: t("密码已修改，其他浏览器里的登录已退出") });
     if (ok) {
       setCurrent("");
       setNext("");
@@ -247,10 +271,10 @@ function PasswordForm() {
         }
       }}
     >
-      <Field label="当前密码" className="flex-[1_1_200px]">
+      <Field label={t("当前密码")} className="flex-[1_1_200px]">
         <Input type="password" name="current" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
       </Field>
-      <Field label="新密码（至少 8 位）" className="flex-[1_1_200px]">
+      <Field label={t("新密码（至少 8 位）")} className="flex-[1_1_200px]">
         <Input
           type="password"
           name="next"
@@ -260,9 +284,9 @@ function PasswordForm() {
         />
       </Field>
       <Button variant="dark" disabled={!current || !next} onClick={submit} data-testid="change-password">
-        修改密码
+        {t("修改密码")}
       </Button>
-      <p className="basis-full text-xs text-muted">改完后，其他浏览器里的登录会被退出。</p>
+      <p className="basis-full text-xs text-muted">{t("改完后，其他浏览器里的登录会被退出。")}</p>
     </Card>
   );
 }

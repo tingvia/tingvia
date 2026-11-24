@@ -95,7 +95,7 @@ describe("限流", () => {
       for (let i = 0; i < 10; i++) for (let j = 0; j < 10; j++) expect((await login(`203.0.113.${100 + i}`, "nope")).status).toBe(401);
       const fresh = await login("203.0.113.200", longPassword);
       expect(fresh.status).toBe(429);
-      expect(((await fresh.json()) as any).error.message).toContain("登录尝试过于频繁");
+      expect(((await fresh.json()) as any).error.message).toContain("Too many sign-in attempts");
       // 局域网里不受全局上限影响
       expect((await login("192.168.1.20", longPassword)).status).toBe(200);
       expect((await login("fd00::20", "nope")).status).toBe(401);

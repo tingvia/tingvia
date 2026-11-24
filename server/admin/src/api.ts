@@ -1,4 +1,5 @@
-/** 后台接口：/admin/api 下，Cookie 鉴权；写操作带 X-Tingvia-Admin 头（防 CSRF） */
+/** 后台接口：/admin/api 下，Cookie 鉴权；写操作带 X-Tingvia-Admin 头（防 CSRF）；Accept-Language 跟后台语言走，服务端的报错也是同一种语言 */
+import { langTag, t } from "./i18n";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) {
@@ -13,20 +14,25 @@ export const setUnauthorizedHandler = (fn: () => void) => {
 };
 
 export async function api<T = unknown>(path: string, { method = "GET", body }: { method?: string; body?: unknown } = {}): Promise<T> {
-  const headers: Record<string, string> = { "X-Tingvia-Admin": "1" };
+  const headers: Record<string, string> = { "X-Tingvia-Admin": "1", "Accept-Language": langTag() };
   const init: RequestInit = { method, headers };
   if (body !== undefined) {
     init.body = JSON.stringify(body);
     headers["Content-Type"] = "application/json";
   }
-  const res = await fetch(`/admin/api${path}`, init);
+  let res: Response;
+  try {
+    res = await fetch(`/admin/api${path}`, init);
+  } catch {
+    throw new ApiError(t("连不上服务器，请检查网络"), 0);
+  }
   if (res.status === 401 && path !== "/login") {
     onUnauthorized();
-    throw new ApiError("请先登录", 401);
+    throw new ApiError(t("请先登录"), 401);
   }
   if (res.status === 204) return null as T;
   const data = res.headers.get("content-type")?.includes("json") ? await res.json() : await res.text();
-  if (!res.ok) throw new ApiError(data?.error?.message ?? `请求失败（${res.status}）`, res.status, data?.error?.code);
+  if (!res.ok) throw new ApiError(data?.error?.message ?? t("请求失败（{status}）", { status: res.status }), res.status, data?.error?.code);
   return data as T;
 }
 
@@ -36,6 +42,7 @@ export function upload<T = unknown>(path: string, file: File, onProgress?: (frac
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", `/admin/api${path}`);
     xhr.setRequestHeader("X-Tingvia-Admin", "1");
+    xhr.setRequestHeader("Accept-Language", langTag());
     if (file.type) xhr.setRequestHeader("Content-Type", file.type);
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
     xhr.onload = () => {
@@ -45,9 +52,9 @@ export function upload<T = unknown>(path: string, file: File, onProgress?: (frac
       } catch {}
       if (xhr.status === 401) onUnauthorized();
       if (xhr.status < 300) resolve(data as T);
-      else reject(new ApiError(data?.error?.message ?? `上传失败（${xhr.status}）`, xhr.status, data?.error?.code));
+      else reject(new ApiError(data?.error?.message ?? t("上传失败（{status}）", { status: xhr.status }), xhr.status, data?.error?.code));
     };
-    xhr.onerror = () => reject(new ApiError("网络错误，上传没有完成", 0));
+    xhr.onerror = () => reject(new ApiError(t("网络错误，上传没有完成"), 0));
     xhr.send(file);
   });
 }

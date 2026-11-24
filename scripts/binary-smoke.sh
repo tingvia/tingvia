@@ -21,6 +21,11 @@ for _ in $(seq 50); do curl -sf "$BASE/api/v1/server/info" >/dev/null && break; 
 fail() { echo "✘ $1"; cat "$WORK/server.log"; exit 1; }
 curl -sf "$BASE/admin/" | grep -q 'src="/admin/index.js"' || fail "管理后台页面"
 curl -sf "$BASE/admin/index.js" | grep "首页运营" >/dev/null || fail "管理后台脚本"
+# 样式里引用的素材（字体、图片）也从二进制里出来，类型对
+for f in $(curl -sf "$BASE/admin/index.css" | grep -o '/admin/[A-Za-z0-9._-]*' | sort -u); do
+  type=$(curl -sf -o /dev/null -w '%{content_type}' "$BASE$f") || fail "管理后台素材 $f"
+  [[ "$type" == font/* || "$type" == image/* ]] || fail "管理后台素材 $f 的类型 $type"
+done
 curl -sf "$BASE/api/v1/server/info" | grep -q '"protocolVersion"' || fail "server/info"
 J=(-s -b "$WORK/cookie" -c "$WORK/cookie" -H "x-tingvia-admin: 1" -H "content-type: application/json")
 curl "${J[@]}" -d '{"password":"smoke-password"}' "$BASE/admin/api/login" >/dev/null

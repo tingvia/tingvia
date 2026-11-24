@@ -242,7 +242,7 @@ describe("访问模式", () => {
     expect(res.status).toBe(403);
     const invites = await json(admin("/invites"));
     expect(invites.items.find((i: any) => i.code === pair.code)).toMatchObject({ maxUses: 1, uses: 1, status: "used_up" });
-    expect(invites.items.find((i: any) => i.code === pair.code).label).toStartWith("由 ");
+    expect(invites.items.find((i: any) => i.code === pair.code).label).toBe("Paired by iPhone");
 
     // private：默认不允许，后台打开后可以
     await admin("/settings", { method: "PATCH", body: JSON.stringify({ accessMode: "private" }) });

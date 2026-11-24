@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull } from "drizzle-orm";
 import type { DB } from "./db";
 import { assets, episodes, works } from "./db/schema";
 
@@ -61,12 +61,16 @@ export function episodeDto(e: EpisodeRow, episodeAssets: AssetRow[]) {
 export function episodeCounts(db: DB, workIds: string[]): Map<string, number> {
   const counts = new Map<string, number>();
   if (workIds.length === 0) return counts;
-  const rows = db
-    .select({ workId: episodes.workId })
-    .from(episodes)
-    .where(and(inArray(episodes.workId, workIds), isNull(episodes.deletedAt)))
-    .all();
-  for (const r of rows) counts.set(r.workId, (counts.get(r.workId) ?? 0) + 1);
+  // 分批：SQLite 单条语句最多 65535 个参数（后台作品列表可能有几万部）
+  for (let i = 0; i < workIds.length; i += 10_000) {
+    const rows = db
+      .select({ workId: episodes.workId, n: count() })
+      .from(episodes)
+      .where(and(inArray(episodes.workId, workIds.slice(i, i + 10_000)), isNull(episodes.deletedAt)))
+      .groupBy(episodes.workId)
+      .all();
+    for (const r of rows) counts.set(r.workId, r.n);
+  }
   return counts;
 }
 

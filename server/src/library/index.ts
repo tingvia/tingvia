@@ -1,10 +1,14 @@
 import { watch, type FSWatcher } from "node:fs";
 import { resolve } from "node:path";
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull } from "drizzle-orm";
 import type { DB } from "../db";
 import { assets, episodes, libraries, libraryFiles, works } from "../db/schema";
 import { newId } from "../lib/crypto";
+import { msg, type Msg } from "../i18n";
 import { isIgnored } from "./rules";
+
+/** setInterval / setTimeout 的上限（2^31-1 毫秒），超过会溢出成 1 毫秒 */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 import { libraryNameFor, Scanner, validateLibraryPath, type ScanOptions, type ScanProgress, type ScanResult } from "./scanner";
 
 export type LibraryRow = typeof libraries.$inferSelect;
@@ -27,9 +31,11 @@ export type LibraryManagerOptions = {
 export class LibraryManager {
   private readonly scanner: Scanner;
   private readonly queues = new Map<string, Promise<unknown>>();
+  /** 排着队、还没开始的普通扫描（合并重复的触发） */
+  private readonly queuedPlain = new Map<string, Promise<ScanResult>>();
   private readonly progress = new Map<string, ScanProgress>();
   private readonly watchers = new Map<string, { watcher: FSWatcher; timer?: Timer }>();
-  private readonly watchErrors = new Map<string, string>();
+  private readonly watchErrors = new Map<string, Msg>();
   private interval?: Timer;
 
   constructor(
@@ -55,7 +61,7 @@ export class LibraryManager {
       }
       const err = validateLibraryPath(path, this.opts.dataDir, this.list().map((l) => l.path));
       if (err) {
-        this.opts.log?.(`[tingvia] 忽略媒体库 ${path}：${err}`);
+        this.opts.log?.(`[tingvia] 忽略媒体库 ${path}：${err.render("zh")}`);
         continue;
       }
       this.db.insert(libraries).values({ id: newId(), path, name: libraryNameFor(path), fromEnv: true, createdAt: Date.now() }).run();
@@ -71,7 +77,7 @@ export class LibraryManager {
   }
 
   /** 后台添加媒体库。返回错误信息或新媒体库 */
-  add(input: { path: string; name?: string; depth?: number }): string | LibraryRow {
+  add(input: { path: string; name?: string; depth?: number }): Msg | LibraryRow {
     const raw = input.path.trim();
     const path = raw.startsWith("/") ? resolve(raw) : raw;
     const err = validateLibraryPath(path, this.opts.dataDir, this.list().map((l) => l.path)) ?? validateDepth(input.depth);
@@ -86,12 +92,12 @@ export class LibraryManager {
   }
 
   /** 改名称、层级、启用。层级变了要重新分组（资源 id 保留） */
-  update(id: string, input: { name?: string; depth?: number; enabled?: boolean }): string | LibraryRow {
+  update(id: string, input: { name?: string; depth?: number; enabled?: boolean }): Msg | LibraryRow {
     const lib = this.get(id);
-    if (!lib) return "媒体库不存在";
+    if (!lib) return msg("媒体库不存在");
     const err = validateDepth(input.depth);
     if (err) return err;
-    if (input.name !== undefined && !input.name.trim()) return "名称不能为空";
+    if (input.name !== undefined && !input.name.trim()) return msg("名称不能为空");
     this.db
       .update(libraries)
       .set({
@@ -108,20 +114,19 @@ export class LibraryManager {
   }
 
   /** 删除媒体库：它的作品对客户端变成墓碑；文件记录一起删掉（再加回来就是新作品） */
-  remove(id: string): string | null {
+  remove(id: string): Msg | null {
     const lib = this.get(id);
-    if (!lib) return "媒体库不存在";
-    if (lib.fromEnv) return "这个媒体库来自环境变量 TINGVIA_LIBRARIES，要删除请修改环境变量";
+    if (!lib) return msg("媒体库不存在");
+    if (lib.fromEnv) return msg("这个媒体库来自环境变量 TINGVIA_LIBRARIES，要删除请修改环境变量");
     this.unwatch(id);
     const now = Date.now();
     this.db.transaction((tx) => {
-      const workIds = tx.select({ id: works.id }).from(works).where(eq(works.libraryId, id)).all().map((w) => w.id);
-      if (workIds.length > 0) {
-        const epIds = tx.select({ id: episodes.id }).from(episodes).where(inArray(episodes.workId, workIds)).all().map((e) => e.id);
-        if (epIds.length > 0) tx.update(assets).set({ deletedAt: now, updatedAt: now }).where(inArray(assets.episodeId, epIds)).run();
-        tx.update(episodes).set({ deletedAt: now, updatedAt: now }).where(inArray(episodes.workId, workIds)).run();
-        tx.update(works).set({ deletedAt: now, updatedAt: now, libraryId: null }).where(inArray(works.id, workIds)).run();
-      }
+      // 用子查询而不是把 id 展开成参数：SQLite 单条语句最多 65535 个参数，大媒体库会直接报错
+      const workIds = tx.select({ id: works.id }).from(works).where(eq(works.libraryId, id));
+      const epIds = tx.select({ id: episodes.id }).from(episodes).where(inArray(episodes.workId, workIds));
+      tx.update(assets).set({ deletedAt: now, updatedAt: now }).where(inArray(assets.episodeId, epIds)).run();
+      tx.update(episodes).set({ deletedAt: now, updatedAt: now }).where(inArray(episodes.workId, workIds)).run();
+      tx.update(works).set({ deletedAt: now, updatedAt: now, libraryId: null }).where(eq(works.libraryId, id)).run();
       tx.delete(libraryFiles).where(eq(libraryFiles.libraryId, id)).run();
       tx.delete(libraries).where(eq(libraries.id, id)).run();
     });
@@ -140,10 +145,16 @@ export class LibraryManager {
 
   /** 排队扫描：同一个媒体库同时只有一次扫描在跑 */
   scan(id: string, opts: Omit<ScanOptions, "onProgress"> = {}): Promise<ScanResult> {
+    // 普通扫描已经在排队（还没开始）：它开始时会看到现在的变化，不用再排一次。
+    // 网络挂载卡住时监听和定时还在不停触发，不合并的话队列会无限变长
+    const plain = !opts.confirmDeletions && !opts.reprobe;
+    const queued = plain ? this.queuedPlain.get(id) : undefined;
+    if (queued) return queued;
     const prev = this.queues.get(id) ?? Promise.resolve();
     const run = prev.then(async () => {
+      if (this.queuedPlain.get(id) === run) this.queuedPlain.delete(id);
       const lib = this.get(id);
-      if (!lib) throw new Error("媒体库不存在");
+      if (!lib) throw new Error(`media library ${id} not found`);
       this.progress.set(id, { phase: "walk", done: 0, total: 0 });
       try {
         const result = await this.scanner.scan(id, { ...opts, onProgress: (p) => this.progress.set(id, p) });
@@ -151,13 +162,14 @@ export class LibraryManager {
         if (result.status === "idle" && lib.enabled && !this.watchers.has(id)) this.watch(lib);
         this.opts.log?.(
           `[tingvia] 扫描 ${lib.path}：${result.status}，${result.works} 部作品 / ${result.files} 个文件，新增 ${result.added}、移动 ${result.moved}、修改 ${result.modified}、删除 ${result.removed}，${result.ms} ms` +
-            (result.message ? `（${result.message}）` : ""),
+            (result.message ? `（${result.message.render("zh")}）` : ""),
         );
         return result;
       } finally {
         this.progress.delete(id);
       }
     });
+    if (plain) this.queuedPlain.set(id, run);
     this.queues.set(id, run.catch(() => {}));
     return run;
   }
@@ -169,9 +181,9 @@ export class LibraryManager {
 
   /** 媒体库的作品数和文件数（后台显示） */
   counts(id: string): { works: number; files: number } {
-    const w = this.db.select({ deletedAt: works.deletedAt }).from(works).where(eq(works.libraryId, id)).all();
-    const f = this.db.select({ missing: libraryFiles.missingSince }).from(libraryFiles).where(eq(libraryFiles.libraryId, id)).all();
-    return { works: w.filter((x) => x.deletedAt == null).length, files: f.filter((x) => x.missing == null).length };
+    const w = this.db.select({ n: count() }).from(works).where(and(eq(works.libraryId, id), isNull(works.deletedAt))).get();
+    const f = this.db.select({ n: count() }).from(libraryFiles).where(and(eq(libraryFiles.libraryId, id), isNull(libraryFiles.missingSince))).get();
+    return { works: w?.n ?? 0, files: f?.n ?? 0 };
   }
 
   // ───────────── 监听与定时 ─────────────
@@ -180,7 +192,8 @@ export class LibraryManager {
   start() {
     for (const lib of this.list()) if (lib.enabled) this.watch(lib);
     const minutes = this.opts.scanIntervalMinutes ?? 0;
-    if (minutes > 0) this.interval = setInterval(() => void this.scanAll(), minutes * 60_000);
+    // setInterval 超过 2^31-1 毫秒（约 24.8 天）会溢出成 1 毫秒，变成不停地全量扫描
+    if (minutes > 0) this.interval = setInterval(() => void this.scanAll(), Math.min(minutes * 60_000, MAX_TIMER_MS));
   }
 
   stop() {
@@ -189,7 +202,7 @@ export class LibraryManager {
   }
 
   /** 监听状态：null = 没开监听（关闭了或媒体库停用）；否则 { ok, error } */
-  watchState(id: string): { ok: boolean; error: string | null } | null {
+  watchState(id: string): { ok: boolean; error: Msg | null } | null {
     if (this.watchErrors.has(id)) return { ok: false, error: this.watchErrors.get(id)! };
     return this.watchers.has(id) ? { ok: true, error: null } : null;
   }
@@ -208,13 +221,13 @@ export class LibraryManager {
         entry.timer = setTimeout(() => void this.scan(lib.id).catch(() => {}), debounce);
       });
       watcher.on("error", (e) => {
-        this.watchErrors.set(lib.id, `监听中断：${(e as Error).message}，只靠定时扫描`);
+        this.watchErrors.set(lib.id, msg("监听中断：{error}，只靠定时扫描", { error: (e as Error).message }));
         this.unwatch(lib.id, true);
       });
       this.watchers.set(lib.id, { watcher });
     } catch (e) {
       // 目录不在、inotify 句柄不够（ENOSPC）、文件系统不支持
-      this.watchErrors.set(lib.id, `监听不可用：${(e as Error).message}，只靠定时扫描`);
+      this.watchErrors.set(lib.id, msg("监听不可用：{error}，只靠定时扫描", { error: (e as Error).message }));
     }
   }
 
@@ -229,7 +242,7 @@ export class LibraryManager {
   }
 }
 
-function validateDepth(depth: number | undefined): string | null {
+function validateDepth(depth: number | undefined): Msg | null {
   if (depth === undefined) return null;
-  return Number.isInteger(depth) && depth >= 1 && depth <= 5 ? null : "作品层级需为 1～5 的整数";
+  return Number.isInteger(depth) && depth >= 1 && depth <= 5 ? null : msg("作品层级需为 1～5 的整数");
 }

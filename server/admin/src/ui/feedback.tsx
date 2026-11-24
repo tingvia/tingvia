@@ -3,6 +3,7 @@
 //   const confirm = useConfirm();  if (await confirm({ title, body, action: "删除", danger: true })) …
 import { AlertDialog, Dialog as RDialog } from "radix-ui";
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { t } from "../i18n";
 import { IconAlert, IconCheck, IconClose } from "./icons";
 import { Button, cx, IconButton } from "./kit";
 
@@ -61,7 +62,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
               </AlertDialog.Description>
               <div className="mt-2 flex justify-end gap-2.5">
                 <AlertDialog.Cancel asChild>
-                  <Button size="sm">取消</Button>
+                  <Button size="sm">{t("取消")}</Button>
                 </AlertDialog.Cancel>
                 <AlertDialog.Action asChild>
                   <Button size="sm" variant={pending?.danger ? "danger" : "primary"} onClick={() => close(true)} data-confirm>
@@ -116,7 +117,7 @@ export function Modal({
               )}
             </div>
             <RDialog.Close asChild>
-              <IconButton label="关闭">
+              <IconButton label={t("关闭")}>
                 <IconClose size={16} />
               </IconButton>
             </RDialog.Close>

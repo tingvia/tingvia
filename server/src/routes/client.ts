@@ -6,6 +6,7 @@ import { getAccessMode, getAddresses, getDevicePairing, getServerName, PROTOCOL_
 import { clientAuth, type ClientEnv } from "../auth";
 import { inviteCode, newId, normalizeCode, randomToken, sha256 } from "../lib/crypto";
 import { apiError, rateLimited } from "../lib/errors";
+import { langOf, t } from "../i18n";
 import { fileResponse } from "../lib/range";
 import { RateLimiter } from "../lib/rate-limit";
 import { clientIp, isLanClient, rateKey } from "../lib/client-ip";
@@ -71,10 +72,12 @@ export function clientRoutes(ctx: AppContext) {
 
     const body = await c.req.json<{ code?: string; deviceName?: string }>().catch(() => null);
     const code = normalizeCode(body?.code ?? "");
-    const deviceName = (body?.deviceName ?? "").trim().slice(0, 100) || "未命名设备";
+    const deviceName = (body?.deviceName ?? "").trim().slice(0, 100) || t(langOf(c), "未命名设备");
     if (!code) return apiError(c, 400, "invalid_request", "缺少邀请码");
 
     const now = Date.now();
+    // 私密模式：每个邀请码只能用一次。切到私密之前建的多次邀请码也按一次算
+    const singleUse = getAccessMode(ctx) === "private";
     const result = ctx.db.transaction((tx) => {
       const invite = tx
         .select()
@@ -84,6 +87,7 @@ export function clientRoutes(ctx: AppContext) {
       if (!invite) return null;
       if (invite.expiresAt != null && invite.expiresAt <= now) return null;
       if (invite.maxUses != null && invite.uses >= invite.maxUses) return null;
+      if (singleUse && invite.uses >= 1) return null;
 
       const token = randomToken();
       const deviceId = newId();
@@ -118,7 +122,7 @@ export function clientRoutes(ctx: AppContext) {
     const now = Date.now();
     const code = inviteCode();
     const expiresAt = now + PAIR_CODE_TTL_MS;
-    ctx.db.insert(invites).values({ id: newId(), code, label: `由 ${d.name} 配对`, maxUses: 1, expiresAt, createdAt: now }).run();
+    ctx.db.insert(invites).values({ id: newId(), code, label: t(langOf(c), "由 {device} 配对", { device: d.name }), maxUses: 1, expiresAt, createdAt: now }).run();
     return c.json({ code, expiresAt: new Date(expiresAt).toISOString() });
   });
 

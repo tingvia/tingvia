@@ -34,6 +34,15 @@ test("管理后台页面由嵌入的文件提供", async () => {
     expect((await app.request("http://t/admin/index.css")).headers.get("content-type")).toStartWith("text/css");
     expect((await app.request("http://t/admin/nope.js")).status).toBe(404);
 
+    // 素材（字体、图片）带内容 hash：正确的类型、长缓存、不再 gzip
+    const font = Object.keys(ADMIN_FILES).find((n) => /^tingvia-song-[a-z0-9]{8}\.woff2$/.test(n))!;
+    expect(font).toBeTruthy();
+    const fontRes = await app.request(`http://t/admin/${font}`, { headers: { "accept-encoding": "gzip" } });
+    expect(fontRes.headers.get("content-type")).toBe("font/woff2");
+    expect(fontRes.headers.get("cache-control")).toContain("immutable");
+    expect(fontRes.headers.get("content-encoding")).toBeNull();
+    expect(await (await app.request("http://t/admin/index.css")).text()).toContain(`/admin/${font}`);
+
     // 支持 gzip 就压缩；带上次的 ETag 再要，内容没变回 304
     const zipped = await app.request("http://t/admin/index.js", { headers: { "accept-encoding": "gzip, br" } });
     expect(zipped.headers.get("content-encoding")).toBe("gzip");

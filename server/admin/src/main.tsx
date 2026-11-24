@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Redirect, Route, Router, Switch } from "wouter";
 import { useHashLocation } from "wouter/use-hash-location";
@@ -12,6 +12,7 @@ import { HomePage } from "./pages/Home";
 import { LibrariesPage } from "./pages/Libraries";
 import { AccessPage } from "./pages/Access";
 import { SettingsPage } from "./pages/Settings";
+import { useLang } from "./i18n";
 import { applyTheme, loadTheme } from "./theme";
 import { FeedbackProvider } from "./ui/feedback";
 
@@ -64,10 +65,22 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(
-  <QueryClientProvider client={queryClient}>
-    <FeedbackProvider>
-      <App />
-    </FeedbackProvider>
-  </QueryClientProvider>,
-);
+/** 订阅语言：切换后整棵树用新语言重新渲染（不刷新、不丢页面状态） */
+function Root() {
+  const lang = useLang();
+  // 服务端生成的文字（扫描状态等）也按请求语言返回：切换后重新拉一遍
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) first.current = false;
+    else queryClient.invalidateQueries();
+  }, [lang]);
+  return (
+    <QueryClientProvider client={queryClient}>
+      <FeedbackProvider>
+        <App />
+      </FeedbackProvider>
+    </QueryClientProvider>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<Root />);

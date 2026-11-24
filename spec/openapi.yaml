@@ -41,7 +41,8 @@ info:
 
     ## 时间与错误
     时间均为 ISO 8601（UTC）。错误统一为 `{ "error": { "code": string, "message": string } }`。
-    客户端遇到不认识的 `code` 按 HTTP 状态处理；`message` 是给人看的中文说明，可以直接展示。
+    客户端遇到不认识的 `code` 按 HTTP 状态处理；`message` 是给人看的说明，可以直接展示：
+    按请求头 `Accept-Language` 选语言，`zh` 开头返回中文，其他（包括没带）返回英文。客户端应带上界面语言。
     `429` 带 `Retry-After`（秒）。JSON 请求体超过服务端上限（本实现 256 KB）返回 `413 payload_too_large`。
 
     ## 兼容与版本
@@ -313,7 +314,9 @@ components:
               type: string
               description: 以后可能新增，客户端遇到不认识的值按 HTTP 状态处理
               examples: [unauthorized, invalid_token, invalid_code, invalid_request, not_found, rate_limited, pairing_disabled, payload_too_large, internal]
-            message: { type: string }
+            message:
+              type: string
+              description: 给人看的说明，语言按请求头 Accept-Language（zh 开头为中文，其他为英文）
 
     AccessMode:
       type: string
@@ -411,7 +414,7 @@ components:
       properties:
         id: { type: string }
         role: { type: string, enum: [primary, variant, attachment] }
-        mediaType: { type: string, enum: [audio, video, pdf, epub, image, other] }
+        mediaType: { type: string, enum: [audio, video, pdf, epub, markdown, image, other], description: 客户端遇到不认识的值要当作 other（以后可能加新类型） }
         mimeType: { type: string }
         title: { type: [string, "null"] }
         fileName: { type: string }

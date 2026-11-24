@@ -41,14 +41,16 @@ NAS（群晖 / 威联通套件、Unraid、TrueNAS、CasaOS、Umbrel、飞牛）�
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `PORT` | `8080` | 监听端口 |
+| `PORT` | `8080` | 监听端口（也可以写 `TINGVIA_PORT`） |
 | `TINGVIA_DATA_DIR` | `./data` | 数据库和媒体文件目录 |
-| `TINGVIA_ADMIN_PASSWORD` | 随机生成 | **仅首次启动**时生效，之后在后台修改 |
+| `TINGVIA_DB_PATH` | `<数据目录>/tingvia.db` | 数据库文件放在别处时用 |
+| `TINGVIA_ADMIN_PASSWORD` | 随机生成 | **仅首次启动**时生效，之后在后台修改。还是示例里的占位密码（如「换成你的密码」「change-me」）时会被忽略、改用随机密码 |
+| `TINGVIA_RESET_ADMIN_PASSWORD` | 关 | 忘记密码时用：设成 `1` 再启动，管理员密码重设为 `TINGVIA_ADMIN_PASSWORD`（没设就随机生成并打印在日志里），所有后台登录失效。能登录后去掉它 |
 | `TINGVIA_PUBLIC_URL` | 请求的 origin | 写进邀请二维码的对外地址；设置后后台不可改 |
 | `TINGVIA_SERVER_NAME` | `Tingvia` | **仅首次启动**时的服务器名称 |
 | `TINGVIA_LIBRARIES` | 无 | 媒体库目录，分号分隔（如 `/media/有声书;/media/课程`）。只读扫描，见下文 |
 | `TINGVIA_LAN_URL` | 无 | 局域网地址，分号分隔（如 `http://192.168.1.10:8080;http://nas.local:8080`）；设置后后台不可改。见「一个服务端多个地址」 |
-| `TINGVIA_SCAN_INTERVAL` | `1440` | 媒体库定时全量对账的间隔（分钟），`0` 关闭。遍历目录会唤醒休眠的硬盘，所以默认一天一次 |
+| `TINGVIA_SCAN_INTERVAL` | `1440` | 媒体库定时全量对账的间隔（分钟），`0` 关闭。遍历目录会唤醒休眠的硬盘，所以默认一天一次。最长约 24 天（35791 分钟），设得更大按 24 天算 |
 | `TINGVIA_WATCH` | 开 | `0` 关闭媒体库的文件系统监听（网络挂载收不到事件时没有用处） |
 | `TINGVIA_WATCH_DEBOUNCE_MS` | `10000` | 收到文件变化后等多久再扫描 |
 | `TINGVIA_TRUST_PROXY` | 关 | `1`：服务端在反向代理后面。限流按 `X-Forwarded-For` 的最后一跳算客户端 IP，`X-Forwarded-Proto: https` 时会话 Cookie 带 `Secure`。**不在代理后面时不要开**，否则任何人都能伪造 IP。见「从外网访问」 |
@@ -127,3 +129,5 @@ bun run db:generate # 修改 src/db/schema.ts 后生成迁移
 ```
 
 客户端协议见 [`../spec/openapi.yaml`](../spec/openapi.yaml)。管理接口（`/admin/api/*`）只供自带的管理后台使用，不属于对外协议：Cookie 会话鉴权，写操作需要 `X-Tingvia-Admin: 1` 请求头。上传资源用 `PUT /admin/api/episodes/{id}/assets?fileName=...`，请求体就是文件原始字节，流式写盘。
+
+接口报错是 `{ "error": { "code", "message" } }`：`code` 固定不变，给程序判断；`message` 按请求头 `Accept-Language` 返回，`zh` 开头用中文，其他（包括没带）用英文。媒体库的状态说明、监听错误也一样。词条在 `src/i18n.ts`（中文原文为键、英文为值，`{name}` 插值，键和参数都有类型检查）；新增给人看的文字要两种语言都写，术语沿用 `admin/src/i18n/en.ts` 里已有的译法（作品 → title，集 → episode，媒体库 → library）。日志、注释不用翻译。

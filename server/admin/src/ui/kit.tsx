@@ -1,4 +1,5 @@
 // 基础组件：按钮、输入框、卡片、徽标、分段选择。样式只用 app.css 里的语义颜色
+import { Art, type ThemedArt } from "./Art";
 import { forwardRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 
 export const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" ");
@@ -89,17 +90,25 @@ export function Card({ as: Tag = "section", className, children, ...rest }: Reac
   );
 }
 
-export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
+/** 页头：宋体大标题 + 说明，右边是操作；ornament 是标题右侧一枚很淡的小装饰（藏书室插画），手机上不显示 */
+export function PageHeader({ title, subtitle, actions, ornament }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; ornament?: PageArt }) {
   return (
-    <header className="flex flex-wrap items-end justify-between gap-5">
+    <header className="relative flex flex-wrap items-end justify-between gap-5 border-b border-line pb-5">
       <div className="flex max-w-2xl min-w-0 flex-col gap-1">
-        <h1 className="font-serif text-[34px] leading-tight font-bold tracking-wide">{title}</h1>
+        <h1 className="font-serif text-[34px] leading-tight tracking-wide">{title}</h1>
         {subtitle && <p className="text-sm text-muted">{subtitle}</p>}
       </div>
+      {ornament && (
+        <div aria-hidden className="pointer-events-none ml-auto hidden h-[60px] w-[140px] shrink opacity-60 lg:block">
+          <Art name={`head-${ornament}`} className="h-full w-full object-contain object-right-bottom" />
+        </div>
+      )}
       {actions && <div className="flex flex-wrap items-center gap-3">{actions}</div>}
     </header>
   );
 }
+
+type PageArt = "works" | "home" | "libraries" | "access" | "settings";
 
 export type Tone = "ok" | "soon" | "off" | "bad" | "scan";
 const TONE: Record<Tone, string> = {
@@ -189,6 +198,12 @@ export function SrOnly({ children }: { children: ReactNode }) {
   return <span className="sr-only">{children}</span>;
 }
 
-export function Empty({ children }: { children: ReactNode }) {
-  return <p className="rounded-2xl border border-dashed border-line-strong px-6 py-10 text-center text-sm text-muted">{children}</p>;
+/** 空状态：有插画时画在文字上面（每个页面一张），没有就是一个虚线框 */
+export function Empty({ children, art }: { children: ReactNode; art?: Extract<ThemedArt, `empty-${string}`> }) {
+  return (
+    <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-line-strong px-6 py-10 text-center text-sm text-muted">
+      {art && <Art name={art} className="h-auto w-[200px] max-w-[60%]" />}
+      <p className="max-w-md">{children}</p>
+    </div>
+  );
 }

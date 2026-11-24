@@ -382,6 +382,124 @@ const exe = findBrowser();
     }
   });
 
+  // ───────────── 英文 ─────────────
+  // 上面都在中文下跑（locale: zh-CN → navigator.languages 是 zh-CN，后台默认跟随浏览器）。
+  // 这里在设置里切到 English，检查界面文字都换了、请求头跟着变；用户自己的内容（书名、推荐语、公告等）不算残留中文。
+  const userContent = ["浏览器测试服", "我的有声书", "第一卷 雨夜", "第一章", "第二章", "改过的推荐语", "从第一章听起", "第二条推荐", "周末维护", "上新了", "周六晚上停机一小时。", "已下载的内容不受影响。", "家人", library];
+  const enNav = (name) => page.getByRole("navigation", { name: "Main" }).getByRole("link", { name });
+  /** 页面上（文字、aria-label、title、placeholder、alt）去掉用户内容后还剩中文的地方 */
+  const leftoverChinese = () =>
+    page.evaluate((skip) => {
+      const han = /[\p{Script=Han}\u3000-\u303f\uff01-\uff5e]/u;
+      const clean = (s) => skip.reduce((acc, u) => acc.split(u).join(""), s);
+      const bad = [];
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const el = n.parentElement;
+        const text = n.textContent.trim();
+        if (!text || el.closest("[lang='zh-CN']")) continue; // 语言选项「中文」
+        if (text.length === 1 && el.closest("[aria-hidden]")) continue; // 书封、标志上的印章字
+        if (han.test(clean(text))) bad.push(text);
+      }
+      for (const el of document.querySelectorAll("[aria-label], [title], [placeholder], img[alt]"))
+        for (const a of ["aria-label", "title", "placeholder", "alt"]) {
+          const v = el.getAttribute(a);
+          if (v && han.test(clean(v))) bad.push(`${a}=${v}`);
+        }
+      return bad;
+    }, userContent);
+  const expectEnglish = async (name) => {
+    const bad = await leftoverChinese();
+    if (bad.length) throw new Error(`${name}还有中文：${bad.slice(0, 5).join(" | ")}`);
+  };
+  const enPages = [
+    ["Titles", "Titles", "[data-testid=work-tile]"],
+    ["Home page", "Home page", "[data-testid=featured-item]"],
+    ["Libraries", "Libraries", "[data-testid=library]"],
+    ["Devices", "Devices & invites", "[data-testid=invite-form]"],
+    ["Settings", "Settings", "[data-testid=settings-form]"],
+  ];
+
+  await step("英文：设置里切到 English，不刷新就生效", async () => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await nav("设置").click();
+    await page.getByRole("radiogroup", { name: "语言" }).getByRole("radio", { name: "English" }).click();
+    await enNav("Titles").waitFor();
+    await page.getByRole("heading", { name: "Settings" }).waitFor();
+    const lang = await page.evaluate(() => document.documentElement.lang);
+    if (lang !== "en") throw new Error(`<html lang> 是 ${lang}`);
+    await page.reload();
+    await enNav("Titles").waitFor(); // 存在 localStorage 里，刷新后还是英文
+  });
+  await step("英文：请求头 Accept-Language 是 en", async () => {
+    const [req] = await Promise.all([page.waitForRequest((r) => r.url().includes("/admin/api/") && r.resourceType() === "fetch"), page.reload()]);
+    const v = req.headers()["accept-language"];
+    if (v !== "en") throw new Error(`Accept-Language 是 ${v}`);
+  });
+  await step("英文：各页面没有残留中文（用户内容除外）", async () => {
+    for (const [name, link, wait] of enPages) {
+      await enNav(link).click();
+      await page.waitForSelector(wait);
+      await expectEnglish(name);
+      await shot(`14-en-${name.toLowerCase()}`);
+    }
+    await enNav("Home page").click();
+    await page.getByRole("link", { name: /^Announcements/ }).click(); // 首页运营的公告页
+    await page.waitForSelector("[data-testid=notice-item]");
+    await expectEnglish("Announcements");
+    await enNav("Titles").click();
+    await page.click("[data-testid=work-tile]");
+    await page.waitForSelector("[data-testid=library-note]");
+    await episodes.first().waitFor();
+    await expectEnglish("作品详情");
+    await shot("14-en-work");
+    await page.getByRole("button", { name: "Hide title…" }).click(); // 确认弹窗也是英文
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).waitFor();
+    await expectEnglish("确认弹窗");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+  });
+  await step("英文：西文书名的生成书封改为横排", async () => {
+    await enNav("Titles").click();
+    await page.getByRole("button", { name: "New title" }).click();
+    await page.fill("[data-testid=new-work-form] input[name=title]", "The Wind in the Willows");
+    await page.click("[data-testid=new-work-form] button[type=submit]");
+    await page.waitForSelector("[data-testid=work-form]");
+    await page.getByRole("link", { name: "All titles" }).click();
+    const tile = page.locator("[data-testid=work-tile]", { hasText: "The Wind in the Willows" });
+    const mode = await tile.locator("span.font-serif").first().evaluate((el) => getComputedStyle(el).writingMode);
+    if (mode !== "horizontal-tb") throw new Error(`西文书名是 ${mode}`);
+    await shot("14-en-latin-cover");
+    await tile.click();
+    await page.click("[data-testid=delete-work]");
+    await confirmDialog();
+    await page.waitForFunction(() => location.hash === "#/works");
+  });
+  await step("英文：五个页面手机宽度无横向滚动", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const [name, link, wait] of enPages) {
+      await enNav(link).click();
+      await page.waitForSelector(wait);
+      await shot(`15-en-mobile-${name.toLowerCase()}`);
+      await noOverflow(name);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+  });
+  await step("英文：浏览器是英文时默认英文，登录密码错误的报错也是英文", async () => {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "en-US" });
+    const p = await ctx.newPage();
+    p.on("pageerror", (e) => problems.push(`pageerror(en): ${e.message}`));
+    p.on("console", (m) => m.type() === "error" && !/status of 40[13]/.test(m.text()) && problems.push(`console(en): ${m.text()}`));
+    await p.goto(`${base}/admin/`);
+    await p.getByRole("button", { name: "Sign in" }).waitFor();
+    if ((await p.evaluate(() => document.documentElement.lang)) !== "en") throw new Error("<html lang> 不是 en");
+    await p.fill("input[name=password]", "wrong-password");
+    await p.click("button[type=submit]");
+    const msg = await p.locator("[role=alert]").textContent();
+    await p.screenshot({ path: `${shots}/16-en-login-error.png` });
+    await ctx.close();
+    if (/[\p{Script=Han}]/u.test(msg)) throw new Error(`服务端报错不是英文：${msg}`);
+  });
+
   console.log(problems.length ? `问题：\n${problems.join("\n")}` : "无控制台错误");
   await browser.close();
   process.exit(problems.length ? 1 : 0);

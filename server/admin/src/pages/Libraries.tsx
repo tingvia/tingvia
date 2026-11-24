@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../api";
 import { fmtAgo } from "../format";
+import { langTag, t, type Key } from "../i18n";
 import { keys, useAct, useHiddenWorks, useLibraries } from "../queries";
 import type { DirListing, Library } from "../types";
 import { Switch } from "../ui/controls";
@@ -8,12 +9,13 @@ import { Modal, useConfirm, useToast } from "../ui/feedback";
 import { IconAlert, IconFolder, IconPlus } from "../ui/icons";
 import { Badge, Button, Card, cx, Empty, Field, Input, Mono, PageHeader, Progress, Select, type Tone } from "../ui/kit";
 
-const DEPTHS = [
+// example 也是词条：英文界面显示 Title/、Author/Title/
+const DEPTHS: { value: number; label: Key; example: Key }[] = [
   { value: 1, label: "每个文件夹是一部作品", example: "书名/" },
   { value: 2, label: "先按作者分", example: "作者/书名/" },
   { value: 3, label: "分类、作者再书名", example: "分类/作者/书名/" },
 ];
-const STATUS: Record<Library["status"], [string, Tone]> = {
+const STATUS: Record<Library["status"], [Key, Tone]> = {
   idle: ["正常", "ok"],
   scanning: ["扫描中", "scan"],
   offline: ["离线", "bad"],
@@ -30,15 +32,16 @@ export function LibrariesPage() {
   return (
     <>
       <PageHeader
-        title="媒体库"
-        subtitle="把 NAS 上已有的文件夹直接变成作品：文件按自然排序成集，同名的视频和音频合并为一集，同名 PDF / EPUB 是附件，cover.jpg 是封面。只读，不会往媒体目录里写任何东西；文件改名、移动后进度不丢。"
+        ornament="libraries"
+        title={t("媒体库")}
+        subtitle={t("把 NAS 上已有的文件夹直接变成作品：文件按自然排序成集，同名的视频和音频合并为一集，同名 PDF / EPUB 是附件，cover.jpg 是封面。只读，不会往媒体目录里写任何东西；文件改名、移动后进度不丢。")}
         actions={
           <Button variant="primary" icon={<IconPlus size={16} strokeWidth={2.2} />} onClick={() => setAdding(true)} data-testid="new-library">
-            添加目录
+            {t("添加目录")}
           </Button>
         }
       />
-      {libraries.length === 0 && <Empty>还没有媒体库。点「添加目录」选一个 NAS 上的文件夹。</Empty>}
+      {libraries.length === 0 && <Empty art="empty-libraries">{t("还没有媒体库。点「添加目录」选一个 NAS 上的文件夹。")}</Empty>}
       {libraries.map((l) => (
         <LibraryCard key={l.id} lib={l} />
       ))}
@@ -46,15 +49,15 @@ export function LibrariesPage() {
       {hidden && hidden.length > 0 && (
         <section className="flex flex-col gap-3">
           <h2 className="text-[17px] font-semibold">
-            隐藏的作品 <span className="text-sm font-normal text-muted">· {hidden.length}</span>
+            {t("隐藏的作品")} <span className="text-sm font-normal text-muted">· {hidden.length}</span>
           </h2>
           <div className="relative overflow-x-auto rounded-2xl border border-line bg-surface">
             <table className="w-full min-w-[480px] border-collapse text-sm">
               <thead>
                 <tr className="text-left text-xs text-muted">
-                  <th scope="col" className="border-b border-line-soft px-5 py-3 font-medium">作品</th>
-                  <th scope="col" className="border-b border-line-soft px-5 py-3 font-medium">位置</th>
-                  <th scope="col" className="border-b border-line-soft px-5 py-3"><span className="sr-only">操作</span></th>
+                  <th scope="col" className="border-b border-line-soft px-5 py-3 font-medium">{t("作品|单个")}</th>
+                  <th scope="col" className="border-b border-line-soft px-5 py-3 font-medium">{t("位置")}</th>
+                  <th scope="col" className="border-b border-line-soft px-5 py-3"><span className="sr-only">{t("操作")}</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -63,8 +66,8 @@ export function LibrariesPage() {
                     <td className="px-5 py-3 font-medium">{w.title}</td>
                     <td className="px-5 py-3"><Mono className="text-xs text-muted">{w.libraryPath ?? ""}</Mono></td>
                     <td className="px-5 py-2 text-right">
-                      <Button size="sm" data-testid="unhide" onClick={() => act(() => api(`/works/${w.id}/unhide`, { method: "POST" }), { ok: "已恢复", invalidate: [keys.works, keys.libraries] })}>
-                        恢复
+                      <Button size="sm" data-testid="unhide" onClick={() => act(() => api(`/works/${w.id}/unhide`, { method: "POST" }), { ok: t("已恢复"), invalidate: [keys.works, keys.libraries] })}>
+                        {t("恢复")}
                       </Button>
                     </td>
                   </tr>
@@ -94,17 +97,17 @@ function LibraryCard({ lib: l }: { lib: Library }) {
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="font-serif text-[22px] font-bold" data-testid="library-name">{l.name}</h2>
-            <Badge tone={STATUS[l.status][1]} dot data-testid="library-status">{STATUS[l.status][0]}</Badge>
-            {!l.enabled && <Badge>已停用</Badge>}
+            <Badge tone={STATUS[l.status][1]} dot data-testid="library-status">{t(STATUS[l.status][0])}</Badge>
+            {!l.enabled && <Badge>{t("已停用")}</Badge>}
           </div>
           <Mono className="text-muted">{l.path}</Mono>
         </div>
         <div className="flex gap-2">
           <Button size="sm" variant="dark" disabled={scanning || !l.enabled} onClick={() => scan()} data-testid="scan">
-            立即扫描
+            {t("立即扫描")}
           </Button>
           <Button size="sm" aria-expanded={editing} onClick={() => setEditing(!editing)} data-testid="edit-library">
-            设置
+            {t("设置")}
           </Button>
         </div>
       </div>
@@ -112,10 +115,10 @@ function LibraryCard({ lib: l }: { lib: Library }) {
       {scanning && (
         <div className="flex flex-col gap-2">
           <div className="flex justify-between text-[13px] text-ink-2">
-            <span>{p?.phase === "metadata" ? "读取元数据（时长、章节、封面）" : "遍历目录"}</span>
-            {p?.phase === "metadata" && p.total > 0 && <span className="font-mono">{p.done} / {p.total}</span>}
+            <span>{p?.phase === "metadata" ? t("读取元数据（时长、章节、封面）") : t("遍历目录")}</span>
+            {p?.phase === "metadata" && p.total > 0 && <span className="font-mono">{p.done.toLocaleString(langTag())} / {p.total.toLocaleString(langTag())}</span>}
           </div>
-          <Progress value={p?.phase === "metadata" && p.total ? p.done / p.total : 0.04} className="h-2" label="扫描进度" />
+          <Progress value={p?.phase === "metadata" && p.total ? p.done / p.total : 0.04} className="h-2" label={t("扫描进度")} />
         </div>
       )}
 
@@ -123,13 +126,13 @@ function LibraryCard({ lib: l }: { lib: Library }) {
         <div className="flex flex-wrap items-start gap-3.5 rounded-xl bg-danger-soft p-4">
           <IconAlert size={20} className="mt-0.5 shrink-0 text-danger" />
           <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-1">
-            <strong>{l.status === "held" ? "这次扫描发现很多文件不见了，先没动" : l.status === "offline" ? "目录现在读不到" : "扫描出错了"}</strong>
+            <strong>{l.status === "held" ? t("这次扫描发现很多文件不见了，先没动") : l.status === "offline" ? t("目录现在读不到") : t("扫描出错了")}</strong>
             {l.statusMessage && <span className="text-sm text-danger-text">{l.statusMessage}</span>}
-            {l.status === "held" && <span className="text-sm text-danger-text">多半是硬盘没挂上。挂好后点「再扫一次」；确实删掉了的话，确认后对应的集和作品会从 App 里消失。</span>}
+            {l.status === "held" && <span className="text-sm text-danger-text">{t("多半是硬盘没挂上。挂好后点「再扫一次」；确实删掉了的话，确认后对应的集和作品会从 App 里消失。")}</span>}
           </div>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="dark" onClick={() => scan()}>
-              再扫一次
+              {t("再扫一次")}
             </Button>
             {l.status === "held" && (
               <Button
@@ -137,11 +140,11 @@ function LibraryCard({ lib: l }: { lib: Library }) {
                 variant="danger"
                 data-testid="confirm-deletions"
                 onClick={async () => {
-                  if (await confirm({ title: "确认移除这些文件对应的作品和集？", body: "文件本来就已经不在了，App 里对应的集和作品会消失。", action: "确认移除", danger: true }))
+                  if (await confirm({ title: t("确认移除这些文件对应的作品和集？"), body: t("文件本来就已经不在了，App 里对应的集和作品会消失。"), action: t("确认移除"), danger: true }))
                     await scan({ confirmDeletions: true });
                 }}
               >
-                确认移除…
+                {t("确认移除…")}
               </Button>
             )}
           </div>
@@ -150,33 +153,39 @@ function LibraryCard({ lib: l }: { lib: Library }) {
       {l.status === "idle" && l.statusMessage && <p className="text-sm text-muted">{l.statusMessage}</p>}
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-3" data-testid="library-stats">
-        <Stat label="作品" value={l.works} big />
-        <Stat label="文件" value={l.files} big />
-        <Stat label="文件夹怎么分" value={DEPTHS[l.depth - 1]?.example ?? `${l.depth} 层`} />
+        <Stat label={t("作品")} value={l.works} big />
+        <Stat label={t("文件")} value={l.files} big />
+        <Stat label={t("文件夹怎么分")} value={DEPTHS[l.depth - 1] ? t(DEPTHS[l.depth - 1]!.example) : t("{n} 层", { n: l.depth })} />
         <Stat
-          label="文件变化"
-          value={l.watch ? (l.watch.ok ? "实时监听中" : "监听失败") : "只靠定时扫描"}
+          label={t("文件变化")}
+          value={l.watch ? (l.watch.ok ? t("实时监听中") : t("监听失败")) : t("只靠定时扫描")}
           tone={l.watch?.ok ? "ok" : l.watch ? "bad" : undefined}
           title={l.watch?.error ?? undefined}
         />
       </div>
       {(l.lastScanAt || l.fromEnv) && (
         <p className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
-          {l.lastScanAt && <span>上次扫描 {fmtAgo(l.lastScanAt)}{s && `，用了 ${(s.ms / 1000).toFixed(1)} 秒`}</span>}
+          {l.lastScanAt && (
+            <span>
+              {s
+                ? t("上次扫描 {ago}，用了 {seconds} 秒", { ago: fmtAgo(l.lastScanAt), seconds: (s.ms / 1000).toLocaleString(langTag(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })
+                : t("上次扫描 {ago}", { ago: fmtAgo(l.lastScanAt) })}
+            </span>
+          )}
           {s && (
             <>
-              <Chip on={s.added > 0}>新增 {s.added}</Chip>
-              <Chip>移动 {s.moved}</Chip>
-              <Chip>修改 {s.modified}</Chip>
-              <Chip>删除 {s.removed}</Chip>
+              <Chip on={s.added > 0}>{t("新增 {n}", { n: s.added })}</Chip>
+              <Chip>{t("移动 {n}", { n: s.moved })}</Chip>
+              <Chip>{t("修改 {n}", { n: s.modified })}</Chip>
+              <Chip>{t("删除 {n}", { n: s.removed })}</Chip>
             </>
           )}
-          {l.fromEnv && <span>· 来自环境变量 TINGVIA_LIBRARIES</span>}
+          {l.fromEnv && <span>· {t("来自环境变量 {env}", { env: "TINGVIA_LIBRARIES" })}</span>}
         </p>
       )}
       {l.watch && !l.watch.ok && l.watch.error && <p className="text-[13px] text-danger-text">{l.watch.error}</p>}
 
-      {editing && <LibrarySettings lib={l} onDone={() => setEditing(false)} rescan={() => scan({ reprobe: true }, "开始重新读取元数据")} />}
+      {editing && <LibrarySettings lib={l} onDone={() => setEditing(false)} rescan={() => scan({ reprobe: true }, t("开始重新读取元数据"))} />}
     </Card>
   );
 }
@@ -186,7 +195,7 @@ function Stat({ label, value, big, tone, title }: { label: string; value: string
     <div className="flex flex-col rounded-xl bg-sunken px-3.5 py-3" title={title}>
       <span className="text-xs text-muted">{label}</span>
       <span className={cx("font-semibold", big ? "text-[22px]" : "mt-1 text-[15px]", tone === "ok" && "text-ok", tone === "bad" && "text-danger")}>
-        {typeof value === "number" ? value.toLocaleString() : value}
+        {typeof value === "number" ? value.toLocaleString(langTag()) : value}
       </span>
     </div>
   );
@@ -208,19 +217,19 @@ function LibrarySettings({ lib: l, onDone, rescan }: { lib: Library; onDone: () 
       data-testid="library-settings"
       onSubmit={async (e) => {
         e.preventDefault();
-        const ok = await act(() => api(`/libraries/${l.id}`, { method: "PATCH", body: { name, depth, enabled } }), { ok: "已保存", invalidate: [keys.libraries, keys.works] });
+        const ok = await act(() => api(`/libraries/${l.id}`, { method: "PATCH", body: { name, depth, enabled } }), { ok: t("已保存"), invalidate: [keys.libraries, keys.works] });
         if (ok) onDone();
       }}
     >
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Field label="名称">
+        <Field label={t("名称")}>
           <Input name="name" value={name} onChange={(e) => setName(e.target.value)} required />
         </Field>
-        <Field label="文件夹怎么分" hint={depth !== l.depth ? "改了之后会重新扫描，作品会按新的层级重新分组" : undefined}>
+        <Field label={t("文件夹怎么分")} hint={depth !== l.depth ? t("改了之后会重新扫描，作品会按新的层级重新分组") : undefined}>
           <Select name="depth" value={depth} onChange={(e) => setDepth(Number(e.target.value))}>
             {DEPTHS.map((d) => (
               <option key={d.value} value={d.value}>
-                {d.label}（{d.example}）
+                {t("{label}（{example}）", { label: t(d.label), example: t(d.example) })}
               </option>
             ))}
           </Select>
@@ -228,18 +237,18 @@ function LibrarySettings({ lib: l, onDone, rescan }: { lib: Library; onDone: () 
       </div>
       <div className="flex items-center gap-4 rounded-xl border border-line px-4 py-3">
         <span className="flex flex-1 flex-col">
-          <span className="font-medium">启用</span>
-          <span className="text-[13px] text-muted">停用后不再扫描和监听，已有作品保留。</span>
+          <span className="font-medium">{t("启用")}</span>
+          <span className="text-[13px] text-muted">{t("停用后不再扫描和监听，已有作品保留。")}</span>
         </span>
-        <Switch checked={enabled} onChange={setEnabled} label="启用这个媒体库" />
+        <Switch checked={enabled} onChange={setEnabled} label={t("启用这个媒体库")} />
       </div>
       <div className="flex flex-wrap justify-between gap-3">
         <div className="flex flex-wrap gap-2">
           <Button type="submit" size="sm" variant="primary">
-            保存
+            {t("保存")}
           </Button>
           <Button size="sm" onClick={rescan}>
-            重新读取元数据
+            {t("重新读取元数据")}
           </Button>
         </div>
         {!l.fromEnv && (
@@ -249,16 +258,16 @@ function LibrarySettings({ lib: l, onDone, rescan }: { lib: Library; onDone: () 
             onClick={async () => {
               if (
                 await confirm({
-                  title: `删除媒体库「${l.name}」？`,
-                  body: "它的作品会从 App 里消失（媒体目录里的文件不受影响）。以后再添加回来会是新作品，App 里的进度接不上。",
-                  action: "删除媒体库",
+                  title: t("删除媒体库「{name}」？", { name: l.name }),
+                  body: t("它的作品会从 App 里消失（媒体目录里的文件不受影响）。以后再添加回来会是新作品，App 里的进度接不上。"),
+                  action: t("删除媒体库"),
                   danger: true,
                 })
               )
-                await act(() => api(`/libraries/${l.id}`, { method: "DELETE" }), { ok: "已删除", invalidate: [keys.libraries, keys.works] });
+                await act(() => api(`/libraries/${l.id}`, { method: "DELETE" }), { ok: t("已删除"), invalidate: [keys.libraries, keys.works] });
             }}
           >
-            删除媒体库…
+            {t("删除媒体库…")}
           </Button>
         )}
       </div>
@@ -296,8 +305,8 @@ function AddLibraryDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
         onOpenChange(o);
         if (!o) reset();
       }}
-      title="添加目录"
-      description="选一个 NAS 上的文件夹。Docker 里填容器内的路径，如 /media。"
+      title={t("添加目录")}
+      description={t("选一个 NAS 上的文件夹。Docker 里填容器内的路径，如 /media。")}
       wide
     >
       <form
@@ -305,18 +314,18 @@ function AddLibraryDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
         data-testid="add-library"
         onSubmit={async (e) => {
           e.preventDefault();
-          const ok = await act(() => api("/libraries", { method: "POST", body: { path, name: name.trim() || undefined, depth } }), { ok: "已添加，正在扫描", invalidate: [keys.libraries] });
+          const ok = await act(() => api("/libraries", { method: "POST", body: { path, name: name.trim() || undefined, depth } }), { ok: t("已添加，正在扫描"), invalidate: [keys.libraries] });
           if (ok) {
             onOpenChange(false);
             reset();
           }
         }}
       >
-        <Field label="目录">
+        <Field label={t("目录")}>
           <div className="flex gap-2">
-            <Input name="path" value={path} onChange={(e) => setPath(e.target.value)} required placeholder="/volume1/有声书" className="flex-1 font-mono text-sm" />
+            <Input name="path" value={path} onChange={(e) => setPath(e.target.value)} required placeholder={t("/volume1/有声书")} className="flex-1 font-mono text-sm" />
             <Button onClick={() => browse(path)} data-testid="browse">
-              浏览…
+              {t("浏览…")}
             </Button>
           </div>
         </Field>
@@ -330,7 +339,7 @@ function AddLibraryDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
               {listing.parent && (
                 <li>
                   <button type="button" onClick={() => browse(listing.parent!)} className="flex min-h-10 w-full items-center rounded-lg px-2.5 text-muted hover:bg-surface">
-                    ↑ 上一级
+                    ↑ {t("上一级")}
                   </button>
                 </li>
               )}
@@ -342,15 +351,15 @@ function AddLibraryDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
                   </button>
                 </li>
               ))}
-              {listing.dirs.length === 0 && <li className="px-2.5 py-2 text-muted">没有子目录</li>}
+              {listing.dirs.length === 0 && <li className="px-2.5 py-2 text-muted">{t("没有子目录")}</li>}
             </ul>
           </div>
         )}
-        <Field label="名称（留空用文件夹名）">
+        <Field label={t("名称（留空用文件夹名）")}>
           <Input name="name" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-[13px] text-muted">文件夹怎么分</legend>
+          <legend className="mb-2 text-[13px] text-muted">{t("文件夹怎么分")}</legend>
           {DEPTHS.map((d) => (
             <label
               key={d.value}
@@ -360,15 +369,15 @@ function AddLibraryDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
               )}
             >
               <input type="radio" name="depth" value={d.value} checked={depth === d.value} onChange={() => setDepth(d.value)} className="accent-amber" />
-              {d.label}
-              <code className="ml-auto font-mono text-xs text-muted">{d.example}</code>
+              <span className="min-w-0 py-2">{t(d.label)}</span>
+              <code className="ml-auto shrink-0 font-mono text-xs text-muted">{t(d.example)}</code>
             </label>
           ))}
         </fieldset>
         <div className="flex justify-end gap-2.5">
-          <Button onClick={() => onOpenChange(false)}>取消</Button>
+          <Button onClick={() => onOpenChange(false)}>{t("取消")}</Button>
           <Button type="submit" variant="primary">
-            添加并扫描
+            {t("添加并扫描")}
           </Button>
         </div>
       </form>

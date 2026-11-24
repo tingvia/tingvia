@@ -23,9 +23,10 @@ bun run typecheck
 - 新增数据库迁移：加进 `server/src/embedded.js`（单文件二进制只带这里列出的文件，`test/embedded.test.ts` 会检查）。
 - 管理后台在 `server/admin`：React + TypeScript + Tailwind CSS，`admin/build.ts` 用 Bun 打包到 `admin/dist`（不进 git，测试前会自动打包）。颜色只用 `admin/src/app.css` 里的语义 token，深浅色自动适配；接口返回的类型手写在 `admin/src/types.ts`，改了后台接口的返回字段要同步。
 - 数据库迁移只新增表和列，不删、不改已有列：老版本的库要能直接升级。
+- 服务端返回给人看的文字（报错的 `message`、媒体库状态说明）中英都要有：在 `server/src/i18n.ts` 里加一行「中文: 英文」，代码里照旧写中文原文（`apiError(c, 404, "not_found", "作品不存在")`）；语言按请求头 `Accept-Language` 选，术语沿用 `server/admin/src/i18n/en.ts` 里已有的译法。
 - 改了客户端接口的响应：同步更新 `spec/openapi.yaml`，`test/protocol.test.ts` 会把真实响应和文档对一遍。
 - 管理后台浏览器测试：`scripts/admin-ui.sh`（需要 Playwright 的 chromium）。
 
 ## 代码风格
 
-跟着周围的代码走：TypeScript 严格模式，注释说「为什么」，用户可见的文字用简体中文。
+跟着周围的代码走：TypeScript 严格模式，注释说「为什么」，用户可见的文字中英文都要写：服务端在 `server/src/i18n.ts`、后台在 `server/admin/src/i18n/`（中文原文当键，配上英文）。

@@ -3,7 +3,7 @@
 
 export type WorkKind = "audiobook" | "series" | "course" | "ebook" | "mixed";
 export type AssetRole = "primary" | "variant" | "attachment";
-export type MediaType = "audio" | "video" | "pdf" | "epub" | "image" | "other";
+export type MediaType = "audio" | "video" | "pdf" | "epub" | "markdown" | "image" | "other";
 export type AccessMode = "invite" | "private" | "public";
 
 export type WorkSummary = {

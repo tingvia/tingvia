@@ -2,7 +2,7 @@ import { extname } from "node:path";
 import { parseFile } from "music-metadata";
 import type { Chapter } from "../db/schema";
 
-export type MediaType = "audio" | "video" | "pdf" | "epub" | "image" | "other";
+export type MediaType = "audio" | "video" | "pdf" | "epub" | "markdown" | "image" | "other";
 
 const EXT_TYPES: Record<string, { mediaType: MediaType; mime: string }> = {
   ".mp3": { mediaType: "audio", mime: "audio/mpeg" },
@@ -22,6 +22,8 @@ const EXT_TYPES: Record<string, { mediaType: MediaType; mime: string }> = {
   ".mov": { mediaType: "video", mime: "video/quicktime" },
   ".pdf": { mediaType: "pdf", mime: "application/pdf" },
   ".epub": { mediaType: "epub", mime: "application/epub+zip" },
+  ".md": { mediaType: "markdown", mime: "text/markdown; charset=utf-8" },
+  ".markdown": { mediaType: "markdown", mime: "text/markdown; charset=utf-8" },
   ".jpg": { mediaType: "image", mime: "image/jpeg" },
   ".jpeg": { mediaType: "image", mime: "image/jpeg" },
   ".png": { mediaType: "image", mime: "image/png" },
@@ -77,7 +79,8 @@ export async function readMediaInfo(path: string, opts: { artwork?: boolean } = 
   } catch {
     // 不认识的格式 / 损坏的文件：交给 ffprobe 试试
   }
-  if (info.duration == null || info.chapters == null) {
+  // 没读到章节时只有可能带章节的容器才问 ffprobe：大多数 mp3 本来就没有章节，不能每个文件都多起一个进程
+  if (info.duration == null || (info.chapters == null && CHAPTER_CONTAINERS.has(extname(path).slice(1).toLowerCase()))) {
     const probed = await ffprobe(path);
     info.duration ??= probed.duration;
     info.chapters ??= probed.chapters;
@@ -90,6 +93,12 @@ export async function probeMedia(path: string): Promise<ProbeResult> {
   const { duration, chapters } = await readMediaInfo(path);
   return { duration, chapters };
 }
+
+/** 可能带章节、而 music-metadata 不一定读得出的容器 */
+const CHAPTER_CONTAINERS = new Set(["m4a", "m4b", "mp4", "m4v", "mov", "mkv", "mka", "webm"]);
+
+/** ffprobe 最多等这么久：网络挂载卡住时不能让整个媒体库的扫描永远停住 */
+const FFPROBE_TIMEOUT_MS = 60_000;
 
 let ffprobePath: string | null | undefined;
 
@@ -107,7 +116,8 @@ async function ffprobe(path: string): Promise<ProbeResult> {
       stdout: "pipe",
       stderr: "ignore",
     });
-    const out = await new Response(proc.stdout).text();
+    const timer = setTimeout(() => proc.kill(9), FFPROBE_TIMEOUT_MS);
+    const out = await new Response(proc.stdout).text().finally(() => clearTimeout(timer));
     if ((await proc.exited) !== 0) return { duration: null, chapters: null };
     const json = JSON.parse(out) as {
       format?: { duration?: string };

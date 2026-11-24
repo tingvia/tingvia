@@ -4,6 +4,10 @@ import type { Config } from "./config";
 import { getSetting, openDatabase, setSetting, type DB } from "./db";
 import { newId, randomToken } from "./lib/crypto";
 import { LibraryManager } from "./library";
+import { adminSessions } from "./db/schema";
+
+/** 文档和 docker-compose 示例里的占位密码（小写比较） */
+const PLACEHOLDER_PASSWORDS = new Set(["换成你的密码", "换成你自己的密码", "change-me", "changeme", "password", "your-password"]);
 
 export const ACCESS_MODES = ["invite", "private", "public"] as const;
 export type AccessMode = (typeof ACCESS_MODES)[number];
@@ -31,11 +35,22 @@ export async function createContext(config: Config, log: (msg: string) => void =
     setSetting(db, "accessMode", "invite");
   }
 
-  if (!getSetting(db, "adminPasswordHash")) {
-    const password = config.adminPassword ?? randomToken(12);
+  // 文档、docker-compose 里的占位密码没改就启动：不能让一个公开的字符串成为真正的管理员密码
+  let envPassword = config.adminPassword;
+  if (envPassword && PLACEHOLDER_PASSWORDS.has(envPassword.trim().toLowerCase())) {
+    log("[tingvia] 警告：TINGVIA_ADMIN_PASSWORD 还是示例里的占位密码，已忽略，改用随机密码。请换成你自己的密码。");
+    envPassword = null;
+  }
+  const reset = config.resetAdminPassword;
+  if (reset || !getSetting(db, "adminPasswordHash")) {
+    const password = envPassword ?? randomToken(12);
     setSetting(db, "adminPasswordHash", await Bun.password.hash(password));
-    if (!config.adminPassword) {
-      log(`[tingvia] 已生成管理员初始密码：${password}  （登录后台后请尽快修改）`);
+    if (reset) {
+      db.delete(adminSessions).run();
+      log("[tingvia] 已按 TINGVIA_RESET_ADMIN_PASSWORD 重设管理员密码，所有后台登录已失效。确认能登录后请去掉这个环境变量。");
+    }
+    if (!envPassword) {
+      log(`[tingvia] 已生成管理员${reset ? "" : "初始"}密码：${password}  （登录后台后请尽快修改）`);
     }
   }
 

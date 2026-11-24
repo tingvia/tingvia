@@ -33,6 +33,14 @@
   --c-chip: #ede8df;
   --c-track: #eae4d9;
   --shadow-pop: 0 16px 40px -16px rgb(26 25 22 / 0.45);
+  /* 纹理每张只写一次（小图会被内联进 CSS，写两遍就多一份），主题里只换引用 */
+  --tex-paper-light: url("../assets/paper-light.webp");
+  --tex-paper-dark: url("../assets/paper-dark.webp");
+  --tex-linen-light: url("../assets/linen-light.webp");
+  --tex-linen-dark: url("../assets/linen-dark.webp");
+  --tex-paper: var(--tex-paper-light);
+  --tex-linen: var(--tex-linen-light);
+  --c-gilt: #b98a3e; /* 烫金细线：侧栏分隔、登录卡和邀请卡的双线框 */
   color-scheme: light;
 }
 
@@ -63,6 +71,9 @@
   --c-chip: #1f2229;
   --c-track: #1c1f26;
   --shadow-pop: 0 16px 40px -16px rgb(0 0 0 / 0.8);
+  --tex-paper: var(--tex-paper-dark);
+  --tex-linen: var(--tex-linen-dark);
+  --c-gilt: #8a6a38;
   color-scheme: dark;
 }
 
@@ -93,6 +104,9 @@
     --c-chip: #1f2229;
     --c-track: #1c1f26;
     --shadow-pop: 0 16px 40px -16px rgb(0 0 0 / 0.8);
+    --tex-paper: var(--tex-paper-dark);
+    --tex-linen: var(--tex-linen-dark);
+    --c-gilt: #8a6a38;
     color-scheme: dark;
   }
 }
@@ -124,6 +138,7 @@
   --color-on-invert: var(--c-on-invert);
   --color-chip: var(--c-chip);
   --color-track: var(--c-track);
+  --color-gilt: var(--c-gilt);
   --color-seal: #b8432f;
   --color-on-seal: #fff6ea;
   --color-scan: #e08a1e;
@@ -131,9 +146,12 @@
 }
 
 @theme {
-  /* 不加载网络字体：NAS 可能不联网，CSP 也只允许本站资源。宋体标题用系统自带的 */
+  /* 不加载网络字体（NAS 可能不联网，CSP 也只允许本站资源）：标题字体打包在后台里，见下面的 @font-face。
+     正文用系统黑体；标题宋体只有一个字重，不在 GB2312 里的生僻字落到系统宋体 */
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", system-ui, sans-serif;
-  --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", "SimSun", serif;
+  --font-serif: "Tingvia Song", "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", "SimSun", serif;
+  /* 品牌字样 Tingvia（中英界面都用） */
+  --font-display: "Cormorant Garamond", "Tingvia Song", "Iowan Old Style", Palatino, Georgia, serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --animate-toast-in: toast-in 180ms ease-out;
   @keyframes toast-in {
@@ -141,10 +159,33 @@
   }
 }
 
+/* 英文界面：拉丁字母先用西文衬线 Cormorant Garamond（宋体的英文字形偏细、字距松），书名等中文内容仍落到宋体 */
+:root:lang(en) {
+  --font-serif: "Cormorant Garamond", "Tingvia Song", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", "SimSun", serif;
+}
+
+/*
+ * 标题字体：Tingvia Song 是霞鹜新致宋（LXGW Neo ZhiSong）按 GB2312 裁剪的子集，IPA 许可要求衍生字体改名；
+ * Cormorant Garamond 是 OFL 的可变字重西文衬线。来源和许可见 admin/assets/fonts/README.md
+ */
+@font-face {
+  font-family: "Tingvia Song";
+  src: url("../assets/fonts/tingvia-song.woff2") format("woff2");
+  font-weight: 400 700; /* 只有一个字重：声明成一段范围，font-bold 不会让浏览器描粗（伪粗体） */
+  font-display: swap;
+}
+@font-face {
+  font-family: "Cormorant Garamond";
+  src: url("../assets/fonts/cormorant-garamond.woff2") format("woff2");
+  font-weight: 300 700;
+  font-display: swap;
+}
+
 @layer base {
   html,
   body {
-    background: var(--c-bg);
+    background: var(--c-bg) var(--tex-paper) repeat;
+    background-size: 256px;
     color: var(--c-ink);
   }
   body {
@@ -163,8 +204,75 @@
   }
 }
 
-/* 打印邀请卡片：只留卡片本身 */
+/* 侧栏书布 */
+.bg-linen {
+  background: var(--c-side) var(--tex-linen) repeat;
+  background-size: 256px;
+}
+
+/* 深浅各一张的插画：两张都渲染，按当前主题藏掉一张（主题可能来自 data-theme，也可能跟随系统） */
+.art-dark {
+  display: none;
+}
+:root[data-theme="dark"] .art-light {
+  display: none;
+}
+:root[data-theme="dark"] .art-dark {
+  display: block;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .art-light {
+    display: none;
+  }
+  :root:not([data-theme="light"]) .art-dark {
+    display: block;
+  }
+}
+
+/* 登录页主视觉：上下、左右各一道渐隐取交集，画框的矩形边缘融进纸面 */
+.login-art {
+  mask-image: linear-gradient(to bottom, transparent 4%, #000 24%, #000 76%, transparent 96%),
+    linear-gradient(to right, transparent 0%, #000 12%, #000 62%, transparent 92%);
+  mask-composite: intersect;
+}
+
+/* 邀请卡是要打印出来的象牙白卡纸：深色主题下卡片里面也用纸面的颜色，字才看得清 */
+.paper-card {
+  --c-surface: #ffffff;
+  --c-sunken: #faf8f4;
+  --c-line: #e2dcd1;
+  --c-line-strong: #dcd5c8;
+  --c-ink: #1a1916;
+  --c-ink-2: #3f3a33;
+  --c-muted: #5f594f;
+  --c-amber-text: #9a5a08;
+  --c-gilt: #b98a3e;
+  color-scheme: light;
+  color: var(--c-ink);
+}
+
+/* 烫金双细线框（登录卡、邀请卡）：外框是边框，内框是向内 5px 的描边 */
+.gilt-frame {
+  border: 1px solid var(--c-gilt);
+  outline: 1px solid color-mix(in srgb, var(--c-gilt) 70%, transparent);
+  outline-offset: -6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* 打印邀请卡片：只留卡片本身，去掉页面纹理 */
 @media print {
+  html,
+  body {
+    background: #fff;
+  }
   body * {
     visibility: hidden;
   }
@@ -175,7 +283,7 @@
   .print-card {
     position: fixed;
     inset: 24px auto auto 24px;
-    border: 1px solid #ccc !important;
+    width: 640px;
     box-shadow: none !important;
   }
 }

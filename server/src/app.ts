@@ -11,11 +11,19 @@ const ADMIN_TYPES: Record<string, string> = {
   html: "text/html; charset=utf-8",
   js: "text/javascript; charset=utf-8",
   css: "text/css; charset=utf-8",
+  webp: "image/webp",
+  png: "image/png",
+  svg: "image/svg+xml",
+  woff2: "font/woff2",
 };
+/** 打包时带内容 hash 的素材（name-xxxxxxxx.ext）：内容变了名字就变，可以让浏览器一直缓存 */
+const HASHED_ASSET = /-[a-z0-9]{8}\.(webp|png|svg|woff2)$/;
+/** 本身已经压缩过的格式，再 gzip 没用 */
+const COMPRESSED = /\.(webp|png|woff2)$/;
 
 /** 后台页面的 CSP：只加载自己的脚本和样式（app.js 里有内联 style 属性），不允许被别的站点嵌进 iframe */
 const ADMIN_CSP =
-  "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; " +
+  "default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; " +
   "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 
 const KB = 1024;
@@ -79,17 +87,17 @@ export function createApp(ctx: AppContext) {
     const { body, etag } = entry;
     const headers: Record<string, string> = {
       "Content-Type": ADMIN_TYPES[name.split(".").pop()!] ?? "application/octet-stream",
-      "Cache-Control": "no-cache",
+      "Cache-Control": HASHED_ASSET.test(name) ? "public, max-age=31536000, immutable" : "no-cache",
       ETag: etag,
       Vary: "Accept-Encoding",
     };
     if (c.req.header("if-none-match") === etag) return new Response(null, { status: 304, headers });
-    if (!/\bgzip\b/.test(c.req.header("accept-encoding") ?? "")) return new Response(body, { headers });
+    if (COMPRESSED.test(name) || !/\bgzip\b/.test(c.req.header("accept-encoding") ?? "")) return new Response(body, { headers });
     entry.zipped ??= Bun.gzipSync(body);
     return new Response(entry.zipped, { headers: { ...headers, "Content-Encoding": "gzip" } });
   });
 
-  app.notFound((c) => apiError(c, 404, "not_found", "Not Found"));
+  app.notFound((c) => apiError(c, 404, "not_found", "接口不存在"));
   app.onError((err, c) => {
     console.error(err);
     return apiError(c, 500, "internal", "服务器内部错误");
