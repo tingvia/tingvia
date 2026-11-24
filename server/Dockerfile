@@ -17,6 +17,8 @@ RUN bun install --frozen-lockfile --production
 COPY src ./src
 COPY drizzle ./drizzle
 COPY --from=admin /app/admin/dist ./admin/dist
+# 后台产物清单（admin/build.ts 生成，不进 git），src/embedded.js 从这里拿后台文件
+COPY --from=admin /app/src/embedded-admin.js ./src/embedded-admin.js
 
 # 媒体库默认是 /media：把 NAS 上的媒体目录只读挂到这里（-v /volume1/有声书:/media:ro）就会被扫描。
 # 元数据用内置的 music-metadata 读取；需要 ffprobe 兜底时自己加一层：RUN apk add --no-cache ffmpeg

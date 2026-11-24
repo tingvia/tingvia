@@ -8,9 +8,9 @@
 //                                 bun run dev：打包一次后再启动服务端（bun --watch src/index.ts），
 //                                 服务端是这里的子进程，Ctrl+C 一起退出，不会留下没人管的监听进程
 import tailwind from "bun-plugin-tailwind";
-import { readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { watch } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 const ROOT = import.meta.dir;
 export const ADMIN_DIST = join(ROOT, "dist");
@@ -51,7 +51,10 @@ async function writeEmbedList(names: string[]) {
   const text = lines.join("\n");
   // 内容没变不重写：bun --watch 盯着 src/，每次重新打包都改它会让服务端白白重启
   const old = await Bun.file(ADMIN_EMBED).text().catch(() => "");
-  if (old !== text) await writeFile(ADMIN_EMBED, text);
+  if (old === text) return;
+  // Docker 的打包阶段只复制了 admin/，没有 src/ 目录
+  await mkdir(dirname(ADMIN_EMBED), { recursive: true });
+  await writeFile(ADMIN_EMBED, text);
 }
 
 if (import.meta.main) {
