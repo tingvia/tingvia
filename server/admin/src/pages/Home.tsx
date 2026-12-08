@@ -2,7 +2,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "wouter";
-import { api } from "../api";
+import { api, coverSrc } from "../api";
 import { fmtDay, fmtRange, fromLocalInput, swap, toLocalInput } from "../format";
 import { t, type Key } from "../i18n";
 import { keys, useAct, useFeatured, useNotices, useWorks } from "../queries";
@@ -104,7 +104,7 @@ function FeaturedList({ items, onEdit }: { items: Featured[] | undefined; onEdit
           renderItem={(f, i, handle) => (
             <div className="flex items-center gap-3.5 py-3.5 pr-4 pl-2" data-testid="featured-item">
               {handle}
-              {f.work ? <Cover work={f.work} size="sm" className="w-14 shrink-0 rounded-[10px]" /> : <div className="size-14 shrink-0 rounded-[10px] bg-chip" />}
+              {f.work ? <Cover work={f.work} src={coverSrc(f.work)} size="sm" className="w-14 shrink-0 rounded-[10px]" /> : <div className="size-14 shrink-0 rounded-[10px] bg-chip" />}
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <strong>{f.work?.title ?? t("（作品不存在）")}</strong>
@@ -352,7 +352,7 @@ function PhonePreview({ featured, notices }: { featured: Featured[]; notices: No
           {first?.work ? (
             <div className="relative flex h-[200px] shrink-0 flex-col justify-end gap-1 overflow-hidden rounded-[20px] bg-[#23392f] p-4">
               <div className="absolute inset-0">
-                <Cover work={first.work} className="size-full rounded-none shadow-none" />
+                <Cover work={first.work} src={coverSrc(first.work)} className="size-full rounded-none shadow-none" />
               </div>
               <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
               <span className="relative text-[10px] font-semibold tracking-widest text-[#f0a640] uppercase">{t("推荐")}</span>

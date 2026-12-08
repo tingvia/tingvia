@@ -1,3 +1,4 @@
+import { coverSrc } from "../api";
 // 选一部作品：输入书名或作者搜索，点一下选中
 import { useMemo, useState } from "react";
 import { t } from "../i18n";
@@ -31,7 +32,7 @@ export function WorkPicker({
       <span>{label}</span>
       {selected ? (
         <div className="flex items-center gap-3 rounded-xl border border-line bg-sunken p-2 pr-1" data-testid="picked-work">
-          <Cover work={selected} size="sm" className="w-10 rounded-lg" />
+          <Cover work={selected} src={coverSrc(selected)} size="sm" className="w-10 rounded-lg" />
           <span className="flex min-w-0 flex-1 flex-col leading-snug">
             <span className="truncate text-sm font-medium text-ink">{selected.title}</span>
             {selected.author && <span className="truncate text-xs">{selected.author}</span>}
@@ -66,7 +67,7 @@ export function WorkPicker({
                   className="flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-surface"
                   data-testid="work-option"
                 >
-                  <Cover work={w} size="sm" className="w-8 rounded-md" />
+                  <Cover work={w} src={coverSrc(w)} size="sm" className="w-8 rounded-md" />
                   <span className="min-w-0 truncate text-sm text-ink">{w.title}</span>
                   {w.author && <span className="truncate text-xs text-muted">{w.author}</span>}
                 </button>

@@ -153,3 +153,24 @@ describe("启动", () => {
     }
   }, 20_000);
 });
+
+describe("请求体字段类型不对：400，不是 500", () => {
+  test("加入、登录、集重排", async () => {
+    const cases: [string, string][] = [
+      ["/api/v1/auth/join", JSON.stringify({ code: 1 })],
+      ["/api/v1/auth/join", JSON.stringify({ code: "AAAA-BBBB-CCCC", deviceName: 1 })],
+      ["/api/v1/auth/join", "null"],
+      ["/admin/api/login", "null"],
+      ["/admin/api/login", JSON.stringify({ password: 1 })],
+    ];
+    for (const [i, [path, body]] of cases.entries()) {
+      const res = await post(path, body, { "x-forwarded-for": `203.0.113.${100 + i}` });
+      expect([path, body, res.status]).toEqual([path, body, 400]);
+    }
+    const login = await post("/admin/api/login", JSON.stringify({ password: PASSWORD }), { "x-forwarded-for": "203.0.113.120" });
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    const admin = { cookie, "x-tingvia-admin": "1" };
+    const work = (await (await post("/admin/api/works", JSON.stringify({ title: "t" }), admin)).json()) as any;
+    expect((await post(`/admin/api/works/${work.id}/episodes/reorder`, JSON.stringify({ ids: [{ a: 1 }] }), admin)).status).toBe(400);
+  });
+});

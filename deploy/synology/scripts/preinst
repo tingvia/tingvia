@@ -1,2 +1,29 @@
 #!/bin/sh
+# 安装前再查一次向导填的值（向导的校验之外；失败时 DSM 显示 $SYNOPKG_TEMP_LOGFILE 里的话并中止安装）。升级时向导没有这两项，不查。
+fail() {
+  [ -n "${SYNOPKG_TEMP_LOGFILE:-}" ] && printf '%s\n' "$1" >"$SYNOPKG_TEMP_LOGFILE"
+  exit 1
+}
+# 和服务端 server/src/context.ts 的 PLACEHOLDER_PASSWORDS 同一份名单：去掉首尾空白、不分大小写。服务端会悄悄弃用这些密码
+is_placeholder() {
+  p="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  case "$p" in
+    换成你的密码 | 换成你自己的密码 | change-me | changeme | password | your-password) return 0 ;;
+  esac
+  return 1
+}
+if [ "${SYNOPKG_PKG_STATUS:-}" != "UPGRADE" ]; then
+  if [ -n "${wizard_port+x}" ]; then
+    case "$wizard_port" in
+      '' | *[!0-9]*) fail "The Tingvia port must be between 1024 and 65535. / Tingvia 服务端口须为 1024–65535。" ;;
+    esac
+    [ "$wizard_port" -ge 1024 ] 2>/dev/null && [ "$wizard_port" -le 65535 ] ||
+      fail "The Tingvia port must be between 1024 and 65535. / Tingvia 服务端口须为 1024–65535。"
+  fi
+  if [ -n "${wizard_admin_password:-}" ]; then
+    [ "${#wizard_admin_password}" -ge 8 ] || fail "The admin password needs at least 8 characters. / 管理员密码至少 8 个字符。"
+    is_placeholder "$wizard_admin_password" &&
+      fail "Placeholder passwords like password or changeme are not allowed. Choose your own. / 不能用示例里的占位密码（如 password、changeme），请换一个自己的密码。"
+  fi
+fi
 exit 0

@@ -1,22 +1,24 @@
 ---
-name: 问题报告
-about: 服务端出错、扫描结果不对、部署不起来
+name: Bug report
+about: Server errors, wrong scan results, deployment problems
 ---
 
-**版本**：（后台右上角，或 `/api/v1/server/info` 里的 `version`）
-**部署方式**：Docker / 单文件二进制 / 群晖 / 威联通 / Unraid / 其他：
-**NAS 型号和系统**（如果是 NAS）：
+<!-- English or Chinese are both fine. 用中文写也可以。 -->
 
-**发生了什么**
+**Version**: (top right of the admin, or `version` in `/api/v1/server/info`)
+**Deployment**: Docker / single-file binary / Synology / QNAP / Unraid / other:
+**NAS model and OS** (if on a NAS):
 
-
-**期望的结果**
-
-
-**复现步骤**
+**What happened**
 
 
-**日志**（`docker logs tingvia` 或套件日志；请去掉密码、邀请码、令牌）
+**What you expected**
+
+
+**Steps to reproduce**
+
+
+**Logs** (`docker logs tingvia` or the package log; please remove passwords, invite codes and tokens)
 
 ```
 ```

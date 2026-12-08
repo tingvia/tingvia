@@ -1,5 +1,5 @@
-// 书封：有封面图就用图；没有就和 App 一样，用竖排书名 + 印章生成（颜色按作品 id 固定）
-import { coverSrc } from "../api";
+// 书封：有封面图就用图；没有就和 App 一样，用竖排书名 + 印章生成（颜色按作品 id 固定）。
+// 后台和网页收听共用：封面地址由调用处给（后台走 /admin/api，网页收听走客户端接口）
 import { ART } from "./artFiles";
 import { cx } from "./kit";
 
@@ -31,7 +31,7 @@ const BASES = (
 
 const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 
-type CoverWork = { id: string; title: string; author?: string | null; coverUrl: string | null; updatedAt?: string | null };
+type CoverWork = { id: string; title: string; author?: string | null };
 
 const SIZES = {
   sm: { title: "text-[11px]", flat: "text-[10px] leading-[1.15]", pad: "p-1.5", seal: "hidden" },
@@ -42,11 +42,24 @@ const SIZES = {
 /** 书名里有汉字、假名、谚文才竖排；英文等拉丁字母竖排后要歪头看，改成横排 */
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
-export function Cover({ work, size = "md", className }: { work: CoverWork; size?: keyof typeof SIZES; className?: string }) {
-  const src = coverSrc(work);
+/** shape="book"：作品列表里的 2:3 精装书（书脊压痕、纸页阴影，见 app.css 的 .book）；其余地方是方形 */
+export function Cover({ work, src, size = "md", shape = "square", className }: { work: CoverWork; src: string | null; size?: keyof typeof SIZES; shape?: "square" | "book"; className?: string }) {
   const s = SIZES[size];
-  const shell = cx("relative aspect-square overflow-hidden rounded-xl shadow-[0_1px_2px_rgb(26_25_22/0.08),0_8px_24px_-12px_rgb(26_25_22/0.35)]", className);
-  if (src) return <img src={src} alt="" className={cx(shell, "bg-chip object-cover")} />;
+  const book = shape === "book";
+  const shell = cx(
+    "relative overflow-hidden",
+    book ? "book aspect-[2/3]" : "aspect-square rounded-xl shadow-[0_1px_2px_rgb(26_25_22/0.08),0_8px_24px_-12px_rgb(26_25_22/0.35)]",
+    className,
+  );
+  // 书形要用 ::after 画书脊，<img> 没有伪元素，外面包一层
+  if (src)
+    return book ? (
+      <div className={cx(shell, "bg-chip")}>
+        <img src={src} alt="" className="size-full object-cover" />
+      </div>
+    ) : (
+      <img src={src} alt="" className={cx(shell, "bg-chip object-cover")} />
+    );
   const h = hash(work.id);
   const base = BASES.length ? BASES[h % BASES.length] : undefined;
   const [bg, fg] = base ? [`center bottom / cover no-repeat url("${base.src}")`, base.fg] : PALETTE[h % PALETTE.length]!;
@@ -57,7 +70,7 @@ export function Cover({ work, size = "md", className }: { work: CoverWork; size?
   if (!CJK.test(work.title))
     return (
       // 横排：书名靠上、左对齐，像西文书封；右上一道细线收住，印章仍在左下
-      <div aria-hidden className={cx(shell, "flex flex-col", s.pad)} style={{ background: bg, color: fg }}>
+      <div aria-hidden className={cx(shell, "flex flex-col", s.pad, book && "pt-[14%]")} style={{ background: bg, color: fg }}>
         <span aria-hidden className="mb-[8%] block h-px w-[28%] self-start opacity-50" style={{ background: fg }} />
         <span className={cx("line-clamp-4 overflow-hidden font-serif font-bold tracking-[0.01em] break-words hyphens-auto", s.flat)}>
           {work.title}
@@ -66,8 +79,8 @@ export function Cover({ work, size = "md", className }: { work: CoverWork; size?
       </div>
     );
   return (
-    <div aria-hidden className={cx(shell, "flex justify-end", s.pad)} style={{ background: bg }}>
-      <span className={cx("max-h-full overflow-hidden font-serif font-bold tracking-[0.12em] [writing-mode:vertical-rl]", s.title)} style={{ color: fg }}>
+    <div aria-hidden className={cx(shell, "flex justify-end", s.pad, book && "pt-[14%] pr-[14%]")} style={{ background: bg }}>
+      <span className={cx("max-h-full overflow-hidden font-serif font-bold tracking-[0.12em] [writing-mode:vertical-rl]", s.title, book && "ink-title text-[24px] tracking-[0.2em]")} style={{ color: fg }}>
         {work.title}
       </span>
       <span className={cx("absolute grid place-items-center rounded-[3px] bg-seal font-serif font-bold text-on-seal", s.seal)}>{seal}</span>

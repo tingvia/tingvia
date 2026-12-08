@@ -3,3 +3,4 @@ data
 *.db
 *.db-*
 src/embedded-admin.js
+src/embedded-web.js

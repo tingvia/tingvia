@@ -1,6 +1,20 @@
-# Tingvia 隐私政策 / Privacy Policy
+# Privacy Policy / 隐私政策
 
-生效日期 / Effective: 2026-11-23
+Effective / 生效日期: 2026-11-23
+
+## English
+
+The Tingvia app and the open-source Tingvia server do not collect your personal information.
+
+- **No accounts, no ads, no analytics SDKs.** The app sends us no usage data. Crash reports reach the developer only if you choose to share them with Apple, and they do not include your content.
+- **Your content stays on your devices and servers.** Imported files are stored inside the app. Content on WebDAV, object storage or a Tingvia server is read directly from the address you enter; credentials are kept in the device keychain and never pass through us.
+- **iCloud sync** (optional): playback progress, saved titles, reading positions and your server list are stored in the private database of your own iCloud account. Only you can access them; we can't see them.
+- **In-app purchases** are handled by Apple. We never receive your payment details; StoreKit only tells the app on your device whether Tingvia Pro is active.
+- **Natural voice models** are downloaded from a public model repository (Hugging Face or a mirror); the request contains only the file address. Speech is synthesized on device and your text never leaves it.
+- **Siri and Shortcuts**: titles and authors are provided to the system's speech recognition so it can understand book names; Apple handles this under its own privacy policy.
+- **The Tingvia server** is deployed and run by you. It stores only the names and access tokens of devices that have joined, not what anyone listens to.
+
+Questions: please open an issue at https://github.com/tingvia/tingvia/issues
 
 ## 中文
 
@@ -15,17 +29,3 @@ Tingvia（「听途」）App 和开源的 Tingvia 服务端都不收集你的个
 - **Tingvia 服务端**由你自己部署和管理。它只记录加入设备的名称和访问令牌，不记录收听行为。
 
 如有问题，请在 GitHub 仓库提交 issue：https://github.com/tingvia/tingvia/issues
-
-## English
-
-The Tingvia app and the open-source Tingvia server do not collect your personal information.
-
-- **No accounts, no ads, no analytics SDKs.** The app sends us no usage data. Crash reports reach the developer only if you choose to share them with Apple, and they do not include your content.
-- **Your content stays on your devices and servers.** Imported files are stored inside the app. Content on WebDAV, object storage or a Tingvia server is read directly from the address you enter; credentials are kept in the device keychain and never pass through us.
-- **iCloud sync** (optional): playback progress, favorites, reading positions and your server list are stored in the private database of your own iCloud account. Only you can access them.
-- **In-app purchases** are handled by Apple. We never receive your payment details; StoreKit only tells the app on your device whether Tingvia Pro is active.
-- **Natural voice models** are downloaded from a public model repository (Hugging Face or a mirror); the request contains only the file address. Speech is synthesized on device and your text never leaves it.
-- **Siri and Shortcuts**: titles and authors are provided to the system's speech recognition so it can understand book names; Apple handles this under its own privacy policy.
-- **The Tingvia server** is deployed and run by you. It stores only the names and access tokens of devices that joined, not what anyone listens to.
-
-Questions: please open an issue at https://github.com/tingvia/tingvia/issues

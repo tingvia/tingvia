@@ -1,27 +1,75 @@
 [
   {
-    "step_title": "Tingvia 设置",
+    "step_title": "Tingvia setup",
     "items": [
       {
-        "type": "textfield",
-        "desc": "媒体目录（可不填，之后在管理后台添加）。多个用分号分隔，如 /volume1/有声书;/volume1/课程。安装后请到「控制面板 → 共享文件夹 → 编辑 → 权限 → 系统内部用户」给 tingvia 设为「只读」。",
-        "subitems": [{ "key": "wizard_libraries", "desc": "媒体目录", "defaultValue": "" }]
+        "type": "combobox",
+        "desc": "The shared folder with your audiobooks, courses or shows. Tingvia gets read-only access to it during installation and adds it as your first library right away. You can add more folders later under Libraries in the Tingvia admin.",
+        "subitems": [
+          {
+            "key": "wizard_media_share",
+            "desc": "Shared folder",
+            "mode": "remote",
+            "editable": false,
+            "forceSelection": true,
+            "valueField": "name",
+            "displayField": "name",
+            "api_store": {
+              "api": "SYNO.Core.Share",
+              "method": "list",
+              "version": 1,
+              "baseParams": {
+                "limit": -1,
+                "offset": 0,
+                "shareType": "local"
+              },
+              "root": "shares",
+              "idProperty": "name",
+              "fields": [
+                "name"
+              ]
+            },
+            "validator": {
+              "allowBlank": false
+            }
+          }
+        ]
       },
       {
         "type": "password",
-        "desc": "管理员密码（至少 8 位；只在第一次启动时生效，之后在管理后台修改）",
+        "desc": "Admin password (at least 8 characters; only used on first start; change it later in the admin)",
         "subitems": [
           {
             "key": "wizard_admin_password",
-            "desc": "管理员密码",
-            "validator": { "allowBlank": false, "minLength": 8 }
+            "desc": "Admin password",
+            "validator": {
+              "allowBlank": false,
+              "minLength": 8,
+              "regex": {
+                "expr": "/^(?!\\s*(?:[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Cc][Hh][Aa][Nn][Gg][Ee]-?[Mm][Ee]|[Yy][Oo][Uu][Rr]-[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|换成你的密码|换成你自己的密码)\\s*$)/",
+                "errorText": "Placeholder passwords such as password or changeme are not allowed. Choose your own."
+              }
+            }
           }
         ]
       },
       {
         "type": "textfield",
-        "desc": "端口",
-        "subitems": [{ "key": "wizard_port", "desc": "端口", "defaultValue": "8080", "validator": { "allowBlank": false, "regex": { "expr": "/^[0-9]{2,5}$/", "errorText": "请输入端口号" } } }]
+        "desc": "Port",
+        "subitems": [
+          {
+            "key": "wizard_port",
+            "desc": "Port",
+            "defaultValue": "8080",
+            "validator": {
+              "allowBlank": false,
+              "regex": {
+                "expr": "/^[0-9]{2,5}$/",
+                "errorText": "Enter a port number"
+              }
+            }
+          }
+        ]
       }
     ]
   }

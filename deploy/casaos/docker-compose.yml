@@ -1,4 +1,4 @@
-# CasaOS / ZimaOS：应用商店 →「自定义安装」→ 导入这个文件。
+# CasaOS / ZimaOS: App Store → Custom Install → import this file.
 name: tingvia
 services:
   tingvia:
@@ -24,21 +24,21 @@ services:
         - container: TINGVIA_ADMIN_PASSWORD
           description:
             zh_cn: 管理员密码（只在第一次启动时生效，不填会随机生成并打印在日志里）
-            en_us: Admin password (first start only)
+            en_us: Admin password (only used on first start; leave empty to generate a random one, printed in the log)
       ports:
         - container: "8080"
           description:
-            zh_cn: 管理后台和 App 连接的端口
-            en_us: Admin UI and app port
+            zh_cn: 管理后台、网页收听和 App 连接的端口
+            en_us: Port for the admin, web player and app connections
       volumes:
         - container: /data
           description:
             zh_cn: 数据库、上传的文件、缓存
-            en_us: Database, uploads, cache
+            en_us: Database, uploaded files, cache
         - container: /media
           description:
             zh_cn: 已有的媒体目录（只读），每个一级文件夹是一部作品
-            en_us: Existing media folder (read-only); each top-level folder is a work
+            en_us: Your existing media folder (read-only); each top-level folder is a title
 x-casaos:
   architectures: [amd64, arm64]
   main: tingvia
@@ -50,10 +50,10 @@ x-casaos:
     zh_cn: Tingvia
     en_us: Tingvia
   tagline:
-    zh_cn: 有声书、课程的自托管书架，配合 Tingvia App 续播
-    en_us: Self-hosted audiobooks and courses for the Tingvia app
+    zh_cn: 有声书、课程的自托管书库，配合 Tingvia App 续播
+    en_us: Self-hosted audiobooks and courses that pick up where you left off
   description:
-    zh_cn: 把已有的有声书、课程、剧集文件夹变成 Tingvia App 里的书架。文件夹即作品，同名音视频合并为一集。媒体目录只读挂载。
-    en_us: Turns your existing audiobook, course and series folders into a library for the Tingvia app. Media is mounted read-only.
+    zh_cn: 把已有的有声书、课程、剧集文件夹变成 Tingvia App 和网页收听里的书库。文件夹即作品，同名音视频合并为一集、共用进度。媒体目录只读挂载。
+    en_us: Turns your existing audiobook, course and show folders into a library for the Tingvia app and the built-in web player. Each folder is a title; audio and video files with the same name become one episode with shared progress. Media is mounted read-only.
   index: /admin/
   port_map: "8080"

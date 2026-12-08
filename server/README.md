@@ -1,133 +1,149 @@
 # Tingvia Server
 
-Tingvia 内容服务端：托管作品和文件，供 Tingvia App 连接。
+**English** · [简体中文](README.zh-CN.md)
 
-## 快速开始
+The Tingvia content server. It hosts your titles and files and serves them to the Tingvia app.
+
+## Quick start
 
 ```bash
 # Docker
 docker build -t tingvia-server .
-docker run -d --name tingvia -p 8080:8080 -v ./data:/data -v /你的媒体目录:/media:ro \
-  -e TINGVIA_ADMIN_PASSWORD='换成你的密码' \
+docker run -d --name tingvia -p 8080:8080 -v ./data:/data -v /your/media/folder:/media:ro \
+  -e TINGVIA_ADMIN_PASSWORD='change-me' \
   -e TINGVIA_PUBLIC_URL='https://audio.example.com' \
   tingvia-server
 
-# 或本地运行（需要 Bun ≥ 1.4）
+# Or run locally (requires Bun ≥ 1.4)
 bun install
-bun run dev        # 先打包管理后台再启动，改了后台源码会自动重新打包
+bun run dev        # builds the admin console first, then starts; rebuilds automatically when admin sources change
 ```
 
-管理后台的源码在 `admin/`（React + Tailwind），由 `bun run build:admin` 打包到 `admin/dist`，服务端从那里提供页面。直接 `bun src/index.ts` 之前要先打包一次。
+The admin console source lives in `admin/` and the web player in `web/` (both React + Tailwind; the web player reuses the admin console's theme, components and i18n). `bun run build:admin` builds both into `admin/dist` and `web/dist`, and the server serves the pages from there. Build once before running `bun src/index.ts` directly.
 
-打开 `http://localhost:8080/admin/` 进入管理后台。如果没有设置 `TINGVIA_ADMIN_PASSWORD`，首次启动会在日志里打印一个随机初始密码。
+Open `http://localhost:8080/admin/` for the admin console. `http://localhost:8080/` is the web player: family members can enter an invite code in a browser on a computer or Android phone and start listening (progress is stored only in the browser and isn't shared with the app). If `TINGVIA_ADMIN_PASSWORD` isn't set, the first start prints a random initial password to the log.
 
-## 单文件二进制
+## Single-file binary
 
-不想装 Bun / Docker 时（比如 NAS 的原生套件），可以用编译好的单个可执行文件，自带 SQLite、管理后台、数据库迁移和元数据读取：
+If you don't want to install Bun or Docker (for example, for a native NAS package), you can use a single compiled executable. It includes SQLite, the admin console, the database migrations and the metadata reader:
 
 ```bash
-scripts/build-server.sh                 # 输出到 server/dist/：linux-x64（baseline，不要求 AVX2）、linux-arm64、darwin-arm64
-TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia-server-0.9.0-linux-x64
+scripts/build-server.sh                 # outputs to server/dist/: linux-x64 (baseline, no AVX2 required), linux-arm64, darwin-arm64
+TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/Audiobooks ./tingvia-server-0.10.3-linux-x64
 ```
 
-- 每个约 90 MB（linux）/ 60 MB（macOS），gzip 后约三分之一；在 glibc 2.17 起的系统上都能运行。
-- 不支持 32 位 ARM / x86（Bun 没有这些目标）。
-- 不带 ffprobe：有就用（`PATH` 或 `TINGVIA_FFPROBE`），没有也能读时长、章节、内嵌封面。
-- 测试：`scripts/binary-smoke.sh`（本机运行 darwin 产物）、`scripts/binary-docker-smoke.sh`（在 debian:10 容器里以非 root 运行 linux-arm64 产物，媒体目录 `:ro`，检查扫描、监听、只读）。
+- Each binary is about 90 MB (Linux) / 60 MB (macOS), roughly a third of that when gzipped. The Linux builds run on any system with glibc 2.17 or later.
+- 32-bit ARM / x86 isn't supported (Bun has no such targets).
+- ffprobe isn't bundled. It's used if available (`PATH` or `TINGVIA_FFPROBE`); without it, duration, chapters and embedded covers are still read.
+- Tests: `scripts/binary-smoke.sh` (runs the darwin build locally) and `scripts/binary-docker-smoke.sh` (runs the linux-arm64 build as non-root in a debian:10 container with the media folder mounted `:ro`, checking scan, watch and read-only behavior).
 
-NAS（群晖 / 威联通套件、Unraid、TrueNAS、CasaOS、Umbrel、飞牛）的部署方式见 [`docs/deploy-nas.md`](../docs/deploy-nas.md)。
+### Windows
 
-## 环境变量
+`scripts/build-server.sh windows-x64` outputs `tingvia-server-<version>-windows-x64.exe` (about 85 MB, 64-bit Windows 10 / 11).
 
-| 变量 | 默认 | 说明 |
+- Just double-click it. The command window that opens is the server; once it starts, it opens the admin console in your browser. The admin password for the first start is printed in this window. Closing the window stops the server.
+- Data (database, uploaded files) goes in a `data` folder next to the exe; back up that folder. If `TINGVIA_DATA_DIR` is set, that takes precedence.
+- When adding a library, the folder picker starts from the drives under "This PC", or you can type a path like `D:\Audiobooks`.
+- If the port is in use, the window stays open showing the error; set the `PORT` environment variable to use another port. To stop it opening the browser, set `TINGVIA_OPEN_BROWSER=0`.
+- On first run Windows may say "Windows protected your PC" (the exe isn't signed). Click "More info → Run anyway". When the firewall asks, allow "Private networks" so other devices at home can connect.
+- An exe cross-compiled on Mac / Linux uses the default icon and has no version info (Bun can only set those when compiling on Windows).
+
+For NAS deployment (Synology / QNAP packages, Unraid, TrueNAS, CasaOS, Umbrel, fnOS), see [`docs/deploy-nas.md`](../docs/deploy-nas.md).
+
+## Environment variables
+
+| Variable | Default | Description |
 |---|---|---|
-| `PORT` | `8080` | 监听端口（也可以写 `TINGVIA_PORT`） |
-| `TINGVIA_DATA_DIR` | `./data` | 数据库和媒体文件目录 |
-| `TINGVIA_DB_PATH` | `<数据目录>/tingvia.db` | 数据库文件放在别处时用 |
-| `TINGVIA_ADMIN_PASSWORD` | 随机生成 | **仅首次启动**时生效，之后在后台修改。还是示例里的占位密码（如「换成你的密码」「change-me」）时会被忽略、改用随机密码 |
-| `TINGVIA_RESET_ADMIN_PASSWORD` | 关 | 忘记密码时用：设成 `1` 再启动，管理员密码重设为 `TINGVIA_ADMIN_PASSWORD`（没设就随机生成并打印在日志里），所有后台登录失效。能登录后去掉它 |
-| `TINGVIA_PUBLIC_URL` | 请求的 origin | 写进邀请二维码的对外地址；设置后后台不可改 |
-| `TINGVIA_SERVER_NAME` | `Tingvia` | **仅首次启动**时的服务器名称 |
-| `TINGVIA_LIBRARIES` | 无 | 媒体库目录，分号分隔（如 `/media/有声书;/media/课程`）。只读扫描，见下文 |
-| `TINGVIA_LAN_URL` | 无 | 局域网地址，分号分隔（如 `http://192.168.1.10:8080;http://nas.local:8080`）；设置后后台不可改。见「一个服务端多个地址」 |
-| `TINGVIA_SCAN_INTERVAL` | `1440` | 媒体库定时全量对账的间隔（分钟），`0` 关闭。遍历目录会唤醒休眠的硬盘，所以默认一天一次。最长约 24 天（35791 分钟），设得更大按 24 天算 |
-| `TINGVIA_WATCH` | 开 | `0` 关闭媒体库的文件系统监听（网络挂载收不到事件时没有用处） |
-| `TINGVIA_WATCH_DEBOUNCE_MS` | `10000` | 收到文件变化后等多久再扫描 |
-| `TINGVIA_TRUST_PROXY` | 关 | `1`：服务端在反向代理后面。限流按 `X-Forwarded-For` 的最后一跳算客户端 IP，`X-Forwarded-Proto: https` 时会话 Cookie 带 `Secure`。**不在代理后面时不要开**，否则任何人都能伪造 IP。见「从外网访问」 |
-| `TINGVIA_FFPROBE` | `PATH` 里的 `ffprobe` | 可选。内置的元数据读取（music-metadata）读不出时长 / 章节时用它补 |
+| `PORT` | `8080` | Listening port (`TINGVIA_PORT` also works) |
+| `TINGVIA_DATA_DIR` | `./data` (Windows exe: `data` next to the exe) | Directory for the database and uploaded files |
+| `TINGVIA_DB_PATH` | `<data dir>/tingvia.db` | Use when the database file lives somewhere else |
+| `TINGVIA_ADMIN_PASSWORD` | randomly generated | Only applies on the **first start**; change it in the admin console afterwards. If it's still a placeholder from the examples (such as "change-me" or "换成你的密码"), it's ignored and a random password is used instead |
+| `TINGVIA_RESET_ADMIN_PASSWORD` | off | For a forgotten password: set it to `1` and start the server. The admin password is reset to `TINGVIA_ADMIN_PASSWORD` (or, if that isn't set, a random one printed to the log), and all admin sessions are signed out. Remove it once you can sign in. If changing environment variables is inconvenient, write the new password to a `reset-admin-password` file in the data directory instead (password only; a trailing newline is stripped). The server resets the password within 15 seconds and deletes the file, no restart needed |
+| `TINGVIA_PUBLIC_URL` | origin of the request | Public address put in invite QR codes; when set, it can't be changed in the admin console |
+| `TINGVIA_SERVER_NAME` | `Tingvia` | Server name, **first start only** |
+| `TINGVIA_LIBRARIES` | none | Library folders, separated by semicolons (e.g. `/media/audiobooks;/media/courses`). Scanned read-only; see below |
+| `TINGVIA_LAN_URL` | none | Local network addresses, separated by semicolons (e.g. `http://192.168.1.10:8080;http://nas.local:8080`); when set, they can't be changed in the admin console. See "One server, several addresses" |
+| `TINGVIA_SCAN_INTERVAL` | `1440` | Interval in minutes for the scheduled full reconciliation of libraries; `0` turns it off. Walking the folders wakes sleeping drives, so the default is once a day. The maximum is about 24 days (35791 minutes); larger values are treated as 24 days |
+| `TINGVIA_WATCH` | on | `0` turns off file system watching for libraries (watching is of no use on network mounts that don't deliver events) |
+| `TINGVIA_WATCH_DEBOUNCE_MS` | `10000` | How long to wait after a file change before scanning |
+| `TINGVIA_TRUST_PROXY` | off | `1`: the server is behind a reverse proxy. Rate limiting uses the last hop of `X-Forwarded-For` as the client IP, and the session cookie is marked `Secure` when `X-Forwarded-Proto: https`. **Don't turn this on if you're not behind a proxy**, or anyone can spoof their IP. See "Access from the internet" |
+| `TINGVIA_NAS_DESKTOP_PORTS` | `5666,5667` | fnOS native app only: the ports of the fnOS desktop, which may embed the admin console (for its folder picker). Set this if you changed the fnOS desktop ports (the fnOS package sets it through "fnOS desktop port" in App settings instead) |
+| `TINGVIA_FFPROBE` | `ffprobe` on `PATH` | Optional. Fills in duration / chapters when the built-in metadata reader (music-metadata) can't |
+| `TINGVIA_FFMPEG` | `ffmpeg` on `PATH` | Grabs a video frame when a library item has no cover. Included in the Docker image; install it yourself for other setups |
+| `TINGVIA_OPEN_BROWSER` | on | Windows exe only: `0` stops it opening the admin console after starting |
 
-## 媒体库（只读扫描已有的媒体目录）
+## Media libraries
 
-把 NAS 上已有的文件夹直接变成作品，不用一个个上传。
+Turn folders already on your NAS into titles, without uploading them one by one.
 
-- **规则和 App 的「本机导入」一样**（共用 [`spec/import-rules`](../spec/import-rules) 的用例）：媒体库下每个一级文件夹是一部作品，里面的文件按自然排序成集（`第2章` 在 `第10章` 前）；去掉扩展名后同名的音频和视频合并为一集（视频主资源、音频变体，进度互通）；同名 PDF / EPUB 是附件；根目录的 `cover.jpg` / `folder.jpg` 是封面，没有就用内嵌封面；媒体库根目录下的单个文件各自是一部单集作品。忽略隐藏文件和群晖 / 威联通的系统目录（`@eaDir`、`#recycle`、`#snapshot`、`@Recycle` …）。
-- **作品层级**：默认 1。`作者/书名/` 这种结构用层级 2，上一级文件夹名在文件没有内嵌作者时当作者（后台媒体库页可改）。层级 3 是 `作者/系列/书名/`。不管哪个层级，子文件夹都带卷号和书名（`1. 三体/`、`2. 黑暗森林/`）的作品文件夹会自动拆成一个系列，每卷一部作品。
-- **改名、移动不丢进度**：文件和文件夹改名、移到别的媒体库、拿走 30 天内再放回来，作品 / 集 / 资源的 id 都不变，App 里的进度、书架、下载照常接上。
-- **只读**：不会在媒体目录里写任何文件。缓存（抽出来的内嵌封面）在 `$TINGVIA_DATA_DIR/cache`，删掉会在下次扫描时重建。Docker 部署建议用 `:ro` 挂载媒体目录。
-- **防误删**：目录不在、读不了或变成空的（磁盘没挂上、权限变了）时标记为「离线」，不做任何改动；一次扫描要删除超过 20% 且多于 50 个文件时先不删，等管理员在后台确认。
-- **和上传共存**：媒体库作品在后台可以改标题、作者、简介等（改过的字段不会被扫描覆盖），可以隐藏；集和资源由文件夹决定，不能在后台增删。
-- **什么时候扫描**：启动时一次；监听到文件变化后（攒 10 秒）；每天一次全量对账；后台「媒体库」页的「立即扫描」。网络挂载（SMB / NFS）、inotify 句柄不够时监听不可用，后台会显示「只靠定时扫描」。
-- **后台「媒体库」页**：添加目录（带目录选择器）、名称、作品层级、启用 / 停用、扫描状态和进度、确认删除、重新读取元数据、删除媒体库（环境变量里的不能删）、恢复隐藏的作品。
+- **The same rules as importing files to On This Device in the app** (sharing the test cases in [`spec/import-rules`](../spec/import-rules)): each top-level folder in a library is a title, and the files in it become episodes in natural sort order (`Chapter 2` before `Chapter 10`). Audio and video files with the same name (ignoring the extension) are merged into one episode (video as the main file, audio as a variant, with shared progress). A PDF / EPUB with the same name is an attachment. `cover.jpg` / `folder.jpg` in the title's root folder is the cover; otherwise the embedded cover is used. Each single file directly in the library root is a one-episode title. Hidden files and Synology / QNAP system folders (`@eaDir`, `#recycle`, `#snapshot`, `@Recycle` …) are ignored.
+- **Folder layout**: 1 level by default. For an `Author/Title/` structure, use 2 levels; the parent folder name is used as the author when the files have no embedded author (you can change this on the Libraries page). 3 levels is `Author/Series/Title/`. At any level, a title folder whose subfolders all carry a book number and name (`1. The Three-Body Problem/`, `2. The Dark Forest/`) is automatically split into a series, one title per book.
+- **Renaming and moving keep your progress**: if you rename files or folders, move them to another library, or take them away and put them back within 30 days, the title / episode / file IDs stay the same, so progress, Saved and downloads in the app carry on.
+- **Read-only**: nothing is ever written to the media folders. The cover cache (embedded covers and auto-extracted video frames) is in `$TINGVIA_DATA_DIR/cache`; if you delete it, it's rebuilt on the next scan. For Docker, mounting media folders with `:ro` is recommended.
+- **Protection against accidental deletion**: if a folder is missing, unreadable or suddenly empty (drive not mounted, permissions changed), it's marked "Offline" and nothing is changed. If a scan would remove more than 20% of a library's files and more than 50 files, it holds off until an admin confirms in the admin console.
+- **Works alongside uploads**: you can edit a library title's name, author, description and so on in the admin console (edited fields aren't overwritten by scans), and you can hide it. Episodes and files are determined by the folders and can't be added or removed in the admin console.
+- **When scans happen**: once at startup; after file changes are detected (batched for 10 seconds); a full rescan once a day; and when you click "Scan now" on the Libraries page. Watching isn't available on network mounts (SMB / NFS) or when the inotify watch limit is reached; the admin console then shows "Scheduled scans only".
+- **Libraries page in the admin console**: add folders (with a folder picker), name, folder layout, enable / disable, scan status and progress, confirm deletions, re-read metadata, delete a library (ones from environment variables can't be deleted), and restore hidden titles.
 
-## 推荐和公告
+## Featured and announcements
 
-后台「推荐」「公告」两页编辑 App 首页上的内容（App 加入这台服务器后才会看到，WebDAV、本机来源没有）：
+The Featured and Announcements pages in the admin console edit what appears on the app's Home (only once the app has joined this server; WebDAV and on-device sources don't have this):
 
-- **推荐**：选一部作品、写一句推荐语（可选，最多 60 字）、可选的开始 / 结束时间，用 ↑↓ 排顺序。显示在 App 首页顶部的推荐轮播里；作品删掉或隐藏后自动不再显示。
-- **公告**：标题、正文（可选，最多 500 字）、可选的链接作品（App 里显示「去听」）和开始 / 结束时间，可以撤下、重新发布。显示在 App 首页最上面，每台设备看过收起后同一条不再出现（改了内容也不会再弹出）；同时有几条时 App 先显示最新的一条。
+- **Featured**: pick a title, add a blurb (optional, up to 60 characters) and optional start / end times, and order them with ↑↓. They show in the featured carousel at the top of Home in the app. A title that's deleted or hidden stops showing automatically.
+- **Announcements**: a heading, body (optional, up to 500 characters), an optional link to a title in your library (the app shows "Listen") and start / end times. You can withdraw and republish them. They show at the very top of Home in the app. Once a device has seen and dismissed one, it doesn't appear again on that device (not even if the content changes). When several are active, the app shows the newest one first.
 
-App 每次同步时通过 `GET /api/v1/home` 整份拉取（协议 1.1，见 `spec/openapi.yaml`）。
+The app fetches all of it on each sync via `GET /api/v1/home` (protocol 1.1, see `spec/openapi.yaml`).
 
-## 访问模式
+## Access modes
 
-在后台「设置」中切换：
+Switch in Settings in the admin console:
 
-- **邀请**（默认）：邀请码可多次使用，可限制次数和有效期。扫码即加入，不用逐个确认设备。
-- **私密**：每个邀请码只能用一次。
-- **公开**：不需要邀请，知道地址就能浏览和播放（只读）。管理接口始终需要登录。
+- **Invite only** (default): invite codes can be used multiple times, with an optional usage limit and expiry. Scanning the code joins right away, without approving each device.
+- **Private**: each invite code can be used only once.
+- **Public**: no invite needed; anyone who knows the address can browse and play (read-only). The admin API always requires signing in.
 
-已加入的设备可以在后台随时移除，移除后令牌立即失效。
+Joined devices can be removed in the admin console at any time; their tokens stop working immediately.
 
-## 一个服务端多个地址
+## One server, several addresses
 
-在后台「设置」里填对外地址（外网）和局域网地址（可以点建议里的网卡地址、`主机名.local`）。邀请二维码会带上全部地址，`/api/v1/server/info` 也会返回它们：App 在家时自动用局域网地址（快、不走流量），离家后换成外网地址，回家再换回来；换地址前会先验证对方确实是这台服务器（不发送令牌）。协议见 `spec/openapi.yaml`「多个地址」。
+In Settings in the admin console, fill in the public address (internet) and local network addresses (you can click the suggested network interface addresses or `hostname.local`). Invite QR codes include all addresses, and `/api/v1/server/info` returns them too. At home the app automatically uses the local address (fast, no mobile data); away from home it switches to the public address, and switches back when you return. Before switching, it verifies that the other address really is this server (without sending the token). For the protocol, see "Multiple addresses" in `spec/openapi.yaml`.
 
-用 Docker 的 bridge 网络时，后台看到的网卡地址是容器内的，请填 NAS 自己的局域网 IP。
+With Docker's bridge network, the interface addresses the admin console sees are inside the container; enter the NAS's own local IP instead.
 
-## 从外网访问
+## Access from the internet
 
-iOS 要求 HTTPS（局域网地址除外）。可选方案：
+iOS requires HTTPS (except for local network addresses). Options:
 
-- **Tailscale**：最省事，手机和服务器装上即可，不需要暴露端口。
-- **Caddy 反向代理**：`audio.example.com { reverse_proxy localhost:8080 }`，自动申请证书。
-- **Cloudflare Tunnel**：没有公网 IP 时可用。注意上传大文件受 Cloudflare 单请求大小限制。
+- **Tailscale**: the easiest. Install it on your phone and the server; no ports need to be exposed.
+- **Caddy reverse proxy**: `audio.example.com { reverse_proxy localhost:8080 }`, with certificates obtained automatically.
+- **Cloudflare Tunnel**: works without a public IP. Note that large uploads are subject to Cloudflare's per-request size limit.
 
-用反向代理（Caddy、Nginx、群晖「反向代理服务器」、Cloudflare Tunnel）时设置 `TINGVIA_TRUST_PROXY=1`。不设置的话，所有请求在服务端看来都来自代理：登录、加入的限流对所有人共用一个额度；代理本身在局域网里时，外网来的请求也都像是来自局域网，未登录的请求也能拿到局域网地址。
+When using a reverse proxy (Caddy, Nginx, Synology's Reverse Proxy, Cloudflare Tunnel), set `TINGVIA_TRUST_PROXY=1`. Otherwise every request looks to the server like it comes from the proxy: sign-in and join rate limits share one quota for everyone, and if the proxy itself is on the local network, requests from the internet also look local, so even unauthenticated requests get the local addresses.
 
-不用反向代理、直接把 Docker 端口映射到外网时也要注意：Docker 的 IPv4 端口映射通常保留真实来源地址，但经 IPv6、rootless Docker、Docker Desktop 转发进来的请求，来源地址会变成 Docker 网关（`172.17.0.1` 之类），效果同上。这种情况下改用 host 网络，或在前面加一层反向代理并设置 `TINGVIA_TRUST_PROXY=1`。
+If you skip the reverse proxy and map the Docker port straight to the internet, be careful too: Docker's IPv4 port mapping usually keeps the real source address, but requests forwarded through IPv6, rootless Docker or Docker Desktop appear to come from the Docker gateway (something like `172.17.0.1`), with the same effect as above. In that case, use host networking, or put a reverse proxy in front and set `TINGVIA_TRUST_PROXY=1`.
 
-不登录时，`/api/v1/server/info` 只返回外网地址；带有效令牌、或者请求本来就来自局域网时，才返回局域网地址。
+Without signing in, `/api/v1/server/info` returns only the public address. Local addresses are returned only with a valid token or when the request already comes from the local network.
 
-管理后台登录按 IP 每 15 分钟限 10 次；外网来的登录请求另有一个全部 IP 共用的上限（每 15 分钟 100 次）。外网被刷满时，局域网里仍然可以登录。
+Admin sign-in is limited to 10 attempts per IP per 15 minutes. Sign-in requests from the internet also share a global cap across all IPs (100 per 15 minutes). If the internet quota is used up, you can still sign in from the local network.
 
-## 升级与备份
+## Upgrades and backups
 
-- 升级：换新镜像 / 新二进制后重启即可，数据库迁移在启动时自动执行。有新迁移时会先把旧库完整备份成 `tingvia.db.before-<迁移名>`（和数据库在同一目录），升级出问题可以停掉服务、换回旧版本、用这个文件替换 `tingvia.db`。
-- 备份：需要备份的只有数据目录（`TINGVIA_DATA_DIR`）。媒体库作品的文件在你自己的媒体目录里，Tingvia 不改动它们；上传的文件在数据目录的 `media/` 下。服务运行中备份数据库请用 `sqlite3 tingvia.db ".backup 备份.db"`，不要直接复制正在写的文件。
-- 进度、书架只存在 App 里（可用 iCloud 同步），服务端不保存，重装服务端不会丢进度：只要媒体目录不变，扫描出的作品 id 也不变。
+- Upgrading: swap in the new image / binary and restart; database migrations run automatically at startup. When there's a new migration, the old database is first backed up in full as `tingvia.db.before-<migration name>` (in the same folder as the database). If an upgrade goes wrong, stop the server, go back to the old version and replace `tingvia.db` with that file.
+- Backups: the only thing to back up is the data directory (`TINGVIA_DATA_DIR`). Files for library titles stay in your own media folders, which Tingvia never changes; uploaded files are under `media/` in the data directory. To back up the database while the server is running, use `sqlite3 tingvia.db ".backup backup.db"` rather than copying a file that's being written.
+- Progress and Saved live only in the app (they can sync via iCloud); the server doesn't store them, so reinstalling the server doesn't lose progress. As long as the media folders stay the same, the scanned title IDs stay the same too.
 
-## 安全
+## Security
 
-报告漏洞见仓库根目录的 `SECURITY.md`。服务端已经做的防护：令牌只存哈希；管理员密码用 argon2；登录、加入限流（429 带 `Retry-After`）；JSON 请求体限 256 KB；资源和封面解析符号链接后必须仍在媒体库或数据目录里；管理后台带 CSP、禁止被嵌入；写操作要求 `X-Tingvia-Admin` 头并配合 `SameSite=Strict` Cookie 防 CSRF。
+To report a vulnerability, see [`SECURITY.md`](../SECURITY.md) at the repository root. Protections already in place: tokens are stored only as hashes; the admin password uses argon2; sign-in and join are rate limited (429 with `Retry-After`); JSON request bodies are limited to 256 KB; files and covers must still be inside a library or the data directory after resolving symlinks; the admin console sends a CSP and can't be embedded by other sites (the fnOS native app sets `TINGVIA_NAS=fnos`, which allows embedding only by the fnOS desktop ports on the same hostname, see `TINGVIA_NAS_DESKTOP_PORTS`); write operations require the `X-Tingvia-Admin` header together with a `SameSite=Strict` cookie to prevent CSRF.
 
-## 开发
+## Development
 
 ```bash
-bun test            # 单元、接口、协议一致性（test/protocol.test.ts 按 spec/openapi.yaml 校验真实响应）、升级测试
+bun test            # unit, API, protocol conformance (test/protocol.test.ts checks real responses against spec/openapi.yaml), and upgrade tests
 bun run typecheck
-bun run db:generate # 修改 src/db/schema.ts 后生成迁移
+bun run db:generate # generate a migration after changing src/db/schema.ts
 ```
 
-客户端协议见 [`../spec/openapi.yaml`](../spec/openapi.yaml)。管理接口（`/admin/api/*`）只供自带的管理后台使用，不属于对外协议：Cookie 会话鉴权，写操作需要 `X-Tingvia-Admin: 1` 请求头。上传资源用 `PUT /admin/api/episodes/{id}/assets?fileName=...`，请求体就是文件原始字节，流式写盘。
+The client protocol is in [`../spec/openapi.yaml`](../spec/openapi.yaml). The admin API (`/admin/api/*`) is only for the bundled admin console and isn't part of the public protocol: it uses cookie session auth, and write operations need the `X-Tingvia-Admin: 1` request header. To upload a file, use `PUT /admin/api/episodes/{id}/assets?fileName=...` with the raw file bytes as the request body; it's streamed to disk.
 
-接口报错是 `{ "error": { "code", "message" } }`：`code` 固定不变，给程序判断；`message` 按请求头 `Accept-Language` 返回，`zh` 开头用中文，其他（包括没带）用英文。媒体库的状态说明、监听错误也一样。词条在 `src/i18n.ts`（中文原文为键、英文为值，`{name}` 插值，键和参数都有类型检查）；新增给人看的文字要两种语言都写，术语沿用 `admin/src/i18n/en.ts` 里已有的译法（作品 → title，集 → episode，媒体库 → library）。日志、注释不用翻译。
+API errors look like `{ "error": { "code", "message" } }`: `code` never changes and is meant for programs; `message` follows the `Accept-Language` request header, Chinese if it starts with `zh`, English otherwise (including when it's missing). Library status messages and watch errors work the same way. Strings live in `src/i18n.ts` (the Chinese source text is the key and the English text is the value, with `{name}` interpolation; keys and parameters are type-checked). Any new user-facing text needs both languages, using the terms already established in `admin/src/i18n/en.ts` (作品 → title, 集 → episode, 媒体库 → library). Logs and comments don't need translating.

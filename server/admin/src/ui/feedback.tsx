@@ -54,8 +54,8 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
         </div>
         <AlertDialog.Root open={pending != null} onOpenChange={(open) => !open && close(false)}>
           <AlertDialog.Portal>
-            <AlertDialog.Overlay className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px]" />
-            <AlertDialog.Content className="fixed top-1/2 left-1/2 z-50 flex w-[min(440px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-[20px] border border-line bg-surface p-6 shadow-pop">
+            <AlertDialog.Overlay className="motion-overlay fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px]" />
+            <AlertDialog.Content className="motion-dialog fixed top-1/2 left-1/2 z-50 flex w-[min(440px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-[20px] border border-line bg-surface p-6 shadow-pop">
               <AlertDialog.Title className="text-[17px] font-semibold">{pending?.title}</AlertDialog.Title>
               <AlertDialog.Description asChild>
                 <div className="text-sm leading-relaxed text-muted">{pending?.body}</div>
@@ -100,10 +100,10 @@ export function Modal({
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>
-        <RDialog.Overlay className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px]" />
+        <RDialog.Overlay className="motion-overlay fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px]" />
         <RDialog.Content
           className={cx(
-            "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-32px)] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-y-auto rounded-[20px] border border-line bg-surface p-6 shadow-pop",
+            "motion-dialog fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-32px)] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-y-auto rounded-[20px] border border-line bg-surface p-6 shadow-pop",
             wide ? "w-[min(720px,calc(100vw-32px))]" : "w-[min(520px,calc(100vw-32px))]",
           )}
         >

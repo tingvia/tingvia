@@ -17,7 +17,8 @@ const MODES: { value: AccessMode; title: Key; desc: Key }[] = [
 ];
 
 type Draft = { name: string; publicUrl: string; lanUrls: string; accessMode: AccessMode; devicePairing: boolean };
-const draftOf = (s: Settings): Draft => ({ name: s.name, publicUrl: s.publicUrl, lanUrls: s.lanUrls.join("\n"), accessMode: s.accessMode, devicePairing: s.devicePairing });
+// 对外地址填保存过的值：没设置过时 publicUrl 是请求的地址，填进表单再保存就会被固化成设置
+const draftOf = (s: Settings): Draft => ({ name: s.name, publicUrl: s.publicUrlSaved, lanUrls: s.lanUrls.join("\n"), accessMode: s.accessMode, devicePairing: s.devicePairing });
 const lines = (v: string) => v.split("\n").map((l) => l.trim()).filter(Boolean);
 
 export function SettingsPage() {
@@ -61,7 +62,7 @@ function SettingsForm({ settings: s }: { settings: Settings }) {
     const body: Record<string, unknown> = { name: draft.name, accessMode: draft.accessMode };
     // 没动过就不发：没设置过时服务端按访问模式取默认（私密模式默认不允许配对）
     if (draft.devicePairing !== s.devicePairing) body.devicePairing = draft.devicePairing;
-    if (!s.publicUrlLocked) body.publicUrl = draft.publicUrl;
+    if (!s.publicUrlLocked && draft.publicUrl !== s.publicUrlSaved) body.publicUrl = draft.publicUrl;
     if (!s.lanUrlsLocked) body.lanUrls = lines(draft.lanUrls);
     const next = await act(() => api<Settings>("/settings", { method: "PATCH", body }), { ok: t("已保存"), invalidate: [keys.invites] });
     if (next) {
@@ -99,7 +100,7 @@ function SettingsForm({ settings: s }: { settings: Settings }) {
             </div>
           ) : (
             <Field label={t("对外地址（离家时 App 用它，也用来生成二维码）")}>
-              <Input name="publicUrl" value={draft.publicUrl} onChange={(e) => set("publicUrl", e.target.value)} placeholder="https://audio.example.com" className="font-mono text-sm" />
+              <Input name="publicUrl" value={draft.publicUrl} onChange={(e) => set("publicUrl", e.target.value)} placeholder={s.publicUrlDefault || "https://audio.example.com"} className="font-mono text-sm" />
             </Field>
           )}
           {s.lanUrlsLocked ? (
@@ -174,7 +175,7 @@ function SettingsForm({ settings: s }: { settings: Settings }) {
           <div className="flex items-center gap-4 rounded-2xl border border-line bg-surface px-5 py-[18px]">
             <span className="flex flex-1 flex-col gap-0.5">
               <span className="font-semibold">{t("允许已加入的设备给新设备配对")}</span>
-              <span className="text-[13px] text-muted">{t("比如在 iPhone 上给客厅的 Apple TV 生成 10 分钟有效的加入码，不用回后台发邀请。新设备会单独出现在设备列表里。")}</span>
+              <span className="text-[13px] text-muted">{t("比如在 iPhone 上给客厅的 Apple TV 生成 10 分钟有效的加入码，或扫网页收听登录页上的二维码让浏览器加入，不用回后台发邀请。新设备会单独出现在设备列表里。")}</span>
             </span>
             <Switch checked={draft.devicePairing} onChange={(v) => set("devicePairing", v)} label={t("允许设备配对")} />
           </div>

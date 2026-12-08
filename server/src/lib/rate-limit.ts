@@ -28,6 +28,11 @@ export class RateLimiter {
     return entry ? Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) : 1;
   }
 
+  /** 全部清零（管理员密码被重设后，之前试错的次数不该再拦住新密码） */
+  clear() {
+    this.hits.clear();
+  }
+
   /** 先清过期的；还是满就丢最早进来的，表不会无限增长 */
   private evict(now: number) {
     for (const [k, v] of this.hits) if (v.resetAt <= now) this.hits.delete(k);

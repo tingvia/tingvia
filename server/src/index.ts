@@ -1,32 +1,57 @@
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { loadConfig } from "./config";
-import { createContext, getAccessMode, getServerName } from "./context";
+import { defaultHome, loadConfig } from "./config";
+import { applyPasswordResetFile, createContext, getAccessMode, getServerName } from "./context";
 import { createApp } from "./app";
 
-const config = loadConfig();
-const ctx = await createContext(config);
-const app = createApp(ctx);
+// Windows 上双击 exe 运行（不是 bun 直接跑）：启动后自动打开管理后台；启动失败时窗口先别关，让人看到报错
+const windowsApp = process.platform === "win32" && defaultHome() !== ".";
 
-const server = Bun.serve({
-  port: config.port,
-  // 音视频文件可能很大；JSON 接口另有上限（app.ts）
-  maxRequestBodySize: 64 * 1024 ** 3,
-  idleTimeout: 120,
-  fetch: (req, server) => app.fetch(req, { server }),
-});
+async function start() {
+  const config = loadConfig();
+  const ctx = await createContext(config);
+  const app = createApp(ctx);
+  const server = Bun.serve({
+    port: config.port,
+    // 音视频文件可能很大；JSON 接口另有上限（app.ts）
+    maxRequestBodySize: 64 * 1024 ** 3,
+    idleTimeout: 120,
+    fetch: (req, server) => app.fetch(req, { server }),
+  });
+  return { config, ctx, server };
+}
 
-console.log(`[tingvia] ${getServerName(ctx)} (${ctx.serverId}) 模式=${getAccessMode(ctx)}`);
-console.log(`[tingvia] 监听 ${server.url}  管理后台 ${server.url}admin/`);
+let started: Awaited<ReturnType<typeof start>>;
+try {
+  started = await start();
+} catch (err) {
+  if (!windowsApp) throw err;
+  console.error("[tingvia] Failed to start:", err instanceof Error ? err.message : err);
+  console.error("[tingvia] If the port is in use, set the PORT environment variable to use another one. Press Enter to close this window");
+  for await (const _ of console) break;
+  process.exit(1);
+}
+const { config, ctx, server } = started;
+
+console.log(`[tingvia] ${getServerName(ctx)} (${ctx.serverId}) access=${getAccessMode(ctx)}`);
+console.log(`[tingvia] Listening on ${server.url}  admin ${server.url}admin/`);
+if (windowsApp) {
+  console.log(`[tingvia] Data directory ${config.dataDir}`);
+  console.log("[tingvia] Closing this window stops the server");
+  if (process.env.TINGVIA_OPEN_BROWSER !== "0")
+    Bun.spawn(["cmd", "/c", "start", "", `http://localhost:${server.port}/admin/`], { stdio: ["ignore", "ignore", "ignore"] });
+}
 
 // 启动成功之后，后台任务（扫描、监听）里漏掉的异常只记日志，不让整个服务退出。
 // 不能更早注册：端口被占、数据库升级失败这类启动错误要以非 0 退出，NAS / Docker 才会报错或重启
-process.on("unhandledRejection", (err) => console.error("[tingvia] 未处理的异常", err));
-process.on("uncaughtException", (err) => console.error("[tingvia] 未捕获的异常", err));
+process.on("unhandledRejection", (err) => console.error("[tingvia] Unhandled rejection", err));
+process.on("uncaughtException", (err) => console.error("[tingvia] Uncaught exception", err));
 
 // 启动时增量扫描一次媒体库（后台进行，不挡住服务），之后靠监听 + 定时对账
 void ctx.libraries.scanAll();
-ctx.libraries.start();
+ctx.libraries.start(join(config.dataDir, "pending-libraries"));
+// 忘记密码：NAS 的「应用设置」/ 升级向导把新密码写进数据目录的 reset-admin-password，运行中也能生效
+setInterval(() => void applyPasswordResetFile(ctx.db, config.dataDir), 15_000).unref();
 
 // 上次被强制结束时没写完的上传（admin.ts writeBody 的 *.uploading）：启动时清掉
 void removeStaleUploads(config.mediaDir);
@@ -38,7 +63,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => {
     if (stopping) return;
     stopping = true;
-    console.log(`[tingvia] 收到 ${signal}，正在退出`);
+    console.log(`[tingvia] Received ${signal}, shutting down`);
     ctx.libraries.stop();
     // 正在进行的下载 / 播放连接不等：客户端会断点续传
     // SQLite 是 WAL 模式，已提交的事务不怕直接退出

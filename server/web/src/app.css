@@ -1,0 +1,96 @@
+/* 网页收听：整套沿用后台的「琥珀藏书室」主题（颜色 token、字体、纸纹、书封），只补网页收听自己的样式 */
+@import "../../admin/src/app.css";
+@source "../../admin/src/ui";
+
+/* 正在播放的小竖条 */
+@keyframes eq {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+[class*="animate-[eq"] {
+  transform-origin: bottom;
+}
+
+/* 刘海屏、安卓手势条：底部留出安全区 */
+body {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Markdown 文档：宋体标题、舒展的行距，颜色只用主题 token */
+.md-doc {
+  color: var(--c-ink-2);
+  font-size: 16px;
+  line-height: 1.9;
+}
+.md-doc > * + * { margin-top: 1em; }
+.md-doc h1, .md-doc h2, .md-doc h3, .md-doc h4 {
+  font-family: var(--font-serif);
+  color: var(--c-ink);
+  line-height: 1.35;
+  letter-spacing: 0.03em;
+  margin-top: 1.6em;
+}
+.md-doc h1 { font-size: 1.9em; margin-top: 0; }
+.md-doc h2 { font-size: 1.45em; border-bottom: 1px solid var(--c-line); padding-bottom: 0.3em; }
+.md-doc h3 { font-size: 1.2em; }
+.md-doc a { color: var(--c-amber-text); text-decoration: underline; text-underline-offset: 3px; }
+.md-doc ul { list-style: disc; padding-left: 1.5em; }
+.md-doc ol { list-style: decimal; padding-left: 1.5em; }
+.md-doc li + li { margin-top: 0.25em; }
+.md-doc blockquote { border-left: 3px solid var(--c-gilt); padding-left: 1em; color: var(--c-muted); font-family: var(--font-serif); }
+.md-doc code { font-family: var(--font-mono); font-size: 0.88em; background: var(--c-sunken); border-radius: 4px; padding: 0.1em 0.35em; }
+.md-doc pre { background: var(--c-sunken); border: 1px solid var(--c-line); border-radius: 10px; padding: 1em; overflow-x: auto; line-height: 1.6; }
+.md-doc pre code { background: none; padding: 0; }
+.md-doc hr { border: 0; border-top: 1px solid var(--c-line); margin: 2em 0; }
+.md-doc table { border-collapse: collapse; width: 100%; font-size: 0.92em; }
+.md-doc th, .md-doc td { border: 1px solid var(--c-line); padding: 0.4em 0.7em; text-align: left; }
+.md-doc img { max-width: 100%; border-radius: 8px; }
+
+/* 视频上双击快退快进：半边亮一下再淡出 */
+@keyframes skip-ripple {
+  from { opacity: 0; transform: scale(0.9); }
+  30% { opacity: 1; transform: scale(1); }
+  to { opacity: 0; }
+}
+.skip-ripple {
+  animation: skip-ripple 700ms ease-out both;
+}
+
+/* 视频控件按钮的底（对应 iOS 的 videoChip）：半透明黑。不用毛玻璃——压在纯黑的黑边上会变成一块灰。
+   默认（黑边上）不垫底，只有白色图标；压在画面上时（.vglass-pic）垫一层黑。放在 components 层：bg-black/72 这类工具类能盖过它 */
+@layer components {
+  .vglass {
+    background: transparent;
+  }
+  .vglass-pic {
+    background: rgb(0 0 0 / 0.4);
+  }
+  button.vglass:hover {
+    background: rgb(255 255 255 / 0.14);
+  }
+  button.vglass-pic:hover {
+    background: rgb(0 0 0 / 0.55);
+  }
+  /* 直接压在画面上的白色图标、文字：一圈很淡的阴影 */
+  .vshadow {
+    filter: drop-shadow(0 1px 4px rgb(0 0 0 / 0.5));
+  }
+}
+
+/* 缓冲时播放键外圈转的一段弧；按住解锁时锁外圈走一圈 */
+@keyframes vspin {
+  to { transform: rotate(360deg); }
+}
+.vspin {
+  animation: vspin 0.9s linear infinite;
+}
+.vhold circle {
+  transition: stroke-dashoffset 150ms ease-out;
+}
+.vhold[data-holding] circle {
+  transition: stroke-dashoffset 500ms linear;
+  stroke-dashoffset: 0 !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vspin { animation-duration: 3s; }
+}

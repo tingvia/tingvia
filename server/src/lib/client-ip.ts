@@ -19,6 +19,17 @@ export function clientIp(c: Context, trustProxy = false): string {
   }
 }
 
+/** 反向代理、隧道常加的来源头 */
+const PROXY_HEADERS = ["x-forwarded-for", "x-real-ip", "forwarded", "cf-connecting-ip", "true-client-ip"];
+
+/**
+ * 没开 TRUST_PROXY 却带着代理加的头：多半在反向代理 / Cloudflare 隧道后面，socket 地址是代理的地址，
+ * 所有访客看起来是同一个 IP，也看不出是不是局域网
+ */
+export function behindUntrustedProxy(c: Context, trustProxy = false): boolean {
+  return !trustProxy && PROXY_HEADERS.some((h) => c.req.header(h) != null);
+}
+
 /** IPv4 映射地址（::ffff:192.168.1.5）按 IPv4 算 */
 const unmapV4 = (ip: string) => ip.replace(/^::ffff:(?=\d+\.)/i, "");
 
@@ -27,6 +38,8 @@ const unmapV4 = (ip: string) => ip.replace(/^::ffff:(?=\d+\.)/i, "");
  * 或会改写源地址的 Docker 端口转发后面时，外网请求也会被当成局域网的（README「从外网访问」）
  */
 export function isLanClient(c: Context, trustProxy = false): boolean {
+  // 看不出真实来源时按「不在局域网」算：扫码登录不显示「局域网电脑」，后台登录不免全局限流，不把内网地址告诉外人
+  if (behindUntrustedProxy(c, trustProxy)) return false;
   const ip = unmapV4(clientIp(c, trustProxy));
   if (ip === "unknown") return false;
   return addressScope(`http://${ip.includes(":") ? `[${ip}]` : ip}`) === "lan";

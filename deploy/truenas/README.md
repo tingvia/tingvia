@@ -1,6 +1,8 @@
-# TrueNAS SCALE（24.10 及以后，基于 Docker）
+# TrueNAS SCALE (24.10 and later, Docker-based)
 
-应用 →「发现应用」→ 右上角「自定义应用」→「通过 YAML 安装」，粘贴 [`../docker-compose.yml`](../docker-compose.yml)，把两处路径改成数据集路径：
+**English** · [简体中文](README.zh-CN.md)
+
+Apps → Discover Apps → Custom App (top right) → Install via YAML, paste [`../docker-compose.yml`](../docker-compose.yml), and change the two paths to your dataset paths:
 
 ```yaml
     volumes:
@@ -8,5 +10,5 @@
       - /mnt/tank/media:/media:ro
 ```
 
-- 数据目录的数据集要允许容器用户写入（默认 root 运行）。
-- 进 TrueNAS 官方目录需要向 `truenas/apps` 仓库提 PR（`app.yaml` + `questions.yaml` + 模板），以后再做。
+- The dataset for the data directory must be writable by the container user (it runs as root by default).
+- Getting into the official TrueNAS catalog means opening a PR against the `truenas/apps` repository (`app.yaml` + `questions.yaml` + templates); that's for later.

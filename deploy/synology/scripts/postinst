@@ -4,15 +4,31 @@ VAR_DIR="${SYNOPKG_PKGVAR:-/var/packages/tingvia/var}"
 ENV_FILE="$VAR_DIR/env"
 mkdir -p "$VAR_DIR"
 if [ ! -f "$ENV_FILE" ]; then
-  umask 077
-  {
-    echo "# Tingvia 配置（改完在套件中心停止再启动）。说明见 https://github.com/tingvia/tingvia/blob/main/server/README.md"
-    echo "PORT='${wizard_port:-8080}'"
-    # 媒体目录，分号分隔，如 /volume1/有声书;/volume1/课程。要先在「控制面板 → 共享文件夹 → 权限 → 系统内部用户」给 tingvia 只读权限
-    echo "TINGVIA_LIBRARIES='${wizard_libraries}'"
-    # 只在第一次启动时生效，之后在管理后台修改
-    echo "TINGVIA_ADMIN_PASSWORD='${wizard_admin_password}'"
-    echo "# TINGVIA_PUBLIC_URL='https://audio.example.com'"
-  } >"$ENV_FILE"
+  # 端口只收纯数字（preinst 已查过范围），其他一律用默认值，免得拼进要 . 加载的配置文件里
+  port="${wizard_port:-8080}"
+  case "$port" in '' | *[!0-9]*) port=8080 ;; esac
+  (
+    umask 077
+    {
+      echo "# Tingvia settings (stop and start the package in Package Center after editing). See https://github.com/tingvia/tingvia/blob/main/server/README.md"
+      printf "PORT='%s'\n" "$port"
+      echo "# TINGVIA_PUBLIC_URL='https://audio.example.com'"
+    } >"$ENV_FILE"
+  )
+fi
+# 初始管理员密码不进 env（那里要被 . 加载，密码里的引号、$、反引号会被当成 shell 解释）：原样写进单独的 initial-password，
+# 启动脚本当数据读出来交给服务端，服务端开始监听（已存进数据库）后删掉。已有数据库时沿用原密码，不写
+if [ ! -f "$VAR_DIR/data/tingvia.db" ] && [ -n "${wizard_admin_password:-}" ]; then
+  (umask 077 && printf '%s' "$wizard_admin_password" >"$VAR_DIR/initial-password")
+fi
+# 向导选的共享文件夹（conf/resource 的 data-share 已在启用时给 tingvia 加了只读权限）：记下名字给升级向导做默认值；
+# 和上次不同时留一个 media-share.pending，启动脚本把它的实际路径交给服务端加成媒体库
+if [ -n "${wizard_media_share:-}" ]; then
+  old=""
+  [ -f "$VAR_DIR/media-share" ] && old="$(head -n 1 "$VAR_DIR/media-share")"
+  if [ "$wizard_media_share" != "$old" ]; then
+    printf '%s\n' "$wizard_media_share" >"$VAR_DIR/media-share"
+    printf '%s\n' "$wizard_media_share" >"$VAR_DIR/media-share.pending"
+  fi
 fi
 exit 0

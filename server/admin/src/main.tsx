@@ -15,11 +15,24 @@ import { SettingsPage } from "./pages/Settings";
 import { useLang } from "./i18n";
 import { applyTheme, loadTheme } from "./theme";
 import { FeedbackProvider } from "./ui/feedback";
+import { bookShared, routeMotion } from "./ui/motion";
+import { keys } from "./queries";
+import type { WorkDetail } from "./types";
 
 applyTheme(loadTheme());
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: true, staleTime: 5_000 } },
+});
+
+// 换页动画：进作品详情前先等详情数据（最多 450ms），书封才能飞到位
+const aroundNav = routeMotion({
+  current: () => location.hash.replace(/^#/, "") || "/",
+  prepare: (to) => {
+    const id = /^\/works\/([^/?#]+)$/.exec(to)?.[1];
+    return id ? queryClient.ensureQueryData({ queryKey: keys.work(id), queryFn: () => api<WorkDetail>(`/works/${id}`) }) : undefined;
+  },
+  shared: bookShared,
 });
 
 function App() {
@@ -40,7 +53,7 @@ function App() {
   if (authed === null) return null;
   if (!authed) return <LoginPage onLogin={() => setAuthed(true)} />;
   return (
-    <Router hook={useHashLocation}>
+    <Router hook={useHashLocation} aroundNav={aroundNav}>
       <Layout
         onLogout={async () => {
           await api("/logout", { method: "POST" }).catch(() => {});

@@ -3,10 +3,11 @@ import { api } from "../api";
 import { fmtAgo } from "../format";
 import { langTag, t, type Key } from "../i18n";
 import { keys, useAct, useHiddenWorks, useLibraries } from "../queries";
-import type { DirListing, Library } from "../types";
+import type { DirEntry, DirListing, FsPlaces, Library } from "../types";
 import { Switch } from "../ui/controls";
 import { Modal, useConfirm, useToast } from "../ui/feedback";
-import { IconAlert, IconFolder, IconPlus } from "../ui/icons";
+import { IconAlert, IconFolder, IconLock, IconPlus, IconRefresh } from "../ui/icons";
+import { useFnosHost } from "../fnos";
 import { Badge, Button, Card, cx, Empty, Field, Input, Mono, PageHeader, Progress, Select, type Tone } from "../ui/kit";
 
 // example 也是词条：英文界面显示 Title/、Author/Title/
@@ -48,7 +49,7 @@ export function LibrariesPage() {
 
       {hidden && hidden.length > 0 && (
         <section className="flex flex-col gap-3">
-          <h2 className="text-[17px] font-semibold">
+          <h2 className="ink-title font-serif text-[21px] tracking-[0.04em]">
             {t("隐藏的作品")} <span className="text-sm font-normal text-muted">· {hidden.length}</span>
           </h2>
           <div className="relative overflow-x-auto rounded-2xl border border-line bg-surface">
@@ -93,20 +94,23 @@ function LibraryCard({ lib: l }: { lib: Library }) {
 
   return (
     <Card as="article" className={cx("flex flex-col gap-4 p-6", l.status !== "idle" && !scanning && "border-danger-line")} data-testid="library" data-library-status={l.status}>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <span aria-hidden className="hidden size-12 shrink-0 place-items-center rounded-xl border border-line bg-sunken text-ink-2 sm:grid">
+          <IconFolder size={24} />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="font-serif text-[22px] font-bold" data-testid="library-name">{l.name}</h2>
+            <h2 className="ink-title font-serif text-[24px] leading-tight tracking-[0.04em]" data-testid="library-name">{l.name}</h2>
             <Badge tone={STATUS[l.status][1]} dot data-testid="library-status">{t(STATUS[l.status][0])}</Badge>
             {!l.enabled && <Badge>{t("已停用")}</Badge>}
           </div>
-          <Mono className="text-muted">{l.path}</Mono>
+          <Mono className="block truncate text-muted">{l.path}</Mono>
         </div>
         <div className="flex gap-2">
-          <Button size="sm" variant="dark" disabled={scanning || !l.enabled} onClick={() => scan()} data-testid="scan">
+          <Button size="sm" variant="primary" className="px-4" disabled={scanning || !l.enabled} onClick={() => scan()} data-testid="scan">
             {t("立即扫描")}
           </Button>
-          <Button size="sm" aria-expanded={editing} onClick={() => setEditing(!editing)} data-testid="edit-library">
+          <Button size="sm" className="px-4" aria-expanded={editing} onClick={() => setEditing(!editing)} data-testid="edit-library">
             {t("设置")}
           </Button>
         </div>
@@ -152,7 +156,7 @@ function LibraryCard({ lib: l }: { lib: Library }) {
       )}
       {l.status === "idle" && l.statusMessage && <p className="text-sm text-muted">{l.statusMessage}</p>}
 
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-3" data-testid="library-stats">
+      <div className="grid grid-cols-2 gap-y-3 rounded-xl border border-line-soft bg-sunken/70 py-3 sm:grid-cols-4 sm:divide-x sm:divide-line" data-testid="library-stats">
         <Stat label={t("作品")} value={l.works} big />
         <Stat label={t("文件")} value={l.files} big />
         <Stat label={t("文件夹怎么分")} value={DEPTHS[l.depth - 1] ? t(DEPTHS[l.depth - 1]!.example) : t("{n} 层", { n: l.depth })} />
@@ -192,9 +196,9 @@ function LibraryCard({ lib: l }: { lib: Library }) {
 
 function Stat({ label, value, big, tone, title }: { label: string; value: string | number; big?: boolean; tone?: "ok" | "bad"; title?: string }) {
   return (
-    <div className="flex flex-col rounded-xl bg-sunken px-3.5 py-3" title={title}>
+    <div className="flex flex-col justify-center px-5" title={title}>
       <span className="text-xs text-muted">{label}</span>
-      <span className={cx("font-semibold", big ? "text-[22px]" : "mt-1 text-[15px]", tone === "ok" && "text-ok", tone === "bad" && "text-danger")}>
+      <span className={cx("font-semibold", big ? "text-[22px] leading-tight tabular-nums" : "mt-1 text-[15px]", tone === "ok" && "text-ok", tone === "bad" && "text-danger")}>
         {typeof value === "number" ? value.toLocaleString(langTag()) : value}
       </span>
     </div>
@@ -208,6 +212,7 @@ const Chip = ({ on, children }: { on?: boolean; children: React.ReactNode }) => 
 function LibrarySettings({ lib: l, onDone, rescan }: { lib: Library; onDone: () => void; rescan: () => void }) {
   const act = useAct();
   const confirm = useConfirm();
+  const [path, setPath] = useState(l.path);
   const [name, setName] = useState(l.name);
   const [depth, setDepth] = useState(l.depth);
   const [enabled, setEnabled] = useState(l.enabled);
@@ -217,10 +222,11 @@ function LibrarySettings({ lib: l, onDone, rescan }: { lib: Library; onDone: () 
       data-testid="library-settings"
       onSubmit={async (e) => {
         e.preventDefault();
-        const ok = await act(() => api(`/libraries/${l.id}`, { method: "PATCH", body: { name, depth, enabled } }), { ok: t("已保存"), invalidate: [keys.libraries, keys.works] });
+        const ok = await act(() => api(`/libraries/${l.id}`, { method: "PATCH", body: { ...(!l.fromEnv && { path }), name, depth, enabled } }), { ok: t("已保存"), invalidate: [keys.libraries, keys.works] });
         if (ok) onDone();
       }}
     >
+      {!l.fromEnv && <LibraryPathPicker path={path} onChange={setPath} />}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label={t("名称")}>
           <Input name="name" value={name} onChange={(e) => setName(e.target.value)} required />
@@ -281,21 +287,10 @@ function AddLibraryDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
   const [depth, setDepth] = useState(1);
-  const [listing, setListing] = useState<DirListing | null>(null);
-  const browse = async (p: string) => {
-    try {
-      const r = await api<DirListing>(`/fs?path=${encodeURIComponent(p || "/")}`);
-      setListing(r);
-      setPath(r.path);
-    } catch (err) {
-      toast.error(err);
-    }
-  };
   const reset = () => {
     setPath("");
     setName("");
     setDepth(1);
-    setListing(null);
   };
 
   return (
@@ -321,40 +316,29 @@ function AddLibraryDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
           }
         }}
       >
-        <Field label={t("目录")}>
-          <div className="flex gap-2">
-            <Input name="path" value={path} onChange={(e) => setPath(e.target.value)} required placeholder={t("/volume1/有声书")} className="flex-1 font-mono text-sm" />
-            <Button onClick={() => browse(path)} data-testid="browse">
-              {t("浏览…")}
-            </Button>
-          </div>
-        </Field>
-        {listing && (
-          <div className="flex flex-col overflow-hidden rounded-xl border border-line bg-sunken" data-testid="picker">
-            <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5 font-mono text-[13px] text-ink-2">
-              <IconFolder size={14} />
-              {listing.path}
-            </div>
-            <ul className="flex max-h-64 flex-col overflow-y-auto p-1.5 text-sm">
-              {listing.parent && (
-                <li>
-                  <button type="button" onClick={() => browse(listing.parent!)} className="flex min-h-10 w-full items-center rounded-lg px-2.5 text-muted hover:bg-surface">
-                    ↑ {t("上一级")}
-                  </button>
-                </li>
-              )}
-              {listing.dirs.map((d) => (
-                <li key={d.path}>
-                  <button type="button" data-dir={d.path} onClick={() => browse(d.path)} className="flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-surface">
-                    <IconFolder size={14} className="text-faint" />
-                    {d.name}
-                  </button>
-                </li>
-              ))}
-              {listing.dirs.length === 0 && <li className="px-2.5 py-2 text-muted">{t("没有子目录")}</li>}
-            </ul>
-          </div>
-        )}
+        <LibraryPathPicker
+          path={path}
+          onChange={setPath}
+          onAuthorized={async (paths) => {
+            // 飞牛的选择框里授权的目录直接加成媒体库（和在「应用设置」里授权一样），层级先按默认，之后可在设置里改
+            // 全部失败时是 400，act 显示服务端给的原因；部分失败时在这里单独提示失败的那几个
+            const r = await act(
+              () => api<{ added: Library[]; errors: { path: string; message: string }[]; existing: string[] }>("/libraries/import", { method: "POST", body: { paths } }),
+              { invalidate: [keys.libraries] },
+            );
+            if (!r) return;
+            if (r.errors.length) toast.error(new Error(r.errors.map((e) => e.message).join("\n")));
+            if (r.added.length) {
+              toast(t("已添加，正在扫描"));
+              onOpenChange(false);
+              reset();
+            } else if (!r.errors.length && r.existing.length) {
+              toast(t("选的文件夹已经是媒体库了"));
+              onOpenChange(false);
+              reset();
+            }
+          }}
+        />
         <Field label={t("名称（留空用文件夹名）")}>
           <Input name="name" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
@@ -384,3 +368,201 @@ function AddLibraryDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
     </Modal>
   );
 }
+
+/**
+ * onAuthorized：飞牛桌面里用系统选择框授权了目录之后调用（添加对话框直接加成媒体库）；
+ * 不传时（修改已有媒体库的目录）把选中的第一个目录填进路径
+ */
+function LibraryPathPicker({ path, onChange, onAuthorized }: { path: string; onChange: (path: string) => void; onAuthorized?: (paths: string[]) => void }) {
+  const toast = useToast();
+  const [listing, setListing] = useState<DirListing | null>(null);
+  // NAS 套件里先列共享文件夹；places 为 null 时（Docker、普通电脑）从根目录浏览
+  const [places, setPlaces] = useState<FsPlaces | null>(null);
+  const [locked, setLocked] = useState<DirEntry | null>(null);
+  const browse = async (p: string, select = true) => {
+    try {
+      const r = await api<DirListing>(`/fs?path=${encodeURIComponent(p || "/")}`);
+      setListing(r);
+      setLocked(null);
+      if (select) onChange(r.path);
+    } catch (err) {
+      toast.error(err);
+    }
+  };
+  const showPlaces = async (keepLocked = false) => {
+    try {
+      const r = await api<FsPlaces>("/fs/places");
+      setPlaces(r);
+      // 不在 NAS 套件里：已经填了路径就从那里开始，否则从根目录
+      if (!r.places) return browse(path.trim() || "/", false);
+      setListing(null);
+      // 授权后点「刷新」：已经能读的就收起说明
+      setLocked((cur) => (keepLocked && cur && r.places!.some((d) => d.path === cur.path && !d.readable) ? cur : null));
+    } catch (err) {
+      toast.error(err);
+    }
+  };
+  const open = (d: DirEntry) => (d.readable ? browse(d.path) : setLocked(d));
+  const nas = places?.nas ?? null;
+  const fnos = useFnosHost(nas);
+  const pickFromFnos = async () => {
+    try {
+      const r = await fnos!.pickSharedFile({ title: t("选择给 Tingvia 读取的文件夹"), okText: t("授权"), sidebarGroup: ["myFiles", "otherShare", "team", "external", "favorites"] });
+      // code -1：取消；1：不是管理员（「仅管理员可进行此操作」）
+      if (!r || r.code === -1) return;
+      if (r.code !== 0) throw new Error(r.msg || t("飞牛没有完成授权"));
+      if (!r.data?.length) return;
+      void showPlaces();
+      if (onAuthorized) onAuthorized(r.data);
+      else onChange(r.data[0]!);
+    } catch (err) {
+      toast.error(err);
+    }
+  };
+  const atPlaces = places?.places && !listing;
+  const rows: DirEntry[] = atPlaces ? places!.places! : (listing?.dirs ?? []);
+  const shown = atPlaces || listing;
+  return (
+    <>
+      <Field label={t("目录")}>
+        <div className="flex gap-2">
+          <Input name="path" value={path} onChange={(e) => onChange(e.target.value)} required placeholder={t("/volume1/有声书")} className="flex-1 font-mono text-sm" />
+          <Button onClick={() => showPlaces()} data-testid="browse">
+            {t("浏览…")}
+          </Button>
+        </div>
+      </Field>
+      {shown && (
+        <div className="flex flex-col overflow-hidden rounded-xl border border-line bg-sunken" data-testid="picker">
+          <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5 text-[13px] text-ink-2">
+            <IconFolder size={14} />
+            {atPlaces ? (
+              <span className="font-medium">{nas === "fnos" ? t("已授权的文件夹") : t("共享文件夹")}</span>
+            ) : (
+              /* Windows 的最上一层是盘符列表，没有路径 */
+              <span className="min-w-0 truncate font-mono">{listing!.path || t("此电脑")}</span>
+            )}
+            {atPlaces && (
+              <div className="ml-auto flex gap-2">
+                {fnos && (
+                  <Button size="sm" variant="primary" icon={<IconPlus size={14} />} onClick={pickFromFnos} data-testid="fnos-pick">
+                    {t("选择文件夹授权…")}
+                  </Button>
+                )}
+                <Button size="sm" icon={<IconRefresh size={14} />} onClick={() => showPlaces(true)} data-testid="refresh-places">
+                  {t("刷新")}
+                </Button>
+              </div>
+            )}
+          </div>
+          <ul className="flex max-h-64 flex-col overflow-y-auto p-1.5 text-sm">
+            {!atPlaces && places?.places && (
+              <li>
+                <button type="button" onClick={() => showPlaces()} className="flex min-h-10 w-full items-center rounded-lg px-2.5 text-muted hover:bg-surface">
+                  ↑ {nas === "fnos" ? t("全部已授权的文件夹") : t("全部共享文件夹")}
+                </button>
+              </li>
+            )}
+            {!atPlaces && !places?.places && listing!.parent && (
+              <li>
+                <button type="button" onClick={() => browse(listing!.parent!)} className="flex min-h-10 w-full items-center rounded-lg px-2.5 text-muted hover:bg-surface">
+                  ↑ {t("上一级")}
+                </button>
+              </li>
+            )}
+            {rows.map((d) => (
+              <li key={d.path}>
+                <button
+                  type="button"
+                  data-dir={d.path}
+                  data-readable={d.readable ? "1" : "0"}
+                  onClick={() => open(d)}
+                  className={cx("flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-surface", !d.readable && "text-muted", locked?.path === d.path && "bg-surface")}
+                >
+                  {d.readable ? <IconFolder size={14} className="shrink-0 text-faint" /> : <IconLock size={14} className="shrink-0 text-faint" />}
+                  <span className={cx("truncate", atPlaces ? "max-w-[45%] shrink-0" : "min-w-0")}>{d.name}</span>
+                  {/* 路径太长时从左边截，留下最后几级 */}
+                  {atPlaces && (
+                    <span className="min-w-0 flex-1 truncate text-left font-mono text-xs text-faint [direction:rtl]">
+                      <bdi>{d.path}</bdi>
+                    </span>
+                  )}
+                  {!d.readable && (
+                    <Badge tone="soon" className="ml-auto shrink-0">
+                      {t("未授权")}
+                    </Badge>
+                  )}
+                </button>
+              </li>
+            ))}
+            {rows.length === 0 && <li className="px-2.5 py-2 text-muted">{atPlaces ? (nas === "fnos" ? t("还没有给 Tingvia 授权文件夹") : t("没有找到共享文件夹")) : t("没有子目录")}</li>}
+          </ul>
+          {locked ? (
+            <GrantSteps nas={nas} dir={locked} onPick={fnos ? pickFromFnos : undefined} onRefresh={() => (atPlaces ? showPlaces(true) : listing && browse(listing.path, false))} />
+          ) : (
+            atPlaces && <GrantSteps nas={nas} dir={null} onPick={fnos ? pickFromFnos : undefined} onRefresh={() => showPlaces()} />
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * 没授权的文件夹怎么授权。服务以套件自己的系统用户运行，没法替用户授权。
+ * dir 为 null：列表底部的「找不到想要的文件夹？」，飞牛不列没授权的文件夹，只能在这里说明
+ */
+function GrantSteps({ nas, dir, onRefresh, onPick }: { nas: FsPlaces["nas"]; dir: DirEntry | null; onRefresh: () => void; onPick?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const steps: string[] =
+    nas === "synology"
+      ? [
+          dir
+            ? t("打开 DSM「控制面板 → 共享文件夹」，选中「{name}」，点「编辑」", { name: shareName(dir.path) })
+            : t("打开 DSM「控制面板 → 共享文件夹」，选中放媒体的共享文件夹，点「编辑」"),
+          t("切到「权限」，左上角下拉选「系统内部用户」"),
+          t("找到 tingvia，勾选「只读」，保存"),
+        ]
+      : nas === "fnos"
+        ? [t("打开飞牛「应用中心」，在已安装的应用里找到 Tingvia，进入「应用设置」"), t("在「授权目录」里添加放媒体的文件夹，权限选「只读」，保存")]
+        : [t("Tingvia 服务没有权限读取这个文件夹，请在系统里给运行服务的用户加上读取权限")];
+  if (!dir && !open) {
+    return (
+      <div className="border-t border-line px-3.5 py-2.5 text-[13px]">
+        <button type="button" onClick={() => setOpen(true)} className="text-muted underline-offset-2 hover:text-ink hover:underline" data-testid="grant-help">
+          {t("找不到想要的文件夹？")}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2 border-t border-line px-3.5 py-3 text-[13px]" data-testid="grant-steps">
+      <p className="flex items-center gap-1.5 font-medium text-ink">
+        <IconLock size={14} />
+        {dir ? t("Tingvia 还不能读「{name}」", { name: dir.name }) : t("先给 Tingvia 授权要读的文件夹")}
+      </p>
+      <ol className="list-decimal pl-5 text-ink-2">
+        {steps.map((s) => (
+          <li key={s}>{s}</li>
+        ))}
+      </ol>
+      <p className="text-muted">
+        {nas === "fnos" ? t("Tingvia 只读扫描，不会修改你的文件。授权后会自动加成媒体库，也可以点「刷新」后在这里选。") : t("Tingvia 只读扫描，不会修改你的文件。授权后点「刷新」。")}
+      </p>
+      {nas === "fnos" && !onPick && <p className="text-muted">{t("在飞牛桌面里打开 Tingvia（不是单独的浏览器标签页），可以直接弹出飞牛的文件夹选择框授权（需要 fnOS 1.2.0401 以上）。")}</p>}
+      <div className="flex gap-2">
+        {onPick && (
+          <Button size="sm" variant="primary" icon={<IconPlus size={14} />} onClick={onPick}>
+            {t("选择文件夹授权…")}
+          </Button>
+        )}
+        <Button size="sm" icon={<IconRefresh size={14} />} onClick={onRefresh}>
+          {t("刷新")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** /volume1/有声书/子目录 → 有声书（群晖在共享文件夹这一层授权） */
+const shareName = (path: string) => path.split("/").filter(Boolean)[1] ?? path;

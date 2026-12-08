@@ -1,0 +1,9 @@
+#!/bin/bash
+set -eu
+umask 077
+
+# 将密码作为数据读取，避免 shell 解释安装向导中的特殊字符。
+if [[ ! -f "$TRIM_PKGVAR/data/tingvia.db" && -n ${wizard_admin_password:-} ]]; then
+  printf '%s' "$wizard_admin_password" > "$TRIM_PKGVAR/initial-password"
+fi
+printf '%s\n' "${wizard_port:-8080}" > "$TRIM_PKGVAR/port"

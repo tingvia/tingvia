@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f5f2ec" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0c0f" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Tingvia">
+  <!-- PWA 的 manifest、图标链接打包后由 admin/build.ts 加进来（文件在 public/，地址固定，打包器解析不了） -->
+  <!-- 标题和 lang 由 src/i18n 按浏览器语言改写 -->
+  <title>Tingvia</title>
+  <link rel="stylesheet" href="./src/app.css">
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="./src/main.tsx"></script>
+</body>
+</html>

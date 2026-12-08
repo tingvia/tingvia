@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useLocation } from "wouter";
-import { api, upload } from "../api";
+import { api, upload, coverSrc } from "../api";
 import { fmtDur, fmtSize, fmtTotal, KIND_LABEL, MEDIA_LABEL, ROLE_LABEL, swap } from "../format";
 import { t, type Key } from "../i18n";
 import { keys, useAct, useLibraries, useWork } from "../queries";
@@ -153,8 +153,8 @@ function MetaSection({ work }: { work: WorkDetail }) {
       )}
 
       <Card className="flex flex-wrap gap-8 p-5 sm:p-7">
-        <div className="flex w-[200px] shrink-0 flex-col gap-3">
-          <Cover work={work} size="lg" className="w-[200px]" />
+        <div data-cover-hero className="flex w-[200px] shrink-0 flex-col gap-3">
+          <Cover work={work} src={coverSrc(work)} size="lg" shape="book" className="w-[200px]" />
           <Button size="sm" onClick={() => coverInput.current?.click()}>
             {t("更换封面")}
           </Button>
@@ -187,7 +187,7 @@ function MetaSection({ work }: { work: WorkDetail }) {
               name="title"
               value={draft.title}
               onChange={(e) => set("title", e.target.value)}
-              className="w-full min-w-0 rounded-md bg-transparent font-serif text-[30px] leading-tight font-bold text-ink outline-none focus-visible:ring-2 focus-visible:ring-amber/40"
+              className="ink-title w-full min-w-0 rounded-md bg-transparent font-serif text-[32px] leading-tight tracking-[0.04em] text-ink outline-none focus-visible:ring-2 focus-visible:ring-amber/40"
             />
             <input
               aria-label={t("副标题")}
@@ -379,7 +379,7 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
     <Card className="overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line-soft px-6 py-5">
         <div className="flex items-baseline gap-2.5">
-          <h2 className="font-serif text-[22px] font-bold">{t("集|标题")}</h2>
+          <h2 className="ink-title font-serif text-[22px] tracking-[0.04em]">{t("集|标题")}</h2>
           <span className="text-sm text-muted">
             {t("{n} 集", { n: work.episodes.length })}
             {total > 0 && " · " + t("共 {duration}", { duration: fmtTotal(total) })}

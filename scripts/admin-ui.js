@@ -198,6 +198,11 @@ const exe = findBrowser();
     await page.fill("[data-testid=settings-form] input[name=name]", "浏览器测试服");
     await page.click("[data-testid=save-settings]");
     await page.waitForSelector("[data-testid=server-name]:has-text('浏览器测试服')");
+    // 只改了名称：没设置过的对外地址不能被固化成这次打开后台用的地址
+    const saved = await page.evaluate(() => fetch("/admin/api/settings", { headers: { "x-tingvia-admin": "1" } }).then((r) => r.json()));
+    if (saved.publicUrlSaved !== "") throw new Error(`对外地址被存成了 ${saved.publicUrlSaved}`);
+    const placeholder = await page.getAttribute("[data-testid=settings-form] input[name=publicUrl]", "placeholder");
+    if (placeholder !== new URL(base).origin) throw new Error(`对外地址的占位文字是 ${placeholder}`);
   });
   await step("设置对外地址和局域网地址，二维码带上两个地址", async () => {
     await page.fill("[data-testid=settings-form] input[name=publicUrl]", "https://audio.example.com");
@@ -414,7 +419,7 @@ const exe = findBrowser();
   };
   const enPages = [
     ["Titles", "Titles", "[data-testid=work-tile]"],
-    ["Home page", "Home page", "[data-testid=featured-item]"],
+    ["App Home", "App Home", "[data-testid=featured-item]"],
     ["Libraries", "Libraries", "[data-testid=library]"],
     ["Devices", "Devices & invites", "[data-testid=invite-form]"],
     ["Settings", "Settings", "[data-testid=settings-form]"],
@@ -443,7 +448,7 @@ const exe = findBrowser();
       await expectEnglish(name);
       await shot(`14-en-${name.toLowerCase()}`);
     }
-    await enNav("Home page").click();
+    await enNav("App Home").click();
     await page.getByRole("link", { name: /^Announcements/ }).click(); // 首页运营的公告页
     await page.waitForSelector("[data-testid=notice-item]");
     await expectEnglish("Announcements");

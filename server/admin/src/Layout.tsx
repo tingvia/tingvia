@@ -5,9 +5,9 @@ import { Link, useLocation } from "wouter";
 import { t } from "./i18n";
 import { keys, useLibraries, useServerInfo, useSettings, useWorks } from "./queries";
 import { Art, hasArt } from "./ui/Art";
-import { Seal } from "./ui/Cover";
 import { IconBooks, IconDevices, IconFolder, IconLogout, IconMegaphone, IconSliders } from "./ui/icons";
 import { cx } from "./ui/kit";
+import { Pill } from "./ui/Pill";
 
 const NAV = [
   { href: "/works", label: "作品", icon: IconBooks },
@@ -38,18 +38,19 @@ export function Layout({ children, onLogout }: { children: ReactNode; onLogout: 
 
   return (
     <div className="flex min-h-screen flex-col bg-bg md:flex-row">
-      <aside className="bg-linen flex shrink-0 flex-col gap-3 border-b border-line px-3 pt-4 pb-2 md:sticky md:top-0 md:h-screen md:w-[232px] md:gap-7 md:border-r md:border-b-0 md:border-r-gilt/45 md:px-4 md:py-7">
-        <div className="flex items-center gap-3 px-2.5">
-          <Seal className="size-9 text-xl" />
-          <div className="flex min-w-0 flex-col leading-tight">
-            <span className="font-display text-[22px] leading-none font-semibold tracking-wide">Tingvia</span>
-            <span className="truncate text-xs text-muted" data-testid="server-name">
-              {settings?.name ?? " "}
-              {info?.version && <span> · {info.version}</span>}
-            </span>
-          </div>
+      <aside style={{ viewTransitionName: "site-chrome" }} className="bg-linen flex shrink-0 flex-col gap-3 border-b border-line px-3 pt-4 pb-2 md:sticky md:top-0 md:h-screen md:w-[248px] md:gap-6 md:border-r md:border-b-0 md:border-r-gilt/45 md:px-4 md:py-7">
+        {/* 书名页式的品牌：大号 Tingvia 字样、服务器名，下面一道烫金细线；手机上缩成一行 */}
+        <div className="flex items-baseline gap-3 px-2.5 md:flex-col md:items-center md:gap-1.5 md:px-0 md:pt-1">
+          <span className="font-display text-[24px] leading-none font-semibold tracking-[0.04em] md:text-[34px]">Tingvia</span>
+          <span className="min-w-0 truncate font-serif text-xs tracking-[0.18em] text-ink-2 md:max-w-full md:text-[13px]" data-testid="server-name">
+            {settings?.name ?? " "}
+          </span>
+          {info?.version && <span className="hidden text-[11px] tracking-[0.12em] text-faint md:block">{info.version}</span>}
         </div>
-        <nav aria-label={t("主导航")} className="-mx-1 flex gap-0.5 overflow-x-auto px-1 md:mx-0 md:flex-col md:overflow-visible md:px-0">
+        <div aria-hidden className="mx-6 -mt-2 hidden border-t border-gilt/40 md:block" />
+        <nav aria-label={t("主导航")} className="relative -mx-1 flex gap-0.5 overflow-x-auto px-1 md:mx-0 md:flex-col md:overflow-visible md:px-0">
+          {/* 描金选中底：切换页面时滑到新的一项 */}
+          <Pill className="rounded-[10px] border border-gilt/45 bg-amber-soft shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]" />
           {NAV.map(({ href, label, icon: Icon }) => {
             const active = location === href || location.startsWith(`${href}/`);
             return (
@@ -58,8 +59,8 @@ export function Layout({ children, onLogout }: { children: ReactNode; onLogout: 
                 href={href}
                 aria-current={active ? "page" : undefined}
                 className={cx(
-                  "flex min-h-11 shrink-0 items-center gap-3 rounded-[10px] px-3 whitespace-nowrap transition",
-                  active ? "bg-amber-soft font-semibold text-amber-text" : "text-ink-2 hover:bg-sunken/60 hover:text-ink",
+                  "relative flex min-h-11 shrink-0 items-center gap-3.5 rounded-[10px] border border-transparent px-3.5 text-[15px] tracking-[0.04em] whitespace-nowrap transition md:min-h-12",
+                  active ? "font-semibold text-amber-text" : "text-ink-2 hover:bg-sunken/60 hover:text-ink",
                 )}
               >
                 <Icon />
@@ -72,7 +73,7 @@ export function Layout({ children, onLogout }: { children: ReactNode; onLogout: 
         </nav>
         {hasArt("exlibris") && (
           // 藏书票：图下方留了一条空白，代码在那里写服务器名（像票主的名字）；矮屏幕上让给导航
-          <div aria-hidden className="relative mx-auto mt-auto hidden w-[120px] [@media(min-height:640px)]:md:block">
+          <div aria-hidden className="relative mx-auto mt-auto hidden w-[128px] [@media(min-height:640px)]:md:block">
             <Art name="exlibris" className="h-auto w-full drop-shadow-[0_6px_10px_rgb(26_25_22/0.18)]" />
             <span className="absolute inset-x-3 bottom-[9%] truncate text-center font-serif text-[10px] tracking-[0.2em] text-ink-2/80">
               {settings?.name}

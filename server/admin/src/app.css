@@ -8,8 +8,8 @@
 :root {
   --c-bg: #f5f2ec;
   --c-side: #ede8df;
-  --c-surface: #ffffff;
-  --c-sunken: #faf8f4;
+  --c-surface: #fdfbf7;
+  --c-sunken: #f8f4ed;
   --c-line: #e2dcd1;
   --c-line-soft: #ece7de;
   --c-line-strong: #dcd5c8;
@@ -231,8 +231,8 @@
 
 /* 登录页主视觉：上下、左右各一道渐隐取交集，画框的矩形边缘融进纸面 */
 .login-art {
-  mask-image: linear-gradient(to bottom, transparent 4%, #000 24%, #000 76%, transparent 96%),
-    linear-gradient(to right, transparent 0%, #000 12%, #000 62%, transparent 92%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 8%, #000 92%, transparent 100%),
+    linear-gradient(to right, transparent 0%, #000 5%, #000 100%);
   mask-composite: intersect;
 }
 
@@ -257,6 +257,337 @@
   outline: 1px solid color-mix(in srgb, var(--c-gilt) 70%, transparent);
   outline-offset: -6px;
 }
+/* 四角的小方折角（像精装书的护角压线），叠在 .gilt-frame 上用 */
+.gilt-corners {
+  --k: 14px;
+  background:
+    linear-gradient(var(--c-gilt), var(--c-gilt)) left var(--k) top 0 / 1px var(--k) no-repeat,
+    linear-gradient(var(--c-gilt), var(--c-gilt)) left 0 top var(--k) / var(--k) 1px no-repeat,
+    linear-gradient(var(--c-gilt), var(--c-gilt)) right var(--k) top 0 / 1px var(--k) no-repeat,
+    linear-gradient(var(--c-gilt), var(--c-gilt)) right 0 top var(--k) / var(--k) 1px no-repeat,
+    linear-gradient(var(--c-gilt), var(--c-gilt)) left var(--k) bottom 0 / 1px var(--k) no-repeat,
+    linear-gradient(var(--c-gilt), var(--c-gilt)) left 0 bottom var(--k) / var(--k) 1px no-repeat,
+    linear-gradient(var(--c-gilt), var(--c-gilt)) right var(--k) bottom 0 / 1px var(--k) no-repeat,
+    linear-gradient(var(--c-gilt), var(--c-gilt)) right 0 bottom var(--k) / var(--k) 1px no-repeat;
+}
+
+/* 宋体标题：霞鹜新致宋只有一个偏细的字重，大字号下用同色细描边加一点墨（不是浏览器的伪粗体，笔画不会糊） */
+.ink-title {
+  -webkit-text-stroke: 0.035em currentColor;
+  paint-order: stroke fill;
+}
+
+/* 精装书：左侧书脊的压痕和高光、右下的纸页阴影；书封图和生成的书封都套这一层 */
+.book {
+  border-radius: 2px 5px 5px 2px;
+  box-shadow:
+    0 1px 1px rgb(26 25 22 / 0.12),
+    0 10px 22px -10px rgb(26 25 22 / 0.45),
+    0 22px 40px -24px rgb(26 25 22 / 0.35);
+}
+.book::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    linear-gradient(to right, rgb(0 0 0 / 0.28) 0, rgb(255 255 255 / 0.16) 2.5%, rgb(0 0 0 / 0.14) 4.5%, transparent 9%),
+    linear-gradient(to bottom, rgb(255 255 255 / 0.08), transparent 30%);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.08);
+}
+:root[data-theme="dark"] .book {
+  box-shadow: 0 1px 1px rgb(0 0 0 / 0.5), 0 14px 28px -12px rgb(0 0 0 / 0.9);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .book {
+    box-shadow: 0 1px 1px rgb(0 0 0 / 0.5), 0 14px 28px -12px rgb(0 0 0 / 0.9);
+  }
+}
+
+/* ───────────── 动画（逻辑在 ui/motion.ts、ui/Pill.tsx）─────────────
+ * 曲线：--ease-out 用于进场（快起慢停），--ease-spring 稍微冲过头再回来（按钮松手、滑块落位）。
+ * 页面切换用视图过渡：<html data-motion="forward|back|fade|sheet-up|sheet-down"> 决定这一次的样子 */
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.55, 0, 0.75, 0.2);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+/* 默认：新旧画面交叉淡化，新画面轻微上浮 */
+::view-transition-old(root) {
+  animation: 180ms var(--ease-in) both motion-fade-out;
+}
+::view-transition-new(root) {
+  animation: 360ms var(--ease-out) both motion-rise-in;
+}
+/* 进下一层：旧页面往左退一点并变淡，新页面从右侧推进来；回上一层反过来 */
+:root[data-motion="forward"]::view-transition-old(root) {
+  animation: 260ms var(--ease-in) both motion-out-left;
+}
+:root[data-motion="forward"]::view-transition-new(root) {
+  animation: 420ms var(--ease-out) both motion-in-right;
+}
+:root[data-motion="back"]::view-transition-old(root) {
+  animation: 260ms var(--ease-in) both motion-out-right;
+}
+:root[data-motion="back"]::view-transition-new(root) {
+  animation: 420ms var(--ease-out) both motion-in-left;
+}
+/* 播放页展开、收起时背后的页面不动 */
+:root[data-motion^="sheet"]::view-transition-old(root),
+:root[data-motion^="sheet"]::view-transition-new(root) {
+  animation: none;
+}
+/* 共享元素（书封、播放页）：位置和大小一起过渡 */
+::view-transition-group(*) {
+  animation-duration: 460ms;
+  animation-timing-function: var(--ease-out);
+}
+/* 顶栏、侧栏、迷你播放条不跟着页面滑（各自命名，单独成组，直接换成新画面） */
+::view-transition-group(site-chrome),
+::view-transition-group(mini-bar) {
+  animation-duration: 0s;
+}
+::view-transition-old(site-chrome),
+::view-transition-old(mini-bar) {
+  display: none;
+}
+::view-transition-new(site-chrome),
+::view-transition-new(mini-bar) {
+  animation: none;
+}
+/* 书封：两张图大小不同，不做交叉淡化，直接把新图拉伸过去，看起来是同一本书在移动 */
+::view-transition-old(work-cover),
+::view-transition-old(np-cover) {
+  animation: none;
+  opacity: 0;
+}
+::view-transition-new(work-cover),
+::view-transition-new(np-cover) {
+  animation: none;
+  height: 100%;
+  object-fit: fill;
+}
+::view-transition-group(work-cover),
+::view-transition-group(np-cover) {
+  z-index: 10;
+  animation-duration: 520ms;
+}
+/* 播放页从底部升起、收回去时落下 */
+::view-transition-new(player-sheet) {
+  animation: 520ms var(--ease-out) both motion-sheet-up;
+}
+::view-transition-old(player-sheet) {
+  animation: 340ms var(--ease-in) both motion-sheet-down;
+}
+/* 展开播放页时迷你条淡出；收起时迷你条在播放页落下后浮上来 */
+:root[data-motion^="sheet"]::view-transition-old(mini-bar) {
+  display: block;
+  animation: 160ms ease-out both motion-fade-out;
+}
+:root[data-motion^="sheet"]::view-transition-new(mini-bar) {
+  animation: 360ms var(--ease-out) 120ms both motion-rise-in;
+}
+
+/* 迷你播放条第一次出现：从底部升上来 */
+@keyframes motion-bar-in {
+  from { transform: translateY(100%); }
+}
+.bar-in {
+  animation: 520ms var(--ease-out) both motion-bar-in;
+}
+
+/* 播放进度条：细轨道，已播部分琥珀色（--pct 由组件给），滑块平时小、悬停和拖动时变大 */
+.scrubber {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  height: 24px;
+  cursor: pointer;
+  --track: linear-gradient(to right, var(--c-amber) var(--pct, 0%), var(--c-track) var(--pct, 0%));
+}
+.scrubber::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--track);
+  transition: height 200ms var(--ease-out);
+}
+.scrubber::-moz-range-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--track);
+}
+.scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -4.5px;
+  border-radius: 999px;
+  background: var(--c-amber);
+  border: 2px solid var(--c-surface);
+  box-shadow: 0 2px 6px rgb(26 25 22 / 0.35);
+  transition: scale 260ms var(--ease-spring);
+}
+.scrubber::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--c-amber);
+  border: 2px solid var(--c-surface);
+  box-shadow: 0 2px 6px rgb(26 25 22 / 0.35);
+}
+.scrubber:hover::-webkit-slider-thumb,
+.scrubber:active::-webkit-slider-thumb,
+.scrubber:focus-visible::-webkit-slider-thumb {
+  scale: 1.35;
+}
+.scrubber:focus-visible {
+  outline: none;
+}
+.scrubber:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px rgb(240 166 64 / 0.35);
+}
+
+/* 弹出菜单（倍速、睡眠定时） */
+@keyframes menu-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.96); }
+}
+.menu-in {
+  transform-origin: bottom left;
+  animation: 240ms var(--ease-spring) both menu-in;
+}
+
+@keyframes motion-fade-out {
+  to { opacity: 0; }
+}
+@keyframes motion-rise-in {
+  from { opacity: 0; transform: translateY(10px); }
+}
+@keyframes motion-out-left {
+  to { opacity: 0; transform: translateX(-6%); }
+}
+@keyframes motion-in-right {
+  from { opacity: 0; transform: translateX(8%); }
+}
+@keyframes motion-out-right {
+  to { opacity: 0; transform: translateX(6%); }
+}
+@keyframes motion-in-left {
+  from { opacity: 0; transform: translateX(-8%); }
+}
+@keyframes motion-sheet-up {
+  from { transform: translateY(100%); }
+}
+@keyframes motion-sheet-down {
+  to { transform: translateY(100%); }
+}
+
+/* 进场：列表、卡片第一次出现时从下面浮上来，一组里依次错开（最多错开 12 个） */
+@keyframes motion-enter {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); }
+}
+.enter {
+  animation: 520ms var(--ease-out) both motion-enter;
+}
+.stagger > * {
+  animation: 520ms var(--ease-out) both motion-enter;
+}
+.stagger > :nth-child(2) { animation-delay: 35ms; }
+.stagger > :nth-child(3) { animation-delay: 70ms; }
+.stagger > :nth-child(4) { animation-delay: 105ms; }
+.stagger > :nth-child(5) { animation-delay: 140ms; }
+.stagger > :nth-child(6) { animation-delay: 175ms; }
+.stagger > :nth-child(7) { animation-delay: 210ms; }
+.stagger > :nth-child(8) { animation-delay: 245ms; }
+.stagger > :nth-child(9) { animation-delay: 280ms; }
+.stagger > :nth-child(10) { animation-delay: 315ms; }
+.stagger > :nth-child(11) { animation-delay: 350ms; }
+.stagger > :nth-child(n + 12) { animation-delay: 385ms; }
+
+/* 按下：缩一点，松手弹回来 */
+.press {
+  transition-property: color, background-color, border-color, box-shadow, opacity, filter, scale, translate;
+  transition-duration: 160ms;
+  transition-timing-function: var(--ease-out);
+}
+.press:active:not(:disabled) {
+  scale: 0.95;
+  transition-duration: 90ms;
+}
+.press:not(:active) {
+  transition-timing-function: var(--ease-spring);
+}
+
+/* 书架上的书：鼠标移上去微微抬起、影子拉长 */
+.book-lift {
+  transition: translate 420ms var(--ease-spring), box-shadow 420ms var(--ease-out);
+}
+:is(a, button):hover > .book-lift,
+.group:hover .book-lift {
+  translate: 0 -6px;
+  box-shadow:
+    0 1px 1px rgb(26 25 22 / 0.12),
+    0 18px 30px -12px rgb(26 25 22 / 0.5),
+    0 30px 50px -28px rgb(26 25 22 / 0.4);
+}
+:root[data-theme="dark"] :is(.group:hover .book-lift, :is(a, button):hover > .book-lift) {
+  box-shadow: 0 1px 1px rgb(0 0 0 / 0.5), 0 22px 36px -12px rgb(0 0 0 / 0.95);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) :is(.group:hover .book-lift, :is(a, button):hover > .book-lift) {
+    box-shadow: 0 1px 1px rgb(0 0 0 / 0.5), 0 22px 36px -12px rgb(0 0 0 / 0.95);
+  }
+}
+
+/* 滑动选中底（ui/Pill.tsx） */
+.pill-slide {
+  transition: translate 380ms var(--ease-spring), width 380ms var(--ease-spring), height 380ms var(--ease-spring), opacity 200ms;
+}
+
+/* 两个图标互换（播放 ⇄ 暂停）：叠在同一格里，一个缩小淡出，一个转进来 */
+.swap {
+  display: grid;
+  place-items: center;
+}
+.swap > * {
+  grid-area: 1 / 1;
+  transition: opacity 200ms var(--ease-out), scale 320ms var(--ease-spring), rotate 320ms var(--ease-spring);
+}
+.swap > [data-off] {
+  opacity: 0;
+  scale: 0.4;
+  rotate: -90deg;
+}
+
+/* 加载占位：一道光从左扫到右 */
+.skeleton {
+  background: linear-gradient(100deg, var(--c-chip) 40%, color-mix(in srgb, var(--c-chip) 55%, var(--c-surface)) 50%, var(--c-chip) 60%) 0 0 / 300% 100%;
+  animation: skeleton 1.4s linear infinite;
+}
+@keyframes skeleton {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+
+/* 弹窗（Radix 按 data-state 播放进出场，出场动画放完才卸载） */
+@keyframes overlay-in {
+  from { opacity: 0; }
+}
+@keyframes overlay-out {
+  to { opacity: 0; }
+}
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.96); }
+}
+@keyframes dialog-out {
+  to { opacity: 0; transform: translateY(6px) scale(0.98); }
+}
+.motion-overlay[data-state="open"] { animation: 220ms ease-out both overlay-in; }
+.motion-overlay[data-state="closed"] { animation: 180ms ease-in both overlay-out; }
+.motion-dialog[data-state="open"] { animation: 380ms var(--ease-spring) both dialog-in; }
+.motion-dialog[data-state="closed"] { animation: 160ms var(--ease-in) both dialog-out; }
 
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -286,4 +617,16 @@
     width: 640px;
     box-shadow: none !important;
   }
+}
+
+/* 详情页头后面的书封晕染：往下渐隐 */
+.cover-wash {
+  mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 0.6) 45%, transparent 100%),
+    linear-gradient(to right, transparent 0%, #000 12%, #000 88%, transparent 100%);
+  mask-composite: intersect;
+}
+.warm-wash {
+  background:
+    radial-gradient(60% 90% at 18% 0%, color-mix(in srgb, var(--c-amber) 22%, transparent), transparent 70%),
+    radial-gradient(45% 70% at 85% 10%, color-mix(in srgb, var(--c-gilt) 14%, transparent), transparent 70%);
 }

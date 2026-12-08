@@ -1,0 +1,31 @@
+[
+  {
+    "stepTitle": "Set up Tingvia / 设置 Tingvia",
+    "items": [
+      {
+        "type": "text",
+        "field": "wizard_port",
+        "label": "Port / 服务端口",
+        "initValue": "8080",
+        "rules": [
+          { "required": true, "message": "Enter a port / 请输入服务端口" },
+          { "pattern": "^[1-9][0-9]{3,4}$", "message": "Enter an unused port between 1024 and 65535 / 请输入 1024 到 65535 之间未被占用的端口" }
+        ]
+      },
+      {
+        "type": "password",
+        "field": "wizard_admin_password",
+        "label": "Initial admin password / 初始管理员密码",
+        "rules": [
+          { "required": true, "message": "Enter an initial admin password / 请输入初始管理员密码" },
+          { "min": 8, "message": "At least 8 characters / 密码至少 8 个字符" },
+          { "pattern": "^(?!\\s*(?:[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Cc][Hh][Aa][Nn][Gg][Ee]-?[Mm][Ee]|[Yy][Oo][Uu][Rr]-[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|换成你的密码|换成你自己的密码)\\s*$)", "message": "Placeholder passwords like password or changeme are not allowed. Choose your own. / 不能用示例里的占位密码（如 password、changeme），请换一个自己的密码" }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "After installing, add the folders with your audiobooks and courses under App settings → authorized folders (read-only is enough). Tingvia adds them as libraries and starts scanning. An existing database keeps its admin password; if you forget it, reset it in App settings.\n\n安装后，在飞牛「应用设置 → 授权目录」里添加放有声书、课程的文件夹（选只读即可），Tingvia 会自动把它加成媒体库并开始扫描。已有数据库会沿用原管理员密码；忘记密码可在「应用设置」里重设。"
+      }
+    ]
+  }
+]

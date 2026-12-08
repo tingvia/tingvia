@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { api } from "../api";
 import { fmtAgo, fmtDay } from "../format";
+import { Art } from "../ui/Art";
 import { t, tr, type Key } from "../i18n";
 import { keys, useAct, useDevices, useInvites, useSettings } from "../queries";
 import type { AccessMode, Device, Invite } from "../types";
@@ -55,7 +56,7 @@ export function AccessPage() {
         <Card className="flex flex-wrap items-center gap-6 p-6" data-testid="public-card">
           <img src="/admin/api/public-qr.svg" alt={t("加入这个服务器的二维码")} className="size-[184px] shrink-0 rounded-2xl bg-white p-3" data-testid="public-qr" />
           <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-2">
-            <h2 className="text-[17px] font-semibold">{t("公开模式")}</h2>
+            <h2 className="ink-title font-serif text-[21px] tracking-[0.04em]">{t("公开模式")}</h2>
             <p className="text-sm text-muted">{t("任何人扫这个码或输入地址就能添加这个服务器，不需要邀请码。")}</p>
             <Mono>{settings.publicUrl}</Mono>
           </div>
@@ -68,7 +69,7 @@ export function AccessPage() {
       </div>
 
       <section className="flex flex-col gap-3">
-        <h2 className="text-[17px] font-semibold">
+        <h2 className="ink-title font-serif text-[21px] tracking-[0.04em]">
           {t("已加入的设备")} <span className="text-sm font-normal text-muted">· {active.length}</span>
         </h2>
         {devices.length === 0 ? (
@@ -83,7 +84,7 @@ export function AccessPage() {
       </section>
 
       <section className="flex flex-col gap-3">
-        <h2 className="text-[17px] font-semibold">{t("邀请记录")}</h2>
+        <h2 className="ink-title font-serif text-[21px] tracking-[0.04em]">{t("邀请记录")}</h2>
         {invites.length === 0 ? (
           <p className="text-sm text-muted">{t("还没有邀请。")}</p>
         ) : (
@@ -168,7 +169,7 @@ function InviteForm({ private: isPrivate, onCreated }: { private: boolean; onCre
           }
         }}
       >
-        <h2 className="text-[17px] font-semibold">{t("生成邀请")}</h2>
+        <h2 className="ink-title font-serif text-[21px] tracking-[0.04em]">{t("生成邀请")}</h2>
         <Field label={t("备注")}>
           <Input name="label" value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t("比如：妈妈的 iPad")} />
         </Field>
@@ -194,9 +195,13 @@ function InviteForm({ private: isPrivate, onCreated }: { private: boolean; onCre
 
 function InviteHint() {
   return (
-    <Card as="div" className="flex min-w-0 flex-[1.4_1_420px] flex-col justify-center gap-2 border-dashed p-6 text-sm text-muted">
-      <strong className="text-ink">{t("邀请怎么用")}</strong>
-      <p>{t("生成后这里会显示二维码。家人用手机相机扫一下（装了 App 时会提示「在 Tingvia 中打开」），或在 App 里输入服务器地址和邀请码就能加入。")}</p>
+    <Card as="div" className="flex min-w-0 flex-[1.4_1_420px] flex-col items-center justify-center gap-5 border-dashed p-6 text-center text-sm text-muted">
+      {/* 信封和钥匙：还没生成邀请时，这块空着的地方先放一张小插画 */}
+      <Art name="empty-access" className="h-auto w-[170px] max-w-[50%]" />
+      <div className="flex max-w-md flex-col gap-2">
+        <strong className="ink-title font-serif text-[19px] font-normal tracking-[0.06em] text-ink">{t("邀请怎么用")}</strong>
+        <p>{t("生成后这里会显示二维码。家人用手机相机扫一下就会打开邀请页：装了 App 的直接在 App 里加入，没装的会引导去下载；在电脑上打开还能直接用浏览器收听。")}</p>
+      </div>
     </Card>
   );
 }
@@ -205,7 +210,7 @@ function InviteCard({ invite: i }: { invite: Invite }) {
   const toast = useToast();
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(i.joinUrl);
+      await navigator.clipboard.writeText(i.inviteUrl);
       toast(t("已复制加入链接"));
     } catch {
       // 局域网 http 页面没有剪贴板接口：选中文字让人自己复制
@@ -246,14 +251,14 @@ function InviteCard({ invite: i }: { invite: Invite }) {
           {i.code}
         </span>
         <p className="text-sm text-muted">
-          {t("用手机相机扫码，会提示「在 Tingvia 中打开」；也可以在 App 里输入服务器地址和这个邀请码。")}{" "}
+          {t("用手机相机扫码会打开邀请页：装了 App 的直接加入，没装的会引导去下载。也可以把加入链接发给对方，或在 App 里输入服务器地址和这个邀请码。")}{" "}
           {t("{uses}，{expires}。", {
             uses: i.maxUses != null ? t("可用 {n} 次", { n: i.maxUses }) : t("次数不限"),
             expires: i.expiresAt ? t("{date}到期", { date: fmtDay(i.expiresAt) }) : t("永久有效"),
           })}
         </p>
         <span id={`join-${i.id}`} className="sr-only">
-          {i.joinUrl}
+          {i.inviteUrl}
         </span>
         <div className="mt-1 flex flex-wrap gap-2 print:hidden">
           <Button size="sm" onClick={copy}>

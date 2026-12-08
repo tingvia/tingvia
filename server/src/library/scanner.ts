@@ -1,12 +1,12 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { mkdir, readdir, stat } from "node:fs/promises";
-import { basename as fileName, dirname, join, resolve as resolvePath } from "node:path";
+import { basename as fileName, dirname, isAbsolute, join, resolve as resolvePath, sep } from "node:path";
 import { and, eq, inArray, isNull, lt } from "drizzle-orm";
 import type { DB } from "../db";
 import { assets, episodes, libraries, libraryFiles, works, type Chapter } from "../db/schema";
 import { newId } from "../lib/crypto";
 import { msg, type Msg } from "../i18n";
-import { detectType, readMediaInfo } from "../media/probe";
+import { detectType, readMediaInfo, readVideoCover } from "../media/probe";
 import { applying, deletingExtension, isIgnored, mediaType, parseVolume, plan, splitSeries, type ImportPlan, type MediaMetadata } from "./rules";
 
 /**
@@ -76,13 +76,27 @@ type Unit = Group & {
 type Claim = { id: string; prev: FileRow | null; changed: boolean };
 
 export function libraryNameFor(path: string): string {
-  return path.split("/").filter(Boolean).at(-1) ?? path;
+  // Windows 路径用反斜杠；盘符根目录（D:\）没有文件夹名，就用路径本身
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+}
+
+export function directoryReadError(path: string, error: unknown): Msg {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "ENOENT") return msg("找不到目录 {path}，请核对服务器上的实际路径和存储卷", { path });
+  if (code === "EACCES" || code === "EPERM") return msg("服务无权读取 {path}，请检查共享文件夹和子目录的权限", { path });
+  if (code === "ENOTDIR") return msg("不是目录");
+  return msg("无法读取这个目录");
 }
 
 /** 媒体库路径检查：不能和数据目录互相包含，也不能和其他媒体库互相包含 */
 export function validateLibraryPath(path: string, dataDir: string, others: string[]): Msg | null {
-  const within = (a: string, b: string) => a === b || a.startsWith(b.endsWith("/") ? b : `${b}/`);
-  if (!path.startsWith("/")) return msg("需要绝对路径");
+  // Windows 的路径不分大小写，比较前统一成小写
+  const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+  const within = (a: string, b: string) => {
+    const [x, y] = [fold(a), fold(b)];
+    return x === y || x.startsWith(y.endsWith(sep) ? y : `${y}${sep}`);
+  };
+  if (!isAbsolute(path)) return msg("需要绝对路径");
   // 先去掉 ..、解析符号链接再比较：/srv/../data、指向数据目录的链接都绕不过去
   const canon = (p: string): string => {
     const abs = resolvePath(p);
@@ -152,8 +166,9 @@ export class Scanner {
     const allRows = this.db.select().from(libraryFiles).all();
     const mine = allRows.filter((r) => r.libraryId === lib.id);
     const liveCount = mine.filter((r) => r.missingSince == null).length;
-    if (entries.length === 0 && liveCount > 0) {
-      return finish("offline", msg("目录是空的（可能是磁盘没挂上或权限变了），这次不做改动"));
+    // 整个目录空了多半是磁盘没挂上：先不动，等管理员确认（held 状态，后台有「确认移除」）
+    if (entries.length === 0 && liveCount > 0 && !opts.confirmDeletions) {
+      return finish("held", msg("目录是空的（可能是磁盘没挂上或权限变了），确认后才会删除"));
     }
 
     // ── 2. 认领 id ──
@@ -205,7 +220,11 @@ export class Scanner {
       db.delete(libraryFiles).where(and(eq(libraryFiles.libraryId, lib.id), lt(libraryFiles.missingSince, now - MISSING_RETENTION_MS))).run();
 
       const keep = new Set(units.map((u) => u.workId));
-      for (const u of units) this.writeUnit(db, lib, u, cachedMeta, now);
+      // 集或资源被别的作品认领走的原作品：它自己的 writeUnit 看不出变化（按作品查已经查不到），单独刷新 updatedAt，
+      // 客户端按 updatedAt 增量同步，才会把挪走的集从缓存里去掉
+      const losers = new Set<string>();
+      for (const u of units) this.writeUnit(db, lib, u, cachedMeta, now, losers);
+      for (const id of losers) db.update(works).set({ updatedAt: now }).where(eq(works.id, id)).run();
       // 这个媒体库里不再有文件的作品：连同集和资源软删除
       const gone = db.select({ id: works.id }).from(works).where(and(eq(works.libraryId, lib.id), isNull(works.deletedAt))).all();
       for (const w of gone) if (!keep.has(w.id)) softDeleteWork(db, w.id, now);
@@ -220,12 +239,17 @@ export class Scanner {
     stats.files = present.length;
 
     // ── 5. 元数据 ──
-    const pending = units.filter((u) => this.needsProbe(u, claims, opts.reprobe ?? false).length > 0 || this.coverToExtract(u, claims) != null);
+    const ffmpeg = process.env.TINGVIA_FFMPEG || Bun.which("ffmpeg");
+    const pending = units.filter((u) =>
+      this.needsProbe(u, claims, opts.reprobe ?? false).length > 0 ||
+      this.coverToExtract(u, claims) != null ||
+      (ffmpeg && this.needsVideoCover(u, claims)),
+    );
     let done = 0;
     opts.onProgress?.({ phase: "metadata", done, total: pending.length });
     await runLimited(pending, METADATA_CONCURRENCY, async (u) => {
       if (this.removed(this.db, lib.id)) return;
-      const probed = await this.probeUnit(lib, u, claims, opts.reprobe ?? false);
+      const probed = await this.probeUnit(lib, u, claims, opts.reprobe ?? false, ffmpeg);
       stats.probed += probed;
       opts.onProgress?.({ phase: "metadata", done: ++done, total: pending.length });
     });
@@ -254,11 +278,26 @@ export class Scanner {
     const bySizeMtime = index((r) => `${r.size}|${r.mtimeMs}`);
     const bySizeName = index((r) => `${r.size}|${basename(r.relPath)}`);
     const taken = new Set<string>();
+    // 其他媒体库的根目录读不到或是空的（多半是磁盘没挂上）：它的文件「不在」不代表被移走了，不能认领，
+    // 否则那个媒体库的作品会被删掉，挂回来后文件换了新 id、进度接不上。每个媒体库只看一次
+    const online = new Map<string, boolean>();
+    const rootOnline = (root: string) => {
+      let ok = online.get(root);
+      if (ok === undefined) {
+        try {
+          ok = readdirSync(root).length > 0;
+        } catch {
+          ok = false;
+        }
+        online.set(root, ok);
+      }
+      return ok;
+    };
     const available = (r: FileRow) => {
       if (taken.has(r.id)) return false;
       if (r.libraryId === lib.id) return true;
       const root = roots.get(r.libraryId);
-      return !root || !existsSync(join(root, r.relPath));
+      return !root || (rootOnline(root) && !existsSync(join(root, r.relPath)));
     };
     const pick = (m: Map<string, FileRow[]>, key: string, preferName?: string) => {
       const hits = (m.get(key) ?? []).filter(available);
@@ -361,7 +400,7 @@ export class Scanner {
   // ───────────── 写一部作品 ─────────────
 
   /** 按计划写作品、集、资源；本作品里不再有的集和资源软删除。有变化时刷新作品的 updatedAt */
-  private writeUnit(db: DB, lib: LibraryRow, u: Unit, metaOf: (rel: string) => MediaMetadata | null, now: number): boolean {
+  private writeUnit(db: DB, lib: LibraryRow, u: Unit, metaOf: (rel: string) => MediaMetadata | null, now: number, losers: Set<string>): boolean {
     const metadata: Record<string, MediaMetadata> = {};
     for (const [inner, e] of u.files) {
       const m = metaOf(e.rel);
@@ -374,6 +413,11 @@ export class Scanner {
     let cover: { path: string; mime: string } | null = null;
     if (p.coverPath) cover = { path: join(lib.path, u.files.get(p.coverPath)!.rel), mime: detectType(p.coverPath).mime };
     else if (p.embeddedCover) cover = findCachedCover(this.coverDir, new TextDecoder().decode(p.embeddedCover));
+
+    if (!cover) {
+      const video = this.videoCoverSource(u);
+      if (video && existsSync(video.path)) cover = { path: video.path, mime: "image/jpeg" };
+    }
 
     const existing = db.select().from(works).where(eq(works.id, u.workId)).get();
     const overrides = new Set(existing?.overrides ?? []);
@@ -413,6 +457,7 @@ export class Scanner {
       keepEpisodes.add(id);
       const values = { workId: u.workId, index: i + 1, title: ep.title, libraryKey: ep.key };
       const row = db.select().from(episodes).where(eq(episodes.id, id)).get();
+      if (row && row.workId !== u.workId) losers.add(row.workId);
       if (!row) {
         db.insert(episodes).values({ id, ...values, createdAt: now, updatedAt: now }).run();
         changed = true;
@@ -439,6 +484,10 @@ export class Scanner {
           sortOrder: j,
         };
         const row = db.select().from(assets).where(eq(assets.id, assetId)).get();
+        if (row && row.episodeId !== id) {
+          const from = db.select({ workId: episodes.workId }).from(episodes).where(eq(episodes.id, row.episodeId)).get();
+          if (from && from.workId !== u.workId) losers.add(from.workId);
+        }
         if (!row) {
           db.insert(assets).values({ id: assetId, ...values, createdAt: now, updatedAt: now }).run();
           changed = true;
@@ -497,8 +546,29 @@ export class Scanner {
     return null;
   }
 
+  private videoCoverSource(u: Unit) {
+    if (u.plan.coverPath) return null;
+    const asset = u.plan.episodes.flatMap((e) => e.assets).find((a) => a.mediaType === "video");
+    if (!asset) return null;
+    const entry = u.files.get(asset.path)!;
+    const id = u.assetIds.get(asset.path)!;
+    const path = join(this.coverDir, `${id}-frame-${entry.size}-${entry.mtimeMs}.jpg`);
+    return { entry, path };
+  }
+
+  private needsVideoCover(u: Unit, claims: Map<string, Claim>): boolean {
+    const video = this.videoCoverSource(u);
+    if (!video || existsSync(video.path)) return false;
+    const work = this.db.select({ overrides: works.overrides }).from(works).where(eq(works.id, u.workId)).get();
+    if (work?.overrides?.includes("cover")) return false;
+    return !u.plan.episodes.flatMap((e) => e.assets).some((a) => {
+      const c = claims.get(u.files.get(a.path)!.rel)!;
+      return !c.changed && c.prev?.hasArtwork;
+    });
+  }
+
   /** 读这部作品里需要读的文件，写进缓存，再按新的元数据重写作品。返回读了几个文件 */
-  private async probeUnit(lib: LibraryRow, u: Unit, claims: Map<string, Claim>, reprobe: boolean): Promise<number> {
+  private async probeUnit(lib: LibraryRow, u: Unit, claims: Map<string, Claim>, reprobe: boolean, ffmpeg: string | null): Promise<number> {
     const targets = new Set(this.needsProbe(u, claims, reprobe));
     const cover = this.coverToExtract(u, claims);
     if (cover) targets.add(cover);
@@ -541,12 +611,20 @@ export class Scanner {
         .all()
         .map((r) => [r.relPath, r]),
     );
+    if (ffmpeg && wantCover && this.needsVideoCover(u, claims)) {
+      const video = this.videoCoverSource(u)!;
+      const data = await readVideoCover(ffmpeg, join(lib.path, video.entry.rel), rows.get(video.entry.rel)?.duration ?? null);
+      if (data && !this.removed(this.db, lib.id)) {
+        await mkdir(this.coverDir, { recursive: true });
+        await Bun.write(video.path, data);
+      }
+    }
     const now = Date.now();
     this.db.transaction((tx) => {
       const db = tx as unknown as DB;
       // 读元数据要等文件 IO，期间媒体库可能被删了
       if (this.removed(db, lib.id)) return;
-      this.writeUnit(db, lib, u, (rel) => metadataOf(rows.get(rel) ?? null), now);
+      this.writeUnit(db, lib, u, (rel) => metadataOf(rows.get(rel) ?? null), now, new Set());
     });
     return targets.size;
   }
@@ -650,21 +728,35 @@ function pruneWork(db: DB, workId: string, now: number) {
   else db.update(works).set({ updatedAt: now }).where(eq(works.id, workId)).run();
 }
 
-/** 遍历媒体库：只 readdir + stat。根目录不在、读不了，或有子目录 / 文件读不了，都算离线（这次不做任何改动） */
-async function walk(root: string): Promise<{ entries: Entry[] } | { offline: Msg }> {
+/** 遍历途中被删掉、改名的文件 / 目录（readdir 之后才消失）：当作不存在，不算「读不了」 */
+function vanished(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+/** walk 用到的文件系统调用；测试里换成会在遍历途中删文件的版本 */
+export type WalkFs = { readdir: typeof readdir; stat: typeof stat };
+
+/**
+ * 遍历媒体库：只 readdir + stat。根目录不在、读不了，或有子目录 / 文件读不了（EACCES、EPERM、EIO 等），都算离线（这次不做任何改动）。
+ * 列出来之后才消失的子目录、文件（ENOENT / ENOTDIR：正在整理、改名）跳过就好，下次扫描（监听会触发）再看到新的样子
+ */
+export async function walk(root: string, fs: WalkFs = { readdir, stat }): Promise<{ entries: Entry[] } | { offline: Msg }> {
   try {
-    if (!(await stat(root)).isDirectory()) return { offline: msg("不是目录") };
-  } catch {
-    return { offline: msg("目录不存在或无法访问") };
+    if (!(await fs.stat(root)).isDirectory()) return { offline: msg("不是目录") };
+  } catch (error) {
+    return { offline: directoryReadError(root, error) };
   }
   const entries: Entry[] = [];
   const unreadable: string[] = [];
+  let rootError: Msg | undefined;
   const visit = async (rel: string) => {
     let items;
     try {
-      items = await readdir(rel ? join(root, rel) : root, { withFileTypes: true });
-    } catch {
-      unreadable.push(rel || "/");
+      items = await fs.readdir(rel ? join(root, rel) : root, { withFileTypes: true });
+    } catch (error) {
+      if (!rel) rootError = directoryReadError(root, error);
+      else if (!vanished(error)) unreadable.push(rel);
       return;
     }
     for (const d of items) {
@@ -674,15 +766,16 @@ async function walk(root: string): Promise<{ entries: Entry[] } | { offline: Msg
       if (d.isDirectory()) await visit(childRel);
       else if (d.isFile() && mediaType(d.name) != null) {
         try {
-          const st = await stat(join(root, childRel));
+          const st = await fs.stat(join(root, childRel));
           entries.push({ rel: childRel, size: st.size, mtimeMs: Math.floor(st.mtimeMs), devIno: `${st.dev}:${st.ino}` });
-        } catch {
-          unreadable.push(childRel);
+        } catch (error) {
+          if (!vanished(error)) unreadable.push(childRel);
         }
       }
     }
   };
   await visit("");
+  if (rootError) return { offline: rootError };
   if (unreadable.length > 0) {
     const paths = unreadable.slice(0, 3);
     if (unreadable.length > 3) return { offline: msg("无法读取 {paths} 等 {count} 处（检查权限），这次不做改动", { paths, count: unreadable.length }) };

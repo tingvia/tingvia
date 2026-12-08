@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, max } from "drizzle-orm";
+import { existsSync } from "node:fs";
 import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import QRCode from "qrcode";
@@ -9,16 +10,20 @@ import { deleteSetting, getSetting, setSetting } from "../db";
 import { networkInterfaces, hostname } from "node:os";
 import { ACCESS_MODES, getAccessMode, getAddresses, getDevicePairing, getLanUrls, getPublicUrl, getServerName, type AccessMode, type AppContext } from "../context";
 import { ADMIN_COOKIE, adminAuth } from "../auth";
+import { isHttps } from "../lib/browser";
+import { canRead, nasPlaces } from "../lib/nas";
 import { inviteCode, newId, randomToken, sha256 } from "../lib/crypto";
 import { apiError, rateLimited } from "../lib/errors";
-import { langOf, Msg, msg, renderStored } from "../i18n";
+import { langOf, Msg, msg, renderStored, t } from "../i18n";
 import { fileResponse } from "../lib/range";
 import { RateLimiter } from "../lib/rate-limit";
 import { clientIp, isLanClient, rateKey } from "../lib/client-ip";
 import { jsonBody } from "../lib/body";
 import { servablePath } from "../lib/safe-path";
+import { managedRelative, storedToAbsolute } from "../lib/managed-path";
 import { detectType, probeMedia } from "../media/probe";
 import { isIgnored } from "../library/rules";
+import { directoryReadError } from "../library/scanner";
 import { workDetail, workSummary, episodeCounts } from "../serialize";
 import { homeAdminRoutes } from "./home";
 
@@ -61,6 +66,8 @@ export function adminRoutes(ctx: AppContext) {
   // 按 IP 每 15 分钟 10 次；外网请求再加一个全局上限，换 IP 也只能慢慢试（argon2 校验本身也慢）
   const loginLimiter = new RateLimiter(10, LOGIN_WINDOW_MS);
   const loginGlobal = new RateLimiter(100, LOGIN_WINDOW_MS);
+  // 密码被重设（NAS 应用设置、数据目录里的文件、后台改密码）后清零限流：忘记密码的人之前多半已经把次数试光了
+  let limiterHash = getSetting(ctx.db, "adminPasswordHash");
   const { db } = ctx;
 
   const touchWork = (workId: string, now = Date.now()) =>
@@ -71,10 +78,10 @@ export function adminRoutes(ctx: AppContext) {
     db.select().from(episodes).where(and(eq(episodes.id, id), isNull(episodes.deletedAt))).get();
   const liveAsset = (id: string) => db.select().from(assets).where(and(eq(assets.id, id), isNull(assets.deletedAt))).get();
 
-  /** 只删数据目录 media 下的文件。媒体库作品的文件在只读的媒体目录里，任何情况下都不能删 */
+  /** 只删数据目录 media 下的文件。媒体库作品的文件在只读的媒体目录里，任何情况下都不能删。path 可以是数据库里存的相对路径 */
   const removeManaged = async (path: string | null | undefined) => {
     if (!path) return;
-    const abs = resolve(path);
+    const abs = resolve(storedToAbsolute(ctx.config.mediaDir, path));
     if (abs.startsWith(resolve(ctx.config.mediaDir) + sep)) await rm(abs, { recursive: true, force: true });
   };
   const isLibrary = (workId: string) => db.select({ origin: works.origin }).from(works).where(eq(works.id, workId)).get()?.origin === "library";
@@ -88,26 +95,26 @@ export function adminRoutes(ctx: AppContext) {
     libraryPath: w.libraryPath,
     overrides: w.overrides,
   });
-  /**
-   * TLS 在反向代理上终止时请求本身是 http，信任代理时看 X-Forwarded-Proto。
-   * 不按对外地址判断：管理员在局域网里用 http 打开后台时，带 Secure 的 Cookie 浏览器不会发
-   */
-  const isHttps = (c: Context) =>
-    new URL(c.req.url).protocol === "https:" ||
-    (ctx.config.trustProxy && c.req.header("x-forwarded-proto")?.split(",").at(-1)?.trim() === "https");
   const adminDetail = (w: typeof works.$inferSelect) => ({ ...workDetail(db, w), origin: w.origin, libraryId: w.libraryId, libraryPath: w.libraryPath, overrides: w.overrides });
 
   // ───────────── 会话 ─────────────
 
   app.post("/login", async (c) => {
+    const hash = getSetting(db, "adminPasswordHash");
+    if (hash !== limiterHash) {
+      limiterHash = hash;
+      loginLimiter.clear();
+      loginGlobal.clear();
+    }
     const ipKey = rateKey(clientIp(c, ctx.config.trustProxy));
     if (!loginLimiter.take(ipKey)) return rateLimited(c, loginLimiter.retryAfter(ipKey), msg("尝试过于频繁，请 15 分钟后再试"));
     // 局域网里的请求不占全局额度：外网换着 IP 试密码，最多把外网登录堵住，管理员在家里总能登录
     if (!isLanClient(c, ctx.config.trustProxy) && !loginGlobal.take("all")) {
       return rateLimited(c, loginGlobal.retryAfter("all"), msg("登录尝试过于频繁，请稍后再试"));
     }
-    const { password } = await c.req.json<{ password?: string }>().catch(() => ({ password: undefined }));
-    const hash = getSetting(db, "adminPasswordHash");
+    const body = await jsonBody<{ password?: string }>(c, { password: "string" });
+    if (body instanceof Response) return body;
+    const { password } = body;
     // 登录不限长度：老版本或 TINGVIA_ADMIN_PASSWORD 设的密码可能超过新密码的上限；请求体本身有 256 KB 上限
     if (!password || !hash || !(await Bun.password.verify(password, hash))) {
       return apiError(c, 401, "wrong_password", "密码错误");
@@ -120,7 +127,7 @@ export function adminRoutes(ctx: AppContext) {
       httpOnly: true,
       sameSite: "Strict",
       path: "/admin",
-      secure: isHttps(c),
+      secure: isHttps(c, ctx.config.trustProxy),
       maxAge: SESSION_TTL_MS / 1000,
     });
     return c.json({ ok: true });
@@ -132,6 +139,9 @@ export function adminRoutes(ctx: AppContext) {
     deleteCookie(c, ADMIN_COOKIE, { path: "/admin" });
     return c.json({ ok: true });
   });
+
+  // 登录页的「忘记密码」按系统给出重设方法（飞牛应用设置 / 群晖任务计划 / 数据目录里的文件），不用登录
+  app.get("/login-hint", (c) => c.json({ nas: ctx.config.nas }));
 
   app.use("*", adminAuth(ctx));
 
@@ -147,7 +157,12 @@ export function adminRoutes(ctx: AppContext) {
     name: getServerName(ctx),
     accessMode: getAccessMode(ctx),
     devicePairing: getDevicePairing(ctx),
+    /** 实际在用的对外地址（没设置过时就是这次请求的地址） */
     publicUrl: getPublicUrl(ctx, c.req.url),
+    /** 后台保存的（或环境变量指定的）对外地址，没设置过是空串：表单里填这个，免得把请求地址当成设置存进去 */
+    publicUrlSaved: ctx.config.publicUrl ?? getSetting(db, "publicUrl") ?? "",
+    /** 没设置时用的默认值（这次请求的地址），表单里当 placeholder */
+    publicUrlDefault: new URL(c.req.url).origin,
     publicUrlLocked: ctx.config.publicUrl != null,
     lanUrls: getLanUrls(ctx),
     lanUrlsLocked: ctx.config.lanUrls != null,
@@ -357,7 +372,7 @@ export function adminRoutes(ctx: AppContext) {
   // 客户端封面接口走设备令牌，后台预览需要单独的 Cookie 鉴权入口
   app.get("/works/:id/cover", async (c) => {
     const w = liveWork(c.req.param("id"));
-    const path = w?.coverPath ? await servablePath(ctx, w.coverPath) : null;
+    const path = w?.coverPath ? await servablePath(ctx, storedToAbsolute(ctx.config.mediaDir, w.coverPath)) : null;
     if (!path) return apiError(c, 404, "not_found", "没有封面");
     return fileResponse(c.req.raw, path, { mime: w!.coverMime ?? "image/jpeg" });
   });
@@ -373,9 +388,11 @@ export function adminRoutes(ctx: AppContext) {
     await mkdir(dir, { recursive: true });
     const path = join(dir, `cover${ext}`);
     await writeBody(c, path);
-    if (w.coverPath && w.coverPath !== path) await removeManaged(w.coverPath);
+    if (w.coverPath && storedToAbsolute(ctx.config.mediaDir, w.coverPath) !== path) await removeManaged(w.coverPath);
     const overrides = w.origin === "library" ? [...new Set([...w.overrides, "cover"])] : w.overrides;
-    db.update(works).set({ coverPath: path, coverMime: mime, overrides, updatedAt: Date.now() }).where(eq(works.id, w.id)).run();
+    // 存相对 media 的路径（见 lib/managed-path.ts）
+    const coverPath = managedRelative(ctx.config.mediaDir, path);
+    db.update(works).set({ coverPath, coverMime: mime, overrides, updatedAt: Date.now() }).where(eq(works.id, w.id)).run();
     return c.json(adminDetail(liveWork(w.id)!));
   });
 
@@ -429,7 +446,7 @@ export function adminRoutes(ctx: AppContext) {
     const body = await jsonBody<{ ids?: string[] }>(c, { ids: "array" });
     if (body instanceof Response) return body;
     const { ids } = body;
-    if (!Array.isArray(ids)) return apiError(c, 400, "invalid_request", "需要 ids 数组");
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) return apiError(c, 400, "invalid_request", "需要 ids 数组");
     const now = Date.now();
     db.transaction((tx) => {
       ids.forEach((id, i) =>
@@ -498,7 +515,7 @@ export function adminRoutes(ctx: AppContext) {
         mimeType: mime,
         title: c.req.query("title") || null,
         fileName,
-        filePath: path,
+        filePath: managedRelative(ctx.config.mediaDir, path),
         fileSize: size,
         duration: probe.duration,
         chapters: probe.chapters,
@@ -580,6 +597,7 @@ export function adminRoutes(ctx: AppContext) {
       createdAt: new Date(i.createdAt).toISOString(),
       status,
       joinUrl: joinUrl(ctx, c, i.code),
+      inviteUrl: inviteUrl(ctx, c, i.code),
     };
   };
 
@@ -624,13 +642,13 @@ export function adminRoutes(ctx: AppContext) {
   app.get("/invites/:id/qr.svg", async (c) => {
     const i = db.select().from(invites).where(eq(invites.id, c.req.param("id"))).get();
     if (!i) return apiError(c, 404, "not_found", "邀请不存在");
-    const svg = await QRCode.toString(joinUrl(ctx, c, i.code), { type: "svg", margin: 1, errorCorrectionLevel: "M" });
+    const svg = await QRCode.toString(inviteUrl(ctx, c, i.code), { type: "svg", margin: 1, errorCorrectionLevel: "M" });
     return c.body(svg, 200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" });
   });
 
   /** public 模式下的免邀请二维码 */
   app.get("/public-qr.svg", async (c) => {
-    const svg = await QRCode.toString(joinUrl(ctx, c, null), { type: "svg", margin: 1, errorCorrectionLevel: "M" });
+    const svg = await QRCode.toString(inviteUrl(ctx, c, null), { type: "svg", margin: 1, errorCorrectionLevel: "M" });
     return c.body(svg, 200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" });
   });
 
@@ -670,15 +688,43 @@ export function adminRoutes(ctx: AppContext) {
     return c.json(libraryDto(c, ctx.libraries.get(result.id)!), 201);
   });
 
+  /**
+   * 飞牛：在后台用系统的文件夹选择框（pickSharedFile）授权后，把选中的目录直接加成媒体库并扫描。
+   * 和 pending-libraries 一样，已经是媒体库的跳过；读不到的、和已有媒体库互相包含的报错
+   */
+  app.post("/libraries/import", async (c) => {
+    const body = await c.req.json<{ paths?: unknown }>().catch(() => null);
+    const paths = Array.isArray(body?.paths) ? body.paths.filter((p): p is string => typeof p === "string" && p.trim() !== "") : [];
+    if (!paths.length) return apiError(c, 400, "invalid_request", "缺少目录");
+    const lang = langOf(c);
+    const added = [];
+    const errors: { path: string; message: string }[] = [];
+    /** 已经是媒体库的目录：不算错，后台据此提示「已经是媒体库」 */
+    const existing: string[] = [];
+    for (const path of paths.slice(0, 20)) {
+      const result = ctx.libraries.addAuthorized(path);
+      if (result instanceof Msg) errors.push({ path, message: result.render(lang) });
+      else if (result) {
+        ctx.libraries.scan(result.id).catch(() => {});
+        added.push(libraryDto(c, ctx.libraries.get(result.id)!));
+      } else existing.push(path);
+    }
+    if (!added.length && errors.length) {
+      // 全部失败：error.message 带上每个目录的原因（不然后台只能显示「请求失败（400）」），明细照旧放在 errors 里
+      const message = errors.map((e) => (e.message.includes(e.path) ? e.message : t(lang, "{path}：{reason}", { path: e.path, reason: e.message }))).join("\n");
+      return c.json({ error: { code: "invalid_request", message }, added, errors, existing }, 400);
+    }
+    return c.json({ added, errors, existing }, added.length ? 201 : 200);
+  });
+
   app.patch("/libraries/:id", async (c) => {
     const lib = ctx.libraries.get(c.req.param("id"));
     if (!lib) return apiError(c, 404, "not_found", "媒体库不存在");
-    const body = await jsonBody<{ name?: string; depth?: number; enabled?: boolean }>(c, { name: "string", depth: "number", enabled: "boolean" });
+    const body = await jsonBody<{ path?: string; name?: string; depth?: number; enabled?: boolean }>(c, { path: "string", name: "string", depth: "number", enabled: "boolean" });
     if (body instanceof Response) return body;
     const result = ctx.libraries.update(lib.id, body);
     if (result instanceof Msg) return apiError(c, 400, "invalid_request", result);
-    // 层级变了、重新启用：重新扫描
-    if ((body.depth !== undefined && body.depth !== lib.depth) || (body.enabled && !lib.enabled)) ctx.libraries.scan(lib.id).catch(() => {});
+    if (result.enabled && (result.path !== lib.path || result.depth !== lib.depth || !lib.enabled)) ctx.libraries.scan(lib.id).catch(() => {});
     return c.json(libraryDto(c, result));
   });
 
@@ -688,18 +734,31 @@ export function adminRoutes(ctx: AppContext) {
     return c.body(null, 204);
   });
 
+  /**
+   * 目录选择器的起点。NAS 套件里列出共享文件夹，readable=false 的是还没给 Tingvia 授权的，
+   * 后台据此显示「未授权」和对应系统的授权步骤；不在 NAS 套件里时 places 为 null，从根目录浏览
+   */
+  app.get("/fs/places", async (c) => c.json({ nas: ctx.config.nas, places: await nasPlaces(ctx.config.nas) }));
+
   /** 目录选择器：列出某个目录下的子目录（不列文件，不跟隐藏目录和 NAS 系统目录） */
   app.get("/fs", async (c) => {
-    const path = resolve(c.req.query("path") || "/");
+    const query = c.req.query("path") || "/";
+    // Windows 没有统一的根目录：最上一层列出有哪些盘（C:\、D:\…），盘的上一层回到这里
+    if (process.platform === "win32" && (query === "/" || query === "\\")) {
+      const dirs = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map((l) => `${l}:\\`).filter((d) => existsSync(d)).map((d) => ({ name: d, path: d, readable: true }));
+      return c.json({ path: "", parent: null, dirs });
+    }
+    const path = resolve(query);
     try {
       const items = await readdir(path, { withFileTypes: true });
       const dirs = items
         .filter((d) => d.isDirectory() && !isIgnored(d.name))
-        .map((d) => ({ name: d.name, path: join(path, d.name) }))
+        .map((d) => ({ name: d.name, path: join(path, d.name), readable: canRead(join(path, d.name)) }))
         .sort((a, b) => a.name.localeCompare(b.name, "zh-Hans", { numeric: true }));
-      return c.json({ path, parent: path === "/" ? null : resolve(path, ".."), dirs });
-    } catch {
-      return apiError(c, 400, "invalid_request", "无法读取这个目录");
+      const up = resolve(path, "..");
+      return c.json({ path, parent: up !== path ? up : process.platform === "win32" ? "/" : null, dirs });
+    } catch (error) {
+      return apiError(c, 400, "invalid_request", directoryReadError(path, error));
     }
   });
 
@@ -769,11 +828,27 @@ async function writeBody(c: Context, path: string): Promise<number> {
   }
 }
 
-/** 加入链接：每个地址一个 url 参数，外网在前（老客户端只用第一个） */
-export function joinUrl(ctx: AppContext, c: Context, code: string | null): string {
+/** 加入参数：每个地址一个 url 参数，外网在前（老客户端只用第一个） */
+function joinParams(ctx: AppContext, c: Context, code: string | null) {
+  const addresses = getAddresses(ctx, c.req.url);
   const params = new URLSearchParams();
-  for (const a of getAddresses(ctx, c.req.url)) params.append("url", a.url);
+  for (const a of addresses) params.append("url", a.url);
   params.set("sid", ctx.serverId);
   if (code) params.set("code", code);
-  return `tingvia://join?${params}`;
+  return { base: addresses[0]!.url, params };
+}
+
+/** App 的加入链接：tingvia://join?url=…&sid=…&code=…（只有装了 App 才打得开） */
+export function joinUrl(ctx: AppContext, c: Context, code: string | null): string {
+  return `tingvia://join?${joinParams(ctx, c, code).params}`;
+}
+
+/**
+ * 邀请链接（二维码、复制链接用这个）：服务端自己的网页 <第一个地址>/invite#…，参数和 joinUrl 一样。
+ * 参数放在 # 后面：浏览器不把它发给服务器，邀请码不进服务器、反向代理和 CDN 的访问日志。
+ * 没装 App 的人用相机扫也能打开：iPhone / iPad 上引导打开或下载 App，电脑上可以直接在浏览器里收听（web/src/pages/Invite.tsx）
+ */
+export function inviteUrl(ctx: AppContext, c: Context, code: string | null): string {
+  const { base, params } = joinParams(ctx, c, code);
+  return `${base}/invite#${params}`;
 }

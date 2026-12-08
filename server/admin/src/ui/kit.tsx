@@ -1,5 +1,6 @@
 // 基础组件：按钮、输入框、卡片、徽标、分段选择。样式只用 app.css 里的语义颜色
 import { Art, type ThemedArt } from "./Art";
+import { Pill } from "./Pill";
 import { forwardRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 
 export const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" ");
@@ -21,7 +22,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       type={type}
       className={cx(
-        "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[10px] transition disabled:opacity-50 disabled:cursor-default",
+        "press inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[10px] disabled:opacity-50 disabled:cursor-default",
         size === "md" ? "h-11 px-[18px] text-[15px]" : "h-9 px-3 text-sm",
         VARIANT[variant],
         className,
@@ -45,7 +46,7 @@ export const IconButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTM
       aria-label={label}
       title={label}
       className={cx(
-        "inline-grid size-9 shrink-0 place-items-center rounded-lg transition hover:bg-sunken disabled:opacity-40",
+        "press inline-grid size-9 shrink-0 place-items-center rounded-lg hover:bg-sunken disabled:opacity-40",
         tone === "danger" ? "text-danger" : "text-muted hover:text-ink",
         className,
       )}
@@ -84,7 +85,7 @@ export function Field({ label, hint, children, className }: { label: ReactNode; 
 
 export function Card({ as: Tag = "section", className, children, ...rest }: React.HTMLAttributes<HTMLElement> & { as?: "section" | "div" | "article" }) {
   return (
-    <Tag className={cx("rounded-[20px] border border-line bg-surface", className)} {...rest}>
+    <Tag className={cx("rounded-[14px] border border-line bg-surface shadow-[0_10px_30px_-24px_rgb(26_25_22/0.35)]", className)} {...rest}>
       {children}
     </Tag>
   );
@@ -93,10 +94,16 @@ export function Card({ as: Tag = "section", className, children, ...rest }: Reac
 /** 页头：宋体大标题 + 说明，右边是操作；ornament 是标题右侧一枚很淡的小装饰（藏书室插画），手机上不显示 */
 export function PageHeader({ title, subtitle, actions, ornament }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; ornament?: PageArt }) {
   return (
-    <header className="relative flex flex-wrap items-end justify-between gap-5 border-b border-line pb-5">
-      <div className="flex max-w-2xl min-w-0 flex-col gap-1">
-        <h1 className="font-serif text-[34px] leading-tight tracking-wide">{title}</h1>
-        {subtitle && <p className="text-sm text-muted">{subtitle}</p>}
+    <header className="relative flex flex-wrap items-center justify-between gap-5 border-b border-line pb-5">
+      {/* 宽屏上标题和说明排一行，中间一道竖线（像书的扉页）；窄屏上说明换到标题下面 */}
+      <div className="flex max-w-3xl min-w-0 flex-col gap-1 lg:flex-row lg:items-center lg:gap-5">
+        <h1 className="ink-title shrink-0 font-serif text-[42px] leading-none tracking-[0.06em] whitespace-nowrap">{title}</h1>
+        {subtitle && (
+          <>
+            <span aria-hidden className="hidden h-8 w-px shrink-0 bg-line-strong lg:block" />
+            <p className="text-sm leading-relaxed text-muted lg:max-w-xl">{subtitle}</p>
+          </>
+        )}
       </div>
       {ornament && (
         <div aria-hidden className="pointer-events-none ml-auto hidden h-[60px] w-[140px] shrink opacity-60 lg:block">
@@ -144,7 +151,9 @@ export function Segmented<T extends string>({
   style?: "pills" | "track";
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className={cx("flex flex-wrap gap-1.5", style === "track" && "self-start rounded-xl bg-track p-1 gap-1")}>
+    <div role="radiogroup" aria-label={label} className={cx("relative flex flex-wrap gap-1.5", style === "track" && "self-start rounded-xl bg-track p-1 gap-1")}>
+      {/* 选中底单独一块，切换时滑过去 */}
+      <Pill className={style === "pills" ? "rounded-[10px] border border-amber bg-amber-soft" : "rounded-[10px] bg-surface shadow-sm"} />
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -155,13 +164,13 @@ export function Segmented<T extends string>({
             aria-checked={on}
             onClick={() => onChange(o.value)}
             className={cx(
-              "h-[38px] rounded-[10px] px-4 text-sm transition",
+              "press relative h-[38px] rounded-[10px] px-4 text-sm",
               style === "pills"
                 ? on
-                  ? "border border-amber bg-amber-soft font-semibold text-amber-text"
+                  ? "border border-transparent font-semibold text-amber-text"
                   : "border border-line-strong text-ink hover:bg-sunken"
                 : on
-                  ? "bg-surface font-semibold text-ink shadow-sm"
+                  ? "font-semibold text-ink"
                   : "text-muted hover:text-ink",
             )}
           >

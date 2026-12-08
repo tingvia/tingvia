@@ -96,7 +96,10 @@ export type Library = {
   files: number;
 };
 
-export type DirListing = { path: string; parent: string | null; dirs: { name: string; path: string }[] };
+export type DirEntry = { name: string; path: string; readable: boolean };
+export type DirListing = { path: string; parent: string | null; dirs: DirEntry[] };
+/** 目录选择器的起点：NAS 套件里是共享文件夹列表（含未授权的），其他环境 places 为 null */
+export type FsPlaces = { nas: "synology" | "fnos" | null; places: DirEntry[] | null };
 
 export type Invite = {
   id: string;
@@ -107,7 +110,10 @@ export type Invite = {
   expiresAt: string | null;
   createdAt: string;
   status: "active" | "expired" | "used_up" | "revoked";
+  /** App 的 tingvia://join 链接 */
   joinUrl: string;
+  /** 邀请网页（二维码、复制链接用它）：没装 App 也打得开 */
+  inviteUrl: string;
 };
 
 export type Device = { id: string; name: string; inviteId: string | null; createdAt: string; lastSeenAt: string | null; revokedAt: string | null };
@@ -117,7 +123,12 @@ export type Settings = {
   name: string;
   accessMode: AccessMode;
   devicePairing: boolean;
+  /** 实际在用的对外地址（没设置过时是请求的地址） */
   publicUrl: string;
+  /** 保存过的对外地址，没设置过是空串 */
+  publicUrlSaved: string;
+  /** 没设置时的默认值（请求的地址） */
+  publicUrlDefault: string;
   publicUrlLocked: boolean;
   lanUrls: string[];
   lanUrlsLocked: boolean;

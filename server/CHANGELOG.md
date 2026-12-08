@@ -1,54 +1,128 @@
-# 更新日志
+# Changelog
 
-版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。1.0.0 之前，次版本号（0.x）可能包含需要留意的改动，会在这里写明。
-客户端协议有自己的版本（`protocolVersion`，见 `spec/openapi.yaml`「兼容与版本」），和服务端版本号无关。
+**English** · [简体中文](CHANGELOG.zh-CN.md)
 
-## 0.9.1（测试版更新）
+Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, a minor version bump (0.x) may include changes that need your attention; they are called out here.
+The client protocol has its own version (`protocolVersion`, see "Compatibility and versioning" in `spec/openapi.yaml`), independent of the server version.
 
-协议仍为 1.1（只增加了可选内容，旧客户端不受影响）。
+## 0.10.3 (beta update)
 
-**功能**
-- 管理后台「琥珀藏书室」视觉：标题用霞鹜新致宋（GB2312 子集，改名 Tingvia Song，IPA 许可）和 Cormorant Garamond，页面纸纹、侧栏书布和藏书票，登录页书房插画，各页空状态插画和页头装饰，没有封面的作品用四种书封底，邀请卡带黄铜包角装帧和丝带（打印也是这个样子），手绘线描图标。字体和图片都打包在服务端里，不联网也能显示。
-- 中英双语：管理后台默认跟随浏览器语言，设置里可以固定中文或 English；接口报错的 `message` 按请求头 `Accept-Language` 返回中文或英文（`zh` 开头用中文，其他和没带都用英文），`error.code` 不变。
-- 协议：资源的 `mediaType` 新增 `markdown`；客户端遇到不认识的类型按 `other` 处理。
+Protocol is still 1.2.
 
-**安全**
-- `TINGVIA_ADMIN_PASSWORD` 还是示例里的占位密码时不采用，改用随机密码并在日志里提醒。
-- 私密模式下每个邀请码只能用一次，切到私密之前建的多次邀请码也一样。
-- 忘记管理员密码：`TINGVIA_RESET_ADMIN_PASSWORD=1` 启动时重设，并让所有后台登录失效。
+**Changes**
+- Invite QR codes and copied invite links now open a page on your server (`/invite#…`) instead of a `tingvia://` link, so people who don't have the app yet can scan them too. On iPhone and iPad the page offers "Open in the Tingvia app" and points to the App Store; on a computer it offers to listen in the browser and shows a QR code for opening the invite on a phone. Opening the page no longer uses up the invite; only choosing to listen in the browser does. The invite parameters come after `#`, so the invite code never reaches your server's, proxy's or CDN's access logs. The page only passes on addresses the server itself reports, and the iOS app connects only to the page's own address (other addresses arrive with the first sync), so a link edited to point elsewhere can't use your server's name to send the app to another server. The iOS app accepts both link forms.
+- The web player's sign-in page mentions the app download.
+- Umbrel: Umbrel's sign-in page no longer sits in front of Tingvia, so invited people (who have no Umbrel account) can open the invite page and the web player. The admin console is protected by its own password, as on every other platform. The server now trusts app_proxy's `X-Forwarded-For` (`TINGVIA_TRUST_PROXY`), so sign-in limits apply per visitor.
+- fnOS package: the admin console can now be embedded only by the fnOS desktop ports (5666, 5667, or 80 / 443) on the same hostname, not by any port, so another app on the NAS can't embed it. If you open the fnOS desktop on another port (changed in fnOS or forwarded by your router), enter it under "fnOS desktop port" in App settings.
 
-**稳定性**
-- 大媒体库（几万集）扫描时不再卡住整个服务：找旧作品、旧集改用索引（原来是平方复杂度）。
-- 同一个媒体库的扫描请求合并：网络挂载卡住时，监听和定时不会让扫描队列无限变长；ffprobe 最多等 60 秒；没读到章节时只对可能带章节的容器（m4a / m4b / mp4 / mkv 等）调用 ffprobe。
-- 文件夹里的封面图被同名覆盖后，作品的 `updatedAt` 和 `coverUrl` 跟着变，App 会换成新封面。
-- `TINGVIA_SCAN_INTERVAL` 过大时按约 24 天算（原来会溢出成不停扫描）。
-- 删除超过 65535 集的媒体库、后台列出几万部作品时不再报错（SQLite 参数个数上限）。
-- 后台接口的请求体不是 JSON 或字段类型不对时返回 400，不再是 500。
-- 收到 SIGTERM / SIGINT 时先停止接新请求、停掉监听和定时扫描再退出（`docker stop` 不用等 10 秒被强杀）；启动时清理上次没写完的上传临时文件。
+**Fixes**
+- Media libraries: when an episode moved from one title to another, the title it left could keep its old update time, so apps syncing incrementally kept showing the moved episode under it.
+- Media libraries: while one library's disk was unmounted, another library could claim its files (same name and size), and the first library's titles were deleted; their progress was lost when the disk came back. Files of a library whose folder is unreadable or empty are no longer claimed.
+- Media libraries: a library whose folder became empty stayed "offline" forever, even when the files really were deleted. It now waits for confirmation like other large deletions, and "Confirm removal" removes its titles.
+- Media libraries: deleting or disabling a library during a scan could leave a file watcher running.
+- Malformed fields in join, admin sign-in and episode reorder requests now return 400 instead of 500.
+- fnOS package: after you changed the admin password in the admin console, changing authorized folders in App settings could reset it back to the password entered earlier in the settings wizard, because the wizard still sends its old value. The settings script now hands the value to the server (`wizard-admin-password`), which remembers the last wizard value (argon2-hashed, in the database) and resets only when it changes. To reset again through App settings, enter a password different from the last one entered there. The old `reset-admin-password.applied` file, which held an unsalted SHA-256 of the password, is removed.
+- If `reset-admin-password` couldn't be read and you then fixed its permissions as the log suggested, the reset waited for a server restart. It now takes effect within 15 seconds.
+- Behind a reverse proxy or tunnel without `TINGVIA_TRUST_PROXY`, every request looked like it came from the local network: the app's QR sign-in prompt said "on your local network" for any browser, and `/server/info` listed LAN addresses to anyone. Requests carrying proxy headers are no longer treated as local in that case.
+- QR sign-in: a few addresses could fill the 1,000 pending requests and block QR sign-in for everyone. Each address can now have at most 5 pending requests (not counted per address behind a proxy that isn't trusted, where everyone shares one address).
+- Web player: Markdown links with a tab, newline or control character inside `javascript:` are now blocked like other unsafe links.
 
-## 0.9.0（公开测试版）
+## 0.10.2 (beta update)
 
-第一个公开版本。协议 1.1。
+Protocol is still 1.2.
 
-**功能**
-- 作品 / 集 / 资源模型：一集可以有多个资源（视频主资源 + 纯音频变体共用进度、讲义附件），m4b 内嵌章节。
-- 媒体库：只读扫描 NAS 上已有的目录，文件夹即作品；作品层级 1～3（作者 / 系列 / 作品），自动识别系列和卷号；改名、移动不丢进度；文件监听 + 定时对账；防误删（离线不删、大批删除需确认）。
-- Web 管理后台：作品、集、资源、封面上传，设备、邀请码、媒体库管理；和 App 同一套「墨与琥珀」风格，纸面 / 墨色两种外观（默认跟随系统）；没有封面的作品用竖排书名 + 印章书封；集和推荐可以拖动排序（也能用键盘）；邀请可以复制加入链接、打印卡片；媒体库显示扫描进度和每次扫描的变化；手机宽度可用。
-- 首页运营：后台选作品、写推荐语、设开始 / 结束时间、拖动排序，App 首页顶部显示推荐轮播；服务器公告（标题 + 正文，可链接到一部作品，可设时间、撤下），App 首页最上面显示，每台设备看过收起后不再出现；右边实时预览 App 首页。接口 `GET /api/v1/home`（能力 `home`）。
-- 访问模式：invite（可复用邀请码）/ private（一次性码）/ public（只读免令牌）；已加入的设备可为新设备（如 Apple TV）生成一次性加入码。
-- 一个服务端多个地址（局域网 + 外网），客户端自动择优，换地址前用 HMAC 验证是同一台服务器。
-- 部署：Docker 镜像（amd64 / arm64）、单文件二进制（linux-x64 / linux-arm64 / darwin-arm64）、群晖 SPK、威联通 QPKG 工程，Unraid / TrueNAS / CasaOS / Umbrel / 飞牛模板。
+**Changes**
+- Web player: video controls redesigned to match the iOS app. Inline, only picture-in-picture and full-screen buttons sit on the picture. Full screen has a top bar, transport buttons and one control bar (time, progress, remaining, speed, episodes, next, exit full screen), placed in the letterbox bands when there is room. Touch devices get a screen lock (hold to unlock); press and hold the picture to play at 2× for a moment; pinch to fill the screen.
+- English is now the primary language of the project. The README, CONTRIBUTING, SECURITY, server README, NAS deployment guide and this changelog are in English, each with a Simplified Chinese version (`*.zh-CN.md`). The CLA is now version 1.1, with the English text authoritative; the Chinese translation is for reference only.
+- Server log messages meant for people (the generated admin password, placeholder-password warning, password resets, the listening address, scan summaries, pre-upgrade backups, startup errors in the Windows window) are now in English.
+- The admin console and web player now follow only the browser's first preferred language: Chinese if it starts with `zh`, English otherwise. Previously, Chinese was shown whenever Chinese appeared anywhere in the browser's language list. This matches how the server picks the language from `Accept-Language`.
+- NAS templates and wizards (Unraid, CasaOS, Umbrel, QNAP, Synology, fnOS) show English by default; fnOS wizards, which have no localization support, show English and Chinese together.
+- fnOS package: resetting the admin password in App settings is more reliable. A reset clears the sign-in attempt limit, so earlier wrong guesses no longer block the new password for 15 minutes. Entering the same password as an earlier reset works again once the password has been changed in the admin console (the record of submitted passwords moved to `var/data/reset-admin-password.applied`, and the server deletes it when the password changes). If the settings script runs as root, the files it writes are handed to the app user so the server can read them. If the server can't read `reset-admin-password`, it now logs why instead of silently doing nothing.
+- English UI wording polished across the admin console, web player and server messages. The admin console's "Home page" section is now called "App Home".
 
-**安全**
-- 所有 JSON 接口限制请求体大小，未鉴权接口不能被超大请求撑爆内存。
-- 资源、封面解析符号链接后必须仍在媒体库或数据目录内。
-- 新增 `TINGVIA_TRUST_PROXY`：在反向代理后面时按真实客户端 IP 限流，https 代理下会话 Cookie 带 `Secure`。
-- 外网登录再加全局限流（局域网不占额度，外网被刷满时局域网里仍能登录）；IPv6 按 /64 限流；限流表有上限；429 带 `Retry-After`。
-- 管理后台加 CSP、`X-Frame-Options`；所有响应 `nosniff`、`Referrer-Policy: no-referrer`。
-- `/server/info` 只把局域网地址告诉已加入的设备和局域网内的请求。
-- 数据库升级前自动备份（`tingvia.db.before-<迁移名>`）。
+## 0.10.1 (beta update)
 
-**已知限制**
-- 单管理员，不支持多用户。
-- 群晖 SPK、威联通 QPKG 尚未在真机上安装验证；各应用商店模板尚未提交。
-- 切换到 private 模式不会作废之前发出的可复用邀请码，需要的话在后台「邀请」里手动作废。
+Protocol is still 1.2.
+
+**Features**
+- Resetting a forgotten admin password no longer requires SSH. On fnOS, enter a new password in App Center → Tingvia → App settings. On Synology, enter it in the upgrade wizard, or run a one-line script as root from Task Scheduler. For other deployments, write the new password to a `reset-admin-password` file in the data directory. The server resets the password within 15 seconds (no restart needed), deletes the file, and signs out all admin sessions. "Forgot password?" on the sign-in page shows the steps for your system.
+- The fnOS and Synology install / settings / upgrade wizards reject the placeholder passwords from the examples (password, changeme, change-me, your-password, etc., case-insensitive) with a clear message. Previously the wizard accepted them, and the server then silently switched to a random password or skipped the reset.
+
+**Fixes**
+- Synology package: the initial admin password from the install wizard is no longer spliced into `var/env` (a single quote in the password broke `. env` and the service failed to start; `$` and backticks were interpreted by the shell). It is now written to a separate `var/initial-password`, which the start script passes to the server verbatim and the server deletes once it starts listening. On upgrade, the `TINGVIA_ADMIN_PASSWORD` line is removed from the old `env` (moved into `initial-password` if the server has never started successfully; left alone if `env` contains `TINGVIA_RESET_ADMIN_PASSWORD`). The port field only accepts digits.
+- fnOS package: startup and the App settings callback no longer exit partway when `port` or `reset-password-applied` is an empty file.
+- A file or folder being deleted or renamed during a scan no longer marks the whole library "Offline". Entries that disappear after being listed are skipped and picked up on the next scan; only real read failures (permissions, I/O errors) count as offline.
+- Files and covers uploaded in the admin console are now stored as paths relative to the data directory's `media` folder, so playback and covers keep working after the whole data directory moves (new disk, new mount point, NAS migration). Existing data is converted to relative paths at startup based on the upload directory layout (`<title>/cover.*`, `<title>/<episode>/<file id>.*`), including data directories that have already been moved. After this conversion you can't downgrade to 0.10.0 or earlier (uploaded content would not be found after downgrading).
+- Web player: closing the page right after opening it or switching episodes, before the duration has loaded, no longer saves progress as 0. After the last episode finishes and is marked as finished, closing the page or switching to the background no longer overwrites it as unfinished. A dropped network connection no longer shows "Your browser can't play this format"; it now shows "Can't reach the server" with a retry that resumes from where playback stopped. When the server can't be reached on the title list, on Home or at startup, the reason and a retry are shown instead of an endless spinner, "No titles here yet" or a jump to the join page. Playback stops when the device is removed.
+- Admin settings: if no public address has been set, saving other settings no longer stores the address you currently have the admin console open at as the public address (the settings API adds `publicUrlSaved` and `publicUrlDefault`; the default address is shown as placeholder text).
+- fnOS folder picker: when none of the selected folders can be added, the specific reason for each folder is shown (previously only "Request failed (400)"). If they are all libraries already, you're told so.
+
+## 0.10.0 (beta update)
+
+Protocol bumped to 1.2 (optional additions only; older clients are unaffected).
+
+**Features**
+- Web player: the server ships with a web player at the server address `/` (the admin console is still at `/admin`). Join by entering an invite code or opening a link that includes one. Home (Continue Listening, Announcements, Featured, recently updated), title list (filter by type, search), and title details. Audio and video play directly without transcoding, and switching between audio and video versions continues from the same second. Chapters, speed, skip forward/back, sleep timer, picture-in-picture, in-page full screen, keyboard shortcuts, Media Session. PDF and Markdown reading, with video and handouts side by side on wide screens. Formats the browser can't play show a prompt to play them in the app, plus a download link. Installable as a PWA. English and Chinese, follows light/dark mode. Progress is stored only in the browser (IndexedDB) and is not shared with the app.
+- Animations (admin and web player): going one level deeper pushes the new page in from the right, going back reverses it. Book covers fly from the list into title details, and from the mini player into the player. The player rises from the bottom and can be dragged down to close on phones. The selection highlight slides in navigation and segmented controls. Cards fade in one after another, and covers lift on hover. Buttons spring back when pressed, and the play ⇄ pause icons morph into each other. Dialogs scale in and out. Skeleton screens show while loading. Uses the browser's View Transitions; browsers without support switch pages directly. Everything is turned off when the system's Reduce Motion setting is on.
+- Web player look: the most recent item in Continue Listening is shown as a large card; announcements are gold-foil-framed notes; title and player pages get a wash of the cover's colors; progress bar, speed and sleep timer use themed controls; episode type labels only appear on titles that mix audio and video.
+- Watching video in the web player: tapping a video opens the player with the picture visible, and it goes full screen automatically 2.5 seconds after playback starts (fills the page when the browser doesn't allow full screen; landscape video also locks to landscape on phones). When collapsed, it keeps playing in the mini player, and it doesn't pop up when the next episode starts automatically. Video controls are now custom (no longer the browser's built-in controls): tap to show/hide, auto-hide after 3 seconds while playing, back / play / forward in the middle, and progress bar, speed, next episode, picture-in-picture and full screen at the bottom. Double-tap the left or right half to skip back or forward (repeated taps add up). Drag horizontally anywhere on the picture to scrub; the change accumulates with distance, and the further your finger is from the bottom edge, the finer the control (four levels: fast / medium / slow / fine, with the time, the change and the level shown in the middle of the picture). Swipe down in full screen to exit full screen. F toggles full screen; Esc exits theater mode.
+- QR code sign-in for the web player: the join page shows a QR code. Scan it with an app that has already joined (the system Camera, or "+ → Scan QR Code" in the app), confirm on the phone, and the web page signs in automatically, with no need to copy an invite code. The browser gets its own token, appears separately in the admin console's device list, and can be removed on its own. It shares a switch with device pairing (Settings → "Let joined devices pair new devices"), which is off by default in private mode; in that case only invite codes work. Requires the latest app.
+- Protocol: added `/auth/web-login` (start, poll, and view and confirm from the app); see "Web QR sign-in" in `spec/openapi.yaml`.
+- Protocol: `/auth/join` adds an optional `cookie: true` parameter. The token goes into an HttpOnly cookie and does not appear in the response body, and when no device name is given, one is generated from the browser (e.g. "Browser · Windows Chrome"). Client APIs accept this cookie when there is no `Authorization` header, and `/auth/leave` also deletes the cookie.
+- Easier media folder authorization on NAS: in the Synology install wizard, pick a shared folder from a drop-down list. Tingvia gets read-only access automatically during install, and the folder becomes the first library and starts scanning, with no trip to Control Panel; you can also switch to another folder when upgrading. On fnOS, after you authorize a folder in App settings → authorized folders, Tingvia automatically adds newly authorized folders as libraries, so there's no need to go back to the admin console to add them. From fnOS 1.2.0401 you can also click "Choose folder…" in the Tingvia admin console to open fnOS's own folder picker; the chosen folder is authorized and added as a library (Tingvia now opens in a window on the fnOS desktop).
+- "Browse…" when adding a folder in the admin console: on Synology it lists all shared folders directly, and on fnOS it lists authorized folders, so you no longer have to drill down from the root. Folders that can't be read are marked "No access"; clicking one shows the authorization steps for that system. Click "Refresh" after granting access.
+
+**Security**
+- QR code sign-in: the QR code contains only a request id, and the token is only issued to the page that started the sign-in (retrieved with a secret that exists only in that page). Sign-in requests expire after 5 minutes, with at most 10 per IP per minute. The confirmation screen in the app shows the browser name and whether it's on the local network or the internet, and reminds you to confirm only the computer in front of you.
+- Write requests authenticated by cookie must come from a same-origin page (`Sec-Fetch-Site: same-origin`; older browsers compare `Origin` and `Host`), otherwise `403 csrf`. Join requests with `cookie: true` are checked the same way.
+- Web player pages send a CSP: only same-origin scripts are allowed, and covers and media all load from the same origin.
+
+## 0.9.1 (beta update)
+
+Protocol is still 1.1 (optional additions only; older clients are unaffected).
+
+**Features**
+- "Amber library" look for the admin console: headings use LXGW Neo ZhiSong (GB2312 subset, renamed Tingvia Song, IPA license) and Cormorant Garamond, with paper texture on pages, book cloth and a bookplate in the sidebar, a study illustration on the sign-in page, illustrations for empty states and page header ornaments on each page, four cover designs for titles without a cover, invite cards with brass corner protectors and a ribbon (printed the same way), and hand-drawn line icons. Fonts and images are bundled with the server and display without internet access.
+- English and Chinese: the admin console follows the browser language by default and can be set to Chinese or English in Settings. The `message` in API errors is returned in Chinese or English based on the `Accept-Language` request header (Chinese for values starting with `zh`, English for anything else or when absent); `error.code` is unchanged.
+- Protocol: added `markdown` to the file `mediaType` values; clients treat unknown types as `other`.
+
+**Security**
+- If `TINGVIA_ADMIN_PASSWORD` is still a placeholder password from the examples, it is not used; a random password is generated instead, with a warning in the log.
+- In private mode, each invite code can be used only once, including multi-use invite codes created before switching to private.
+- Forgotten admin password: starting with `TINGVIA_RESET_ADMIN_PASSWORD=1` resets it and signs out all admin sessions.
+
+**Stability**
+- Scanning large libraries (tens of thousands of episodes) no longer stalls the whole server: looking up existing titles and episodes now uses indexes (previously quadratic).
+- Scan requests for the same library are merged, so when a network mount hangs, watch and scheduled scans can't grow the scan queue without limit. ffprobe waits at most 60 seconds. When no chapters were found, ffprobe is only called for containers that may carry chapters (m4a / m4b / mp4 / mkv, etc.).
+- When a cover image in a folder is overwritten by a file with the same name, the title's `updatedAt` and `coverUrl` change with it, and the app switches to the new cover.
+- An overly large `TINGVIA_SCAN_INTERVAL` is capped at about 24 days (it used to overflow into continuous scanning).
+- Deleting a library with more than 65535 episodes, or listing tens of thousands of titles in the admin console, no longer fails (SQLite parameter limit).
+- Admin API requests whose body isn't JSON or has fields of the wrong type now return 400 instead of 500.
+- On SIGTERM / SIGINT, the server stops accepting new requests and stops watching and scheduled scans before exiting (`docker stop` no longer waits 10 seconds and force-kills it). Leftover temporary files from incomplete uploads are cleaned up at startup.
+
+## 0.9.0 (public beta)
+
+First public release. Protocol 1.1.
+
+**Features**
+- Title / episode / file model: an episode can have multiple files (a main video file plus an audio-only variant sharing progress, and handout attachments); embedded chapters in m4b.
+- Libraries: read-only scanning of existing folders on your NAS, where each folder is a title; folder layout of 1 to 3 levels (author / series / title), with series and book numbers detected automatically; renaming or moving doesn't lose progress; file watching plus scheduled reconciliation; protection against accidental deletion (nothing is deleted while offline, large deletions require confirmation).
+- Web admin: titles, episodes, files and cover uploads, plus management of devices, invite codes and libraries. Same "Ink & Amber" style as the app, with paper and ink appearances (follows the system by default). Titles without a cover get a cover with a vertical title and a seal. Episodes and Featured items can be reordered by dragging (keyboard works too). Invites can copy a join link or print a card. Libraries show scan progress and the changes from each scan. Usable at phone width.
+- App Home: in the admin console, pick titles, write a blurb, set start and end times and drag to reorder; the app shows a Featured carousel at the top of Home. Server announcements (title + body, can link to a title, can be scheduled and taken down) show at the very top of Home in the app, and stay hidden on each device once dismissed. A live preview of the app's Home is shown on the right. API `GET /api/v1/home` (capability `home`).
+- Access modes: invite only (reusable invite codes) / private (one-time codes) / public (read-only, no token). Joined devices can generate a one-time pairing code for a new device (such as Apple TV).
+- One server, multiple addresses (local network + internet): clients pick the best one automatically, and verify it's the same server with HMAC before switching addresses.
+- Deployment: Docker image (amd64 / arm64), single-file binaries (linux-x64 / linux-arm64 / darwin-arm64), Synology SPK, QNAP QPKG project, and Unraid / TrueNAS / CasaOS / Umbrel / fnOS templates.
+
+**Security**
+- All JSON APIs limit request body size, so unauthenticated endpoints can't be made to exhaust memory with oversized requests.
+- Files and covers must still be inside a library or the data directory after resolving symlinks.
+- Added `TINGVIA_TRUST_PROXY`: behind a reverse proxy, rate limiting uses the real client IP, and session cookies are marked `Secure` behind an https proxy.
+- Internet sign-ins also have a global rate limit (local network requests don't count toward it, so you can still sign in on the local network when the internet quota is exhausted); IPv6 is rate-limited per /64; the rate-limit table has a size cap; 429 responses include `Retry-After`.
+- The admin console sends CSP and `X-Frame-Options`; all responses send `nosniff` and `Referrer-Policy: no-referrer`.
+- `/server/info` only reveals local network addresses to joined devices and requests from the local network.
+- The database is backed up automatically before migrations (`tingvia.db.before-<migration name>`).
+
+**Known limitations**
+- Single admin; multiple users are not supported.
+- The Synology SPK and QNAP QPKG have not yet been tested by installing on real hardware; the app store templates have not been submitted yet.
+- Switching to private mode doesn't revoke reusable invite codes issued earlier; revoke them manually under Invites in the admin console if needed.

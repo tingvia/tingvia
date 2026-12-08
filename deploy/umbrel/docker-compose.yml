@@ -1,18 +1,21 @@
-# Umbrel：app_proxy 负责鉴权和对外端口；媒体放在 umbrelOS 的 Home 里的 Tingvia 文件夹，只读挂载
+# Umbrel: app_proxy provides the public port (Tingvia has its own admin password); media lives in the Tingvia folder in umbrelOS Home, mounted read-only
 version: "3.7"
 services:
   app_proxy:
     environment:
       APP_HOST: tingvia_server_1
       APP_PORT: 8080
-      # App 直接访问 /api/v1，不经过 Umbrel 的登录页
-      PROXY_AUTH_WHITELIST: "/api/*"
+      # No Umbrel sign-in in front of Tingvia: the app calls /api/v1, and invited people (who have no Umbrel account)
+      # open the invite page /invite and the web player at /. The admin console has its own password, as on every other platform
+      PROXY_AUTH_ADD: "false"
   server:
-    image: ghcr.io/tingvia/tingvia-server:0.9.1
+    image: ghcr.io/tingvia/tingvia-server:0.10.3
     restart: on-failure
     environment:
       TINGVIA_DATA_DIR: /data
       TINGVIA_LIBRARIES: /media
+      # Every request comes through app_proxy: take the client IP from X-Forwarded-For, so sign-in limits are per visitor
+      TINGVIA_TRUST_PROXY: "1"
     volumes:
       - ${APP_DATA_DIR}/data:/data
       - ${UMBREL_ROOT}/home/Tingvia:/media:ro

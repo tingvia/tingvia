@@ -2,96 +2,120 @@
 
 # Tingvia Server
 
-**把 NAS 上的有声书、网课、剧集，变成一个点开就续播的私人书库。**
+**Turn the audiobooks, courses and shows on your NAS into a private library that picks up right where you left off.**
 
-自托管服务端 · 配合 Tingvia App（iPhone / iPad / CarPlay / Apple TV）
+Self-hosted server · works with the Tingvia app (iPhone / iPad / CarPlay / Apple TV)
 
 [![CI](https://github.com/tingvia/tingvia/actions/workflows/ci.yml/badge.svg)](https://github.com/tingvia/tingvia/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-f0a640)](LICENSE)
-[![Protocol: 1.0](https://img.shields.io/badge/protocol-1.0-0b0c0f)](spec/openapi.yaml)
-![Status: beta](https://img.shields.io/badge/status-0.9%20beta-9a5a08)
+[![Protocol: 1.2](https://img.shields.io/badge/protocol-1.2-0b0c0f)](spec/openapi.yaml)
+![Status: beta](https://img.shields.io/badge/status-0.10%20beta-9a5a08)
 
-[快速开始](#快速开始) · [功能](#功能) · [部署](#部署到-nas) · [常见问题](#常见问题) · [English](#english)
+[Quick start](#quick-start) · [Features](#features) · [Deploy](#deploy-to-a-nas) · [FAQ](#faq)
+
+**English** · [简体中文](README.zh-CN.md)
 
 <br>
 
-<img src="docs/images/app-home-dark.jpg" width="250" alt="继续收听">&nbsp;&nbsp;
-<img src="docs/images/app-player-dark.jpg" width="250" alt="播放页">&nbsp;&nbsp;
-<img src="docs/images/app-series-dark.jpg" width="250" alt="系列">
+<img src="docs/images/app-home-dark.jpg" width="250" alt="Home">&nbsp;&nbsp;
+<img src="docs/images/app-player-dark.jpg" width="250" alt="Player">&nbsp;&nbsp;
+<img src="docs/images/app-series-dark.jpg" width="250" alt="Series">
 
 </div>
 
 ---
 
-你的硬盘里大概有这样一些东西：几十部有声书、买过的网课视频、讲义 PDF、孩子听的故事。它们散落在文件夹里，用通用播放器打开，每次都要找上次听到哪一集、哪一分钟。
+Somewhere on your NAS there's probably a pile like this: a few dozen audiobooks, video courses you paid for, PDF handouts, bedtime stories for the kids. It's all scattered across folders, and with a general-purpose player you have to hunt for the episode and the minute you stopped at, every single time.
 
-Tingvia 服务端读取这些文件夹，**不复制、不改动任何文件**，整理成作品、集和系列；Tingvia App 记住每部作品听到哪里，在手机、车上、电视上点开就接着放。
+Tingvia Server reads those folders — **without copying or changing a single file** — and organizes them into titles, episodes and series. The Tingvia app remembers where you are in every title, so whether you're on your phone, in the car or in front of the TV, one tap picks up where you stopped.
 
-## 功能
+## Features
 
-### 书库：文件夹就是作品
+### Library: every folder is a title
 
-- **只读扫描已有目录**。每个文件夹是一部作品，文件按自然顺序排成集（`第2章` 排在 `第10章` 前面）。媒体目录可以只读挂载，Tingvia 不会往里写任何东西。
-- **改名、移动不丢进度**。文件和文件夹改名、挪到别的目录、拿走 30 天内再放回来，App 里的进度、书架、下载照常接上。
-- **系列自动识别**。`作者/系列/1. 第一卷/`、`2. 第二卷/` 自动归成一个系列，按卷排序，听完一卷接着下一卷。
-- **一集多种形式**。同名的 `第1课.mp4` 和 `第1课.m4a` 合并成同一集、共用进度：在家看视频，出门切成纯音频接着听。同名的 PDF / EPUB 作为讲义附件。
-- **防误删**。硬盘没挂上、目录读不了时不做任何改动；一次要删掉大量作品时，先等你在后台确认。
-- 支持 `mp3` `m4a` `m4b` `aac` `flac` `wav` `aiff` `caf`，视频 `mp4` `m4v` `mov`，文档 `pdf` `epub`。m4b 内嵌章节、内嵌封面都能读出来。
+- **Read-only scanning of the folders you already have.** Each folder is a title, and its files become episodes in natural order (`Chapter 2` comes before `Chapter 10`). Media folders can be mounted read-only; Tingvia never writes anything to them.
+- **Rename and move things without losing progress.** Rename files or folders, move them somewhere else, or remove them and put them back within 30 days — your progress, Saved titles and downloads in the app stay intact.
+- **Series are detected automatically.** `Author/Series/1. Book One/`, `2. Book Two/` are grouped into one series and sorted by book number; when you finish one book, the next one is up.
+- **One episode, several formats.** `Lesson 1.mp4` and `Lesson 1.m4a` with the same name become one episode with shared progress: watch the video at home, switch to audio when you head out. A PDF / EPUB with the same name is attached as a handout.
+- **Protection against accidental deletion.** If a drive isn't mounted or a folder can't be read, nothing is changed; if a scan would remove a large number of titles, it waits for you to confirm in the admin console.
+- Supported formats: audio `mp3` `m4a` `m4b` `aac` `flac` `wav` `aiff` `caf`, video `mp4` `m4v` `mov`, and documents `pdf` `epub`. Embedded m4b chapters and embedded cover art are read too.
 
-### 听：在哪儿都能接着放
+### Listening: pick up anywhere
 
-Tingvia App 负责播放（App 单独发布，不在本仓库）：
+Playback happens in the Tingvia app (distributed separately; its source isn't in this repository):
 
-- 每部作品单独记住听到哪一集、哪一秒；首页「继续收听」一点就放。
-- CarPlay、锁屏控制、Siri 和快捷指令（「用 Tingvia 继续收听」）。
-- 离线下载，倍速，睡眠定时（按分钟或本集结束）。
-- PDF / EPUB 阅读器，可以用系统语音朗读。
-- Apple TV 频道模式：给家里老人用，打开就放，遥控器上下键换台。
-- 进度和书架只存在你自己的设备上（可以用 iCloud 在设备之间同步），**服务端不保存任何收听记录**。
+- Each title keeps its own place, down to the episode and the second; tap **Continue Listening** on Home to resume.
+- CarPlay, Lock Screen controls, Siri and Shortcuts ("Continue listening in Tingvia").
+- Offline downloads, playback speed, sleep timer (by minutes or end of episode).
+- PDF / EPUB reader that can read aloud with system voices.
+- Apple TV channel mode for older relatives: it starts playing the moment it opens, and up/down on the remote changes channels.
+- Progress and Saved live only on your own devices (optionally synced between them through iCloud). **The server keeps no listening history.**
 
-### 连接：在家、在外都一样
+### Web player: family members without an iPhone can listen too
 
-- **邀请码加入**。后台生成二维码，家人用 App 扫一下就能加入，每台设备单独管理、随时移除。
-- **一个服务端多个地址**。局域网地址和外网地址都写进二维码：在家走局域网（快、不耗流量），出门自动换到外网，换地址前会先验证对方真的是你的服务器。
-- 外网访问用你自己的方案：Tailscale、群晖 / 绿联等 NAS 自带的远程访问、frp、自有域名加反向代理都可以。
+The server comes with a web player — just open the server's address in a browser. On an Android phone, a Windows PC or a tablet, enter an invite code to join; there's nothing to install. Each browser shows up in the admin console's device list as something like "Browser · Windows Chrome" and can be removed at any time:
+
+- Browse and search titles, play audio and video directly; switching between a course's video and audio versions continues from the same second, and on wide screens the video and PDF handout sit side by side.
+- Chapters, speed, skip forward / back, sleep timer, picture-in-picture; keyboard shortcuts and media keys, plus Android notification controls and system media controls on desktop.
+- Read PDF and Markdown in the browser; use "Add to Home Screen" to open it like an app.
+- Progress is stored only in that browser and isn't shared with the app; CarPlay, offline downloads, Read Aloud and notes are app-only.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/admin-libraries-light.png" alt="后台：媒体库"></td>
-    <td width="50%"><img src="docs/images/admin-access-light.png" alt="后台：邀请二维码"></td>
+    <td width="50%"><img src="docs/images/web-home-light.png" alt="Web player: Home"></td>
+    <td width="50%"><img src="docs/images/web-player-light.png" alt="Web player: player"></td>
   </tr>
   <tr>
-    <td align="center">Web 管理后台：媒体库</td>
-    <td align="center">扫码加入</td>
+    <td align="center">Web player: Continue listening, Announcements, Featured</td>
+    <td align="center">Player: episodes, speed, sleep timer</td>
+  </tr>
+</table>
+
+### Connecting: the same at home and away
+
+- **Join with an invite code.** Create a QR code in the admin console; family members scan it with the app to join. Each device is managed separately and can be removed at any time.
+- **One server, several addresses.** Both the LAN and internet addresses go into the QR code: at home the app uses the LAN address (fast, no mobile data); when you're out it switches to the internet address automatically, after first verifying that it really is your server.
+- Reach it from outside however you like: Tailscale, your NAS's built-in remote access (Synology, UGREEN, …), frp, or your own domain behind a reverse proxy.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/admin-libraries-light.png" alt="Admin: Libraries"></td>
+    <td width="50%"><img src="docs/images/admin-access-light.png" alt="Admin: invite QR code"></td>
+  </tr>
+  <tr>
+    <td align="center">Web admin: Libraries</td>
+    <td align="center">Scan to join</td>
   </tr>
 </table>
 
 <div align="center">
-<img src="docs/images/app-home-light.jpg" width="250" alt="浅色：继续收听">&nbsp;&nbsp;
-<img src="docs/images/app-work-dark.jpg" width="250" alt="作品页">&nbsp;&nbsp;
-<img src="docs/images/app-player-light.jpg" width="250" alt="浅色：播放页">
-<br><sub>深色和浅色都有。没有封面的作品，App 会按类型画一张书封。</sub>
+<img src="docs/images/app-home-light.jpg" width="250" alt="Light: Home">&nbsp;&nbsp;
+<img src="docs/images/app-work-dark.jpg" width="250" alt="Title page">&nbsp;&nbsp;
+<img src="docs/images/app-player-light.jpg" width="250" alt="Light: player">
+<br><sub>Dark and light modes. Titles without cover art get a book cover drawn by the app based on their type.</sub>
 </div>
 
-## 快速开始
+## Quick start
 
-需要一台装了 Docker 的机器（NAS、迷你主机、树莓派都可以，支持 amd64 和 arm64）。
+You need a machine with Docker (a NAS, a mini PC or a Raspberry Pi all work; amd64 and arm64 are supported).
 
 ```bash
 docker run -d --name tingvia --restart unless-stopped \
   -p 8080:8080 \
   -v /path/to/tingvia-data:/data \
-  -v /path/to/有声书:/media:ro \
-  -e TINGVIA_ADMIN_PASSWORD='换成你自己的密码' \
+  -v /path/to/audiobooks:/media:ro \
+  -e TINGVIA_ADMIN_PASSWORD='change-me' \
   ghcr.io/tingvia/tingvia-server:latest
 ```
 
-1. 打开 `http://<机器的地址>:8080/admin/`，用上面的密码登录。`/media` 下的文件夹会自动扫描成作品。
-2. 在「设备与邀请」里生成一个邀请，出现二维码。
-3. 在 Tingvia App 里扫码加入。家人也扫同一个码（邀请码可以设使用次数和有效期）。
+Replace `change-me` with a password of your own — if you leave the placeholder, the server ignores it and prints a random password to the log instead.
+
+1. Open `http://<server-ip>:8080/admin/` and sign in with that password. Folders under `/media` are scanned into titles automatically.
+2. In **Devices & invites**, create an invite; a QR code appears.
+3. Scan it in the Tingvia app to join. Family members scan the same code (an invite can be limited to a number of uses and given an expiry date).
 
 <details>
-<summary>用 docker compose</summary>
+<summary>With docker compose</summary>
 
 ```yaml
 services:
@@ -103,150 +127,136 @@ services:
       - "8080:8080"
     volumes:
       - ./data:/data
-      - /volume1/有声书:/media/有声书:ro
-      - /volume1/课程:/media/课程:ro
+      - /volume1/audiobooks:/media/audiobooks:ro
+      - /volume1/courses:/media/courses:ro
     environment:
-      TINGVIA_ADMIN_PASSWORD: "换成你自己的密码"
-      TINGVIA_LIBRARIES: "/media/有声书;/media/课程"
-      # 外网地址（写进二维码）和局域网地址
+      TINGVIA_ADMIN_PASSWORD: "change-me"
+      TINGVIA_LIBRARIES: "/media/audiobooks;/media/courses"
+      # Internet address (goes into the QR code) and LAN address
       # TINGVIA_PUBLIC_URL: "https://audio.example.com"
       # TINGVIA_LAN_URL: "http://192.168.1.10:8080"
 ```
 
-完整的模板见 [`deploy/docker-compose.yml`](deploy/docker-compose.yml)。
+See [`deploy/docker-compose.yml`](deploy/docker-compose.yml) for the full template.
 </details>
 
 <details>
-<summary>不用 Docker：单文件二进制</summary>
+<summary>Without Docker: single-file binary</summary>
 
-在 [Releases](https://github.com/tingvia/tingvia/releases) 下载对应平台的文件（`linux-x64`、`linux-arm64`、`darwin-arm64`），自带数据库、管理后台，不需要装任何依赖：
+Download the file for your platform (`linux-x64`, `linux-arm64`, `darwin-arm64`) from [Releases](https://github.com/tingvia/tingvia/releases). The database and admin console are built in, so there's nothing else to install:
 
 ```bash
 gunzip tingvia-server-*-linux-x64.gz && chmod +x tingvia-server-*-linux-x64
-TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia-server-*-linux-x64
+TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/audiobooks ./tingvia-server-*-linux-x64
 ```
 
-x64 版本不要求 AVX2，群晖 J4125、威联通赛扬 / 凌动都能运行。
+The x64 build doesn't require AVX2, so it runs on Synology models with a J4125 CPU and on QNAP Celeron / Atom models.
 </details>
 
-## 文件夹怎么放
+## Organizing your folders
 
-默认每个一级文件夹是一部作品。按「作者 / 书名」或「作者 / 系列 / 书名」组织的，在后台把媒体库的作品层级改成 2 或 3：
+By default, each top-level folder is a title. If you organize by "Author / Title" or "Author / Series / Title", set the library's folder layout to 2 or 3 levels in the admin console:
 
 ```
-有声书/                          ← 媒体库（作品层级 2：作者/书名）
-├── 鲁迅/
-│   ├── 呐喊/                    ← 一部作品，作者「鲁迅」
-│   │   ├── cover.jpg            ← 封面（没有就用音频内嵌的）
-│   │   ├── 01 自序.m4a
-│   │   └── 02 狂人日记.m4a
-│   └── 朝花夕拾.m4b             ← 单个文件也是一部作品，m4b 的内嵌章节照常显示
+Audiobooks/                        ← library (folder layout: 2 levels, Author/Title)
+├── Jane Austen/
+│   ├── Pride and Prejudice/       ← a title, author "Jane Austen"
+│   │   ├── cover.jpg              ← cover (falls back to the one embedded in the audio)
+│   │   ├── 01 Chapter 1.m4a
+│   │   └── 02 Chapter 2.m4a
+│   └── Emma.m4b                   ← a single file is a title too; embedded m4b chapters show as usual
 └── Arthur Conan Doyle/
-    └── Sherlock Holmes/         ← 子文件夹带卷号：自动成为系列
+    └── Sherlock Holmes/           ← numbered subfolders: become a series automatically
         ├── 1. A Study in Scarlet/
         └── 2. The Sign of the Four/
 
-课程/
-└── 古典诗词十讲/
-    ├── 01 诗经.mp4              ← 视频（主资源）
-    ├── 01 诗经.m4a              ← 同名音频：同一集，共用进度
-    └── 01 诗经.pdf              ← 同名讲义：附件
+Courses/
+└── Ten Lectures on Poetry/
+    ├── 01 Introduction.mp4        ← video (main file)
+    ├── 01 Introduction.m4a        ← audio with the same name: same episode, shared progress
+    └── 01 Introduction.pdf        ← handout with the same name: attachment
 ```
 
-完整规则见 [`server/README.md`](server/README.md#媒体库只读扫描已有的媒体目录)。不想整理文件夹的，也可以在后台直接上传。
+Folder and file names can be in any language — Chinese titles like `鲁迅/呐喊/` work just as well. The full rules are in [`server/README.md`](server/README.md#media-libraries). If you'd rather not organize folders, you can upload files in the admin console instead.
 
-## 部署到 NAS
+## Deploy to a NAS
 
-| 平台 | 方式 |
+| Platform | How |
 |---|---|
-| 群晖 DSM 7 | 原生套件（SPK）或 Container Manager |
-| 威联通 QTS / QuTS | 原生套件（QPKG）或 Container Station |
-| Unraid | Community Applications 模板 |
-| TrueNAS SCALE | 自定义应用 |
-| CasaOS / ZimaOS | 自定义安装（导入 compose） |
-| Umbrel | 社区应用商店 |
-| 飞牛 fnOS、绿联、极空间 | Docker |
+| Synology DSM 7 | Native package (SPK) or Container Manager |
+| QNAP QTS / QuTS hero | Native package (QPKG) or Container Station |
+| Unraid | Community Applications template |
+| TrueNAS SCALE | Custom app |
+| CasaOS / ZimaOS | Custom install (import compose) |
+| Umbrel | Community app store |
+| fnOS | Native app (FPK) or Docker |
+| UGREEN, ZSpace | Docker |
 
-每个平台的步骤见 [`docs/deploy-nas.md`](docs/deploy-nas.md)。
+Step-by-step instructions for each platform are in [`docs/deploy-nas.md`](docs/deploy-nas.md).
 
-**从外网访问**：iOS 要求外网地址使用 HTTPS。最省事的是 [Tailscale](https://tailscale.com)；也可以用 Caddy / Nginx / 群晖反向代理加证书，或 Cloudflare Tunnel。放在反向代理后面时请设置 `TINGVIA_TRUST_PROXY=1`。详见 [`server/README.md`](server/README.md#从外网访问)。
+**Access from the internet**: iOS requires HTTPS for internet addresses. The easiest option is [Tailscale](https://tailscale.com); you can also use Caddy / Nginx / Synology's reverse proxy with a certificate, or Cloudflare Tunnel. Behind a reverse proxy, set `TINGVIA_TRUST_PROXY=1`. Details in [`server/README.md`](server/README.md#access-from-the-internet).
 
-## 常见问题
+## FAQ
 
 <details>
-<summary><b>要付费吗？</b></summary>
+<summary><b>Does it cost anything?</b></summary>
 
-服务端永远免费、开源，没有功能阉割，也没有账号和授权码。Tingvia App 免费下载，核心功能（连接服务端、续播、书架、CarPlay、阅读）免费；另有可选的 Pro 功能，只在 App 里购买，与服务端无关。
+The server is free and open source, forever: no feature limits, no accounts, no license keys. The Tingvia app is free to download, and its core features (connecting to a server, resuming playback, Saved, CarPlay, reading) are free. Optional Pro features are sold only in the app and are unrelated to the server.
 </details>
 
 <details>
-<summary><b>我的文件和收听记录会上传到哪里吗？</b></summary>
+<summary><b>Are my files or listening history uploaded anywhere?</b></summary>
 
-不会。服务端跑在你自己的机器上，没有遥测、不连接任何第三方服务。App 直接连你的服务端，收听进度只保存在你的设备和你自己的 iCloud 里。
+No. The server runs on your own machine, has no telemetry and doesn't connect to any third-party service. The app talks directly to your server, and listening progress is stored only on your devices and in your own iCloud.
 </details>
 
 <details>
-<summary><b>和 Audiobookshelf、Jellyfin、Plex 有什么不同？</b></summary>
+<summary><b>How is this different from Audiobookshelf, Jellyfin or Plex?</b></summary>
 
-它们都很好。Tingvia 更窄、更专注：有声书、课程、讲义这类「要记住听到哪里」的内容；一集可以同时有视频、音频、讲义并共用进度；服务端只读你的目录，不需要整理成特定格式；App 为 iPhone、CarPlay、Apple TV 做了深度适配。
+They're all great. Tingvia is narrower and more focused: audiobooks, courses and handouts — content where remembering your place matters. One episode can have video, audio and a handout that share progress; the server just reads your folders as they are, with no required layout or naming scheme; and the app is built specifically for iPhone, CarPlay and Apple TV.
 </details>
 
 <details>
-<summary><b>可以用别的客户端，或者自己写一个服务端吗？</b></summary>
+<summary><b>Can I use another client, or write my own server?</b></summary>
 
-可以。客户端和服务端之间的协议是公开的：[`spec/openapi.yaml`](spec/openapi.yaml)（MIT 许可）。实现了这份协议的服务端都能被 Tingvia App 接入；协议的兼容规则见其中「兼容与版本」。
+Yes. The protocol between client and server is public: [`spec/openapi.yaml`](spec/openapi.yaml) (MIT licensed). Any server that implements it can be added to the Tingvia app; the compatibility rules are in its "Compatibility and versioning" section.
 </details>
 
 <details>
-<summary><b>需要多少资源？</b></summary>
+<summary><b>How much does it take to run?</b></summary>
 
-一个进程加一个 SQLite 文件。小型书库空闲时内存 40～60 MB，不转码，空闲时不占 CPU。默认每天做一次全量对账，其余时间靠文件监听，机械硬盘可以正常休眠。
+One process and one SQLite file. With a small library it idles at 40–60 MB of memory and no CPU, and it never transcodes. By default it does one full rescan a day and relies on file watching the rest of the time, so your drives can still spin down.
 </details>
 
 <details>
-<summary><b>怎么升级、备份？</b></summary>
+<summary><b>How do I upgrade and back up?</b></summary>
 
-拉新镜像后重启即可；有数据库变更时会先自动备份旧库。需要备份的只有数据目录（`/data`），见 [`server/README.md`](server/README.md#升级与备份)。
+Pull the new image and restart; if the database schema changes, the old database is backed up automatically first. The only thing to back up is the data directory (`/data`) — see [`server/README.md`](server/README.md#upgrades-and-backups).
 </details>
 
-## 参与
+## Contributing
 
-- 遇到问题、想要新功能：[提 issue](https://github.com/tingvia/tingvia/issues)
-- 安全问题请走私密渠道：[SECURITY.md](SECURITY.md)
-- 贡献代码：[CONTRIBUTING.md](CONTRIBUTING.md)（第一次提交 PR 时需要签署 [CLA](CLA.md)）
+- Found a bug or want a feature: [open an issue](https://github.com/tingvia/tingvia/issues)
+- Security issues go through the private channel: [SECURITY.md](SECURITY.md)
+- Contributing code: [CONTRIBUTING.md](CONTRIBUTING.md) (your first PR will ask you to sign the [CLA](CLA.md))
+
+Issues and PRs are welcome in English or Chinese.
 
 ```bash
 cd server && bun install
 bun run dev      # http://localhost:8080/admin/
-bun test         # 单元、接口、协议一致性、升级测试
+bun test         # unit, API, protocol conformance and upgrade tests
 ```
 
-## 许可
+## License
 
-| 目录 | 内容 | 许可 |
+| Directory | Contents | License |
 |---|---|---|
-| `server/`、`deploy/`、`scripts/` | 服务端、打包模板、脚本 | [AGPL-3.0](LICENSE) |
-| `spec/` | 客户端协议、导入规则用例 | [MIT](spec/LICENSE) |
+| `server/`, `deploy/`, `scripts/` | Server, packaging templates, scripts | [AGPL-3.0](LICENSE) |
+| `spec/` | Client protocol, import rule test cases | [MIT](spec/LICENSE) |
 
-可以自由使用、修改、部署；把修改过的服务端作为网络服务提供给别人时，需要同样公开源代码。Tingvia App 是独立的闭源应用。
+You're free to use, modify and deploy it; if you offer a modified server to others as a network service, you must make its source code available to its users under the same license. The Tingvia app is a separate, closed-source application.
 
-截图中的作品均为公版作品，音频为静音示例。
+The licenses cover the code only, not the names "Tingvia" and "听途" or the icon: if you publicly distribute a modified version or your own client, please give it a different name. See [TRADEMARK.md](TRADEMARK.md).
 
----
-
-## English
-
-**Tingvia Server** turns the audiobooks, courses and video series already sitting on your NAS into a private library that remembers where you left off. It scans your folders read-only (a folder is a work, files become episodes, numbered sub-folders become a series), never modifies your files, and keeps IDs stable across renames and moves so progress survives reorganizing. A video and an audio file with the same name become one episode with a shared timeline: watch at home, keep listening in the car.
-
-It pairs with the **Tingvia app** for iPhone, iPad, CarPlay and Apple TV (distributed separately). Family members join by scanning an invite QR code; each device can be revoked individually. One server can advertise several addresses (LAN + internet) and the app switches automatically, verifying the server's identity before sending credentials. Listening progress lives only on your devices (optionally synced through your own iCloud) — the server keeps no listening history and has no telemetry.
-
-```bash
-docker run -d --name tingvia -p 8080:8080 \
-  -v ./data:/data -v /path/to/audiobooks:/media:ro \
-  -e TINGVIA_ADMIN_PASSWORD='change-me' \
-  ghcr.io/tingvia/tingvia-server:latest
-```
-
-Then open `http://<host>:8080/admin/`. Single-file binaries for linux-x64 / linux-arm64 / macOS are on the Releases page; NAS packages and templates (Synology, QNAP, Unraid, TrueNAS, CasaOS, Umbrel) are in [`deploy/`](deploy).
-
-The client protocol is open ([`spec/openapi.yaml`](spec/openapi.yaml), MIT) — any server implementing it works with the app. The server is licensed under AGPL-3.0. The UI and docs are currently Chinese-first; English contributions are welcome.
+The titles shown in the screenshots are public-domain works, and the audio files are silent samples.

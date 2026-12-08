@@ -1,0 +1,168 @@
+// 网页收听英文词条：键是中文原文（「|说明」用来区分同一个中文的不同英文），值是英文。
+// 英文一律句子大小写；术语和 App、后台一致（作品 → title，集 → episode，演播 → narrated by …）。
+// 有数量的句子写成 { one, other }，t() 按参数 n 选单复数。
+// 新增界面文字：在这里补一条，不补 tsc 会报错；web/i18n.test.ts 还会检查占位符是否一致、有没有没用到的词条。
+import type { Entry } from "../../../admin/src/i18n/entry";
+
+export const en = {
+  // ── 外壳 ──
+  "Tingvia 网页收听": "Tingvia",
+  "主导航": "Main",
+  "首页": "Home",
+  "作品": "Titles",
+  "搜索": "Search",
+  "界面语言": "Language",
+  "跟随浏览器": "Browser default",
+  "进度只保存在这个浏览器里，和 App 不互通": "Progress is saved in this browser only and doesn't sync with the app",
+  "本设备：{name}": "This device: {name}",
+  "退出": "Sign out",
+  "连不上服务器，请检查网络": "Can't reach the server. Check your connection.",
+  "请求失败（{status}）": "Request failed ({status})",
+
+  // ── 加入 ──
+  "还没装 Tingvia App？去 App Store 下载": "Don't have the Tingvia app? Get it on the App Store",
+  "Tingvia App 即将上架 App Store。没有 App 的话，请向管理员要邀请码。":
+    "The Tingvia app is coming soon to the App Store. Without the app, ask the admin for an invite code.",
+
+  // ── 邀请页 ──
+  "你收到了加入这台服务器的邀请": "You've been invited to join this server",
+  "用 Tingvia App 或浏览器收听这台服务器上的有声书、课程和剧集": "Listen to the audiobooks, courses and shows on this server in the Tingvia app or your browser",
+  "在 Tingvia App 中打开": "Open in the Tingvia app",
+  "装好后回到这个页面，再点一次「在 Tingvia App 中打开」。": "After installing, come back to this page and tap \"Open in the Tingvia app\" again.",
+  "先在浏览器里收听": "Listen in this browser for now",
+  "在浏览器里收听": "Listen in this browser",
+  "还没装 App？Tingvia App 即将上架 App Store，现在可以先在浏览器里收听。":
+    "Don't have the app yet? The Tingvia app is coming soon to the App Store. Until then, you can listen in this browser.",
+  "还没装？去 App Store 下载": "Don't have it? Get it on the App Store",
+  "也可以在 App 里手动添加这台服务器：": "Or add this server manually in the app:",
+  "服务器地址": "Server address",
+  "在手机上打开这个邀请的二维码": "QR code to open this invite on your phone",
+  "用 iPhone 或 iPad 收听": "Listen on iPhone or iPad",
+  "用手机相机扫这个码，按提示打开或下载 Tingvia App。": "Scan this code with your phone's camera, then open or download the Tingvia app.",
+  "在 App Store 查看": "View on the App Store",
+
+  "在浏览器里收听这台服务器上的有声书、课程和剧集": "Listen to the audiobooks, courses and shows on this server in your browser",
+  "邀请码": "Invite code",
+  "正在加入…": "Joining…",
+  "加入": "Join",
+  "邀请码由服务器管理员提供。加入后这个浏览器会出现在后台的设备列表里，管理员随时可以移除。":
+    "Ask the server's admin for an invite code. Once joined, this browser shows up in the admin console's device list and can be removed at any time.",
+  "加入方式": "How to join",
+  "扫码登录": "Scan to sign in",
+  "登录二维码": "Sign-in QR code",
+  "已在手机上拒绝": "Declined on your phone",
+  "二维码已过期": "QR code expired",
+  "刷新二维码": "Refresh QR code",
+  "重试": "Try again",
+  "用 Tingvia App 扫一扫": "Scan with the Tingvia app",
+  "用手机相机扫，或在 App 首页右上角「+」里选「扫描二维码」。在手机上确认后，这里会自动进入。":
+    "Use your phone's camera, or tap + at the top right of the app's Home and choose Scan QR Code. Confirm on your phone and this page continues automatically.",
+  "手机需要已经加入这台服务器。确认后这个浏览器会单独出现在后台的设备列表里，管理员随时可以移除。":
+    "Your phone must have already joined this server. Once confirmed, this browser shows up as its own device in the admin console and can be removed at any time.",
+
+  // ── 首页 ──
+  "推荐": "Featured",
+  "最近更新": "Recently updated",
+  "全部作品": "All titles",
+  "{date} 更新": "Updated {date}",
+  "「{blurb}」": "“{blurb}”",
+  "去听《{title}》": "Listen to {title}",
+  "服务器上还没有作品。管理员在后台添加媒体库或上传之后，这里就会出现。": "There are no titles on this server yet. They'll show up here once the admin adds a library or uploads something.",
+
+  // ── 作品列表 ──
+  "共 {n} 部": { one: "{n} title", other: "{n} titles" },
+  "搜索书名、作者、演播": "Search titles, authors, narrators",
+  "类型": "Type",
+  "全部": "All",
+  "排序": "Sort",
+  "书名": "Title",
+  "没有找到「{q}」相关的作品": "No titles match “{q}”",
+  "这里还没有作品": "No titles here yet",
+
+  // ── 作品详情 ──
+  "这部作品不存在，可能已被移除": "This title doesn't exist. It may have been removed.",
+  "{n} 集": { one: "{n} episode", other: "{n} episodes" },
+  "选集": "Episodes",
+  "这部作品还没有内容": "This title has no episodes yet",
+  "同系列": "In this series",
+  "第 {n} 部": "Book {n}",
+  "{series} 第 {n} 部": "{series}, book {n}",
+  "{series} 系列": "{series} series",
+  "{name} 演播": "Narrated by {name}",
+
+  // ── 播放 ──
+  "继续收听": "Continue listening",
+  "本浏览器": "This browser",
+  "还剩 {time}": "{time} left",
+  "继续播放《{title}》": "Resume {title}",
+  "播放": "Play",
+  "暂停": "Pause",
+  "打开播放页": "Open player",
+  "继续收听：{title} {time}": "Resume: {title} at {time}",
+  "重新收听": "Listen again",
+  "上次听到 {time}": "Left off at {time}",
+  "正在播放": "Now playing",
+  "播放页": "Player",
+  "收起": "Minimize",
+  "停止播放": "Stop",
+  "展开播放页": "Expand player",
+  "浏览器放不了这个格式，请在 App 中播放": "Your browser can't play this format. Use the app.",
+  "浏览器放不了这个格式（比如 MKV、APE、WMA，或这台电脑不支持的视频编码），请在 Tingvia App 中播放，或下载到本地。":
+    "Your browser can't play this format (for example MKV, APE, WMA, or a video codec this computer doesn't support). Play it in the Tingvia app, or download it.",
+  "连不上服务器，检查网络后重试，会从刚才的位置接着放。": "Can't reach the server. Check your connection and try again. Playback picks up where it stopped.",
+  "下载": "Download",
+  "上一章": "Previous chapter",
+  "下一章": "Next chapter",
+  "上一集": "Previous episode",
+  "下一集": "Next episode",
+  "后退 {n} 秒": "Skip back {n} seconds",
+  "前进 {n} 秒": "Skip forward {n} seconds",
+  "播放形式": "Format",
+  "画中画": "Picture in picture",
+  "全屏": "Full screen",
+  "退出全屏": "Exit full screen",
+  "F 全屏": "Press F for full screen",
+  "锁定屏幕": "Lock screen",
+  "解锁屏幕": "Unlock screen",
+  "屏幕已锁定": "Screen locked",
+  "按住解锁": "Hold to unlock",
+  "锁定后触摸不起作用，按住锁按钮解锁": "Touches are ignored while locked. Hold the lock button to unlock.",
+  "{rate} 倍速中": "Playing at {rate}",
+  "铺满屏幕": "Fill screen",
+  "完整画面": "Fit to screen",
+  "已暂停": "Paused",
+  "隔空播放": "AirPlay",
+  "关闭": "Close",
+  "空格 播放 / 暂停 · ← → 后退 / 前进 · Shift + ← → 上 / 下一章 · [ ] 调倍速": "Space play/pause · ← → back/forward · Shift + ← → previous/next chapter · [ ] speed",
+  "播放进度": "Playback position",
+  "倍速": "Speed",
+  "睡眠定时": "Sleep timer",
+  "睡眠定时：关": "Sleep timer: off",
+  "还剩 {n} 分钟": { one: "{n} minute left", other: "{n} minutes left" },
+  "{n} 分钟后停止": { one: "Stop in {n} minute", other: "Stop in {n} minutes" },
+  "章节": "Chapters",
+  "文档": "Document",
+  "讲义": "Handout",
+
+  // ── 阅读 ──
+  "正在打开…": "Opening…",
+  "新标签页打开": "Open in new tab",
+  "这个文件不存在，可能已被移除": "This file doesn't exist. It may have been removed.",
+
+  // ── 类型、格式、时长 ──
+  "有声书": "Audiobook",
+  "剧集": "Show",
+  "课程": "Course",
+  "电子书": "Ebook",
+  "混合": "Mixed",
+  "视频": "Video",
+  "音频": "Audio",
+  "PDF": "PDF",
+  "EPUB": "EPUB",
+  "Markdown": "Markdown",
+  "图片": "Image",
+  "文件": "File",
+  "{h} 小时 {m} 分": "{h} hr {m} min",
+  "{n} 分钟": "{n} min",
+  "不到 1 分钟": "Under 1 min",
+} satisfies Record<string, Entry>;

@@ -1,2 +1,20 @@
 #!/bin/sh
+# 升级前再查一次升级向导填的新管理员密码（向导的校验之外；失败时 DSM 显示 $SYNOPKG_TEMP_LOGFILE 里的话并中止升级，原来的版本不动）
+fail() {
+  [ -n "${SYNOPKG_TEMP_LOGFILE:-}" ] && printf '%s\n' "$1" >"$SYNOPKG_TEMP_LOGFILE"
+  exit 1
+}
+# 和服务端 server/src/context.ts 的 PLACEHOLDER_PASSWORDS 同一份名单：去掉首尾空白、不分大小写。服务端会悄悄弃用这些密码
+is_placeholder() {
+  p="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  case "$p" in
+    换成你的密码 | 换成你自己的密码 | change-me | changeme | password | your-password) return 0 ;;
+  esac
+  return 1
+}
+if [ -n "${wizard_reset_password:-}" ]; then
+  [ "${#wizard_reset_password}" -ge 8 ] || fail "The new admin password needs at least 8 characters. / 新管理员密码至少 8 个字符。"
+  is_placeholder "$wizard_reset_password" &&
+    fail "Placeholder passwords like password or changeme are not allowed. Choose your own. / 不能用示例里的占位密码（如 password、changeme），请换一个自己的密码。"
+fi
 exit 0

@@ -8,7 +8,8 @@ import { createApp } from "../src/app";
 import { setSetting } from "../src/db";
 import { eq } from "drizzle-orm";
 import { libraries, libraryFiles } from "../src/db/schema";
-import { Scanner } from "../src/library/scanner";
+import { Scanner, walk } from "../src/library/scanner";
+import { readdir, stat } from "node:fs/promises";
 
 const BASE = "http://tingvia.test";
 const PASSWORD = "test-password-123";
@@ -250,6 +251,46 @@ describe("id 稳定：改名、移动、新增、修改后进度能接上", () =
   });
 });
 
+describe("跨作品、跨媒体库移动", () => {
+  test("把一集从排在后面的作品移到排在前面的作品：两部作品都出现在增量同步里", async () => {
+    file("A-Y/y1.mp3", 1000);
+    file("B-X/01.mp3", 2000);
+    file("B-X/02.mp3", 3000);
+    await boot();
+    await scan();
+    const b = await detail("B-X");
+    const since = new Date().toISOString();
+    await Bun.sleep(5);
+    renameSync(join(media, "B-X/02.mp3"), join(media, "A-Y/y2.mp3"));
+    await scan();
+    const changed = (await json(client(`/works?since=${since}`))).items.map((w: any) => w.title);
+    expect(changed).toContain("A-Y");
+    expect(changed).toContain("B-X");
+    expect((await json(client(`/works/${b.id}`))).episodes.length).toBe(1);
+  });
+
+  test("另一个媒体库离线（挂载点空了）时，不认领它的文件", async () => {
+    const other = join(root, "other");
+    file("同一本书/01.mp3", 4321, other);
+    mkdirSync(media, { recursive: true });
+    await boot([other, media]);
+    const [otherLib, mediaLib] = ctx.libraries.list();
+    await scan(otherLib!.id);
+    const before = await detail("同一本书");
+    // other 的磁盘掉了（挂载点还在、里面空了），media 里恰好出现同名同大小的文件
+    renameSync(other, join(root, "unmounted"));
+    mkdirSync(other);
+    file("同一本书/01.mp3", 4321);
+    expect(await scan(mediaLib!.id)).toMatchObject({ moved: 0, added: 1 });
+    // other 挂回来：原作品和资源 id 都还在
+    rmSync(other, { recursive: true });
+    renameSync(join(root, "unmounted"), other);
+    await scan(otherLib!.id);
+    const ids = (await works()).map((w) => w.id);
+    expect(ids).toContain(before.id);
+  });
+});
+
 describe("删除", () => {
   test("删掉一个文件：集消失；删掉整个文件夹：作品变成墓碑；放回来：用回原来的 id", async () => {
     sampleLibrary();
@@ -277,7 +318,7 @@ describe("删除", () => {
     expect(back.episodes[0].id).toBe(course.episodes[0].id);
   });
 
-  test("目录不在了 / 变成空的：标记离线，什么都不删", async () => {
+  test("目录不在了：标记离线；变成空的：先不删，管理员确认后才删", async () => {
     sampleLibrary();
     await boot();
     await scan();
@@ -286,11 +327,14 @@ describe("删除", () => {
     expect((await works()).length).toBe(3);
     mkdirSync(media);
     const r = await scan();
-    expect(r.status).toBe("offline");
+    expect(r.status).toBe("held");
     expect(r.message).toContain("empty");
     expect((await works()).length).toBe(3);
     const lib = (await json(admin("/libraries"))).items[0];
-    expect(lib.status).toBe("offline");
+    expect(lib.status).toBe("held");
+    // 目录确实清空了：确认后作品都删掉，不会永远卡在这里
+    expect(await scan(undefined, { confirmDeletions: true })).toMatchObject({ status: "idle" });
+    expect((await works()).length).toBe(0);
   });
 
   test("一次消失太多文件：先不删，管理员确认后才删", async () => {
@@ -464,6 +508,36 @@ describe.if(hasFfmpeg)("元数据（需要 ffmpeg 生成文件）", () => {
     if (r.exitCode !== 0) throw new Error(r.stderr.toString());
   };
 
+  test("视频系列各部自动生成封面，复用缓存，显式封面优先", async () => {
+    for (const volume of ["01 - 第一季", "02 - 第二季"]) {
+      const dir = join(media, "动画系列", volume);
+      mkdirSync(dir, { recursive: true });
+      ff("-f", "lavfi", "-i", "testsrc2=size=160x90:duration=2", "-c:v", "mpeg4", join(dir, "01.mp4"));
+    }
+    const before = snapshot(media);
+    await boot();
+    await scan();
+
+    const volumes = (await works()).filter((w) => w.seriesName === "动画系列");
+    expect(volumes).toHaveLength(2);
+    for (const work of volumes) {
+      expect(work.coverUrl).toBeTruthy();
+      const cover = await app.request(`${BASE}${work.coverUrl}`);
+      expect(cover.headers.get("content-type")).toBe("image/jpeg");
+      expect([...new Uint8Array(await cover.arrayBuffer()).slice(0, 3)]).toEqual([255, 216, 255]);
+    }
+    expect(snapshot(media)).toEqual(before);
+    expect((await scan()).probed).toBe(0);
+    expect((await works()).map((w) => w.coverUrl)).toEqual(volumes.map((w) => w.coverUrl));
+
+    ff("-f", "lavfi", "-i", "color=c=blue:size=64x64", "-frames:v", "1",
+      join(media, "动画系列", "01 - 第一季", "cover.png"));
+    await scan();
+    const first = (await works()).find((w) => w.seriesIndex === 1);
+    const cover = await app.request(`${BASE}${first.coverUrl}`);
+    expect(cover.headers.get("content-type")).toBe("image/png");
+  });
+
   test("时长、章节、内嵌标题当集名、内嵌作者、内嵌封面（抽到数据目录的缓存里）", async () => {
     const dir = join(media, "有声书");
     mkdirSync(dir);
@@ -562,6 +636,36 @@ describe("监听与后台媒体库管理", () => {
     await boot();
     const lib = ctx.libraries.list()[0]!;
     expect((await admin(`/libraries/${lib.id}`, { method: "DELETE" })).status).toBe(409);
+  });
+
+  test("旧安装目录解除环境变量管理后，后台可修正路径并保留作品和资源", async () => {
+    file("有声书/01.mp3");
+    await boot([media], { TINGVIA_WATCH: "0" });
+    await scan();
+    const before = await detail("有声书");
+    const id = ctx.libraries.list()[0]!.id;
+    const newPath = join(root, "volume2-media");
+    renameSync(media, newPath);
+
+    // 新版 SPK 启动时不再传入旧安装向导的 TINGVIA_LIBRARIES。
+    await boot([], { TINGVIA_WATCH: "0" });
+    expect(ctx.libraries.list()).toMatchObject([{ id, path: media, fromEnv: false }]);
+    expect(await scan(id)).toMatchObject({ status: "offline" });
+    const patch = (path: string) => admin(`/libraries/${id}`, { method: "PATCH", body: JSON.stringify({ path }) });
+    const invalid = await patch(join(root, "typo"));
+    expect(invalid.status).toBe(400);
+    expect((await json(invalid)).error.message).toContain(join(root, "typo"));
+    expect(ctx.libraries.get(id)?.path).toBe(media);
+    expect(await json(patch(newPath))).toMatchObject({ id, path: newPath, fromEnv: false });
+    expect(await scan(id)).toMatchObject({ status: "idle", added: 0, removed: 0 });
+    const after = await detail("有声书");
+    const asset = after.episodes[0].assets[0];
+    expect(after.id).toBe(before.id);
+    expect(asset.id).toBe(before.episodes[0].assets[0].id);
+    expect((await app.request(`${BASE}${asset.streamUrl}`)).status).toBe(200);
+
+    await boot([], { TINGVIA_WATCH: "0" });
+    expect(ctx.libraries.list()).toMatchObject([{ id, path: newPath }]);
   });
 
   test("隐藏的作品可以在后台列出并恢复；改过的字段可以恢复成扫描结果", async () => {
@@ -737,5 +841,71 @@ describe("封面", () => {
     await scan();
     const after = (await works()).find((w) => w.title === "本地示例书");
     expect(after.coverUrl).not.toBe(before.coverUrl);
+  });
+});
+
+describe("遍历途中文件消失", () => {
+  // readdir 列出来之后才被删、改名的文件 / 目录：stat / readdir 抛 ENOENT，跳过就好，不能让整个媒体库离线；
+  // 真读不了的（EACCES、EIO 等）才算离线
+  const errno = (code: string) => Object.assign(new Error(code), { code });
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "tingvia-walk-"));
+    for (const rel of ["甲/01.mp3", "甲/02.mp3", "乙/01.mp3", "丙/01.mp3"]) file(rel, 100, dir);
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  test("ENOENT 的文件和子目录跳过，其余照常列出", async () => {
+    const result = await walk(dir, {
+      readdir: (async (path: string, options: never) => {
+        const items = await readdir(path, options);
+        // 根目录列完以后：删掉「乙」整个目录、「甲/02.mp3」
+        if (path === dir) {
+          rmSync(join(dir, "乙"), { recursive: true });
+          rmSync(join(dir, "甲", "02.mp3"));
+        }
+        return items;
+      }) as never,
+      stat,
+    });
+    expect("entries" in result).toBe(true);
+    if (!("entries" in result)) return;
+    expect(result.entries.map((e) => e.rel).sort()).toEqual(["丙/01.mp3", "甲/01.mp3"]);
+  });
+
+  test("ENOTDIR（目录被换成文件）同样跳过", async () => {
+    const result = await walk(dir, {
+      readdir: (async (path: string, options: never) => {
+        if (path === join(dir, "乙")) throw errno("ENOTDIR");
+        return readdir(path, options);
+      }) as never,
+      stat,
+    });
+    expect("entries" in result && result.entries.map((e) => e.rel).sort()).toEqual(["丙/01.mp3", "甲/01.mp3", "甲/02.mp3"]);
+  });
+
+  for (const code of ["EACCES", "EPERM", "EIO"]) {
+    test(`子目录 ${code} / 文件 ${code}：整个媒体库这次算离线`, async () => {
+      const dirFails = await walk(dir, {
+        readdir: (async (path: string, options: never) => {
+          if (path === join(dir, "乙")) throw errno(code);
+          return readdir(path, options);
+        }) as never,
+        stat,
+      });
+      expect("offline" in dirFails).toBe(true);
+      const fileFails = await walk(dir, {
+        readdir,
+        stat: (async (path: string) => {
+          if (path === join(dir, "甲", "02.mp3")) throw errno(code);
+          return stat(path);
+        }) as never,
+      });
+      expect("offline" in fileFails).toBe(true);
+    });
+  }
+
+  test("根目录不在仍然算离线", async () => {
+    expect("offline" in (await walk(join(dir, "没有这个目录")))).toBe(true);
   });
 });

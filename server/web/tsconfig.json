@@ -1,0 +1,10 @@
+{
+  // 网页收听（浏览器）的类型检查：和服务端分开；会 import ../admin/src 里共用的主题和 i18n
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "types": []
+  },
+  "include": ["src", "../admin/src/assets.d.ts"],
+  "exclude": []
+}

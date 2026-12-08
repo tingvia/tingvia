@@ -1,41 +1,54 @@
-# Tingvia 个人贡献者许可协议（CLA）
+# Tingvia Individual Contributor License Agreement (CLA)
 
-> 版本 1.0。本协议参照 Apache 软件基金会个人贡献者许可协议（ICLA）的结构编写。
+**English** · [简体中文](CLA.zh-CN.md)
 
-签署本协议即表示你（「贡献者」）同意以下条款，适用于你现在和将来向 Tingvia 项目（「项目」，由 Bora 维护，「维护者」）提交的所有贡献。
+> Version 1.1. This agreement follows the structure of the Apache Software Foundation Individual Contributor License Agreement (ICLA).
+> The English text is the authoritative version and is the text you sign. The Chinese translation is provided for reference only; if the two differ, the English version prevails.
 
-## 1. 定义
+By signing this agreement, you ("Contributor") accept the following terms for all of your present and future Contributions to the Tingvia project (the "Project"), maintained by Bora (the "Maintainer"). References to the Maintainer in this agreement include the Maintainer's successors and assigns.
 
-「贡献」指你有意提交给项目、供其收录的任何作品，包括代码、文档和其他内容，以及对这些作品的修改，提交方式包括 Pull Request、issue 中附带的补丁或其他书面方式。你明确标注为「不作为贡献」的内容除外。
+## 1. Definitions
 
-## 2. 版权许可
+"Contribution" means any original work of authorship, including code, documentation and other content, and any modification of or addition to such a work, that you intentionally submit to the Maintainer for inclusion in the Project, whether by pull request, a patch attached to an issue, or any other written means. Anything you conspicuously mark or otherwise designate in writing as "Not a Contribution" is excluded.
 
-你授予维护者以及项目软件的接收者一项永久、全球范围、非独占、免费、免版税、不可撤销的版权许可，允许其复制、修改、公开展示、公开演绎、再许可和分发你的贡献及其衍生作品。
+## 2. Copyright license
 
-**再许可**包括以项目当时采用的开源许可证以外的条款发布（例如商业授权或双重授权）。项目的开源版本会继续以开源许可证提供。
+You grant the Maintainer and recipients of software distributed by the Maintainer a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license to reproduce, prepare derivative works of, publicly display, publicly perform, sublicense, and distribute your Contributions and such derivative works.
 
-## 3. 专利许可
+For clarity, the right to sublicense includes the right to license your Contributions, as part of the Project or of works based on it, to third parties under any terms the Maintainer chooses, including terms other than the open-source license under which the Project is then distributed (for example, a commercial license or dual licensing). The Maintainer agrees that any version of the Project that the Maintainer distributes with your Contributions will also be made available under a license approved by the Open Source Initiative.
 
-你授予维护者以及项目软件的接收者一项永久、全球范围、非独占、免费、免版税、不可撤销（本节另有规定的除外）的专利许可，允许其制造、使用、销售、许诺销售、进口和以其他方式转让项目软件。该许可仅适用于你有权许可、且仅因你的贡献本身或与项目组合而必然受到侵犯的专利权利要求。如果任何实体对你或其他人提起诉讼，主张项目或其中的贡献构成直接或间接专利侵权，则根据本协议授予该实体的专利许可自诉讼提起之日终止。
+## 3. Patent license
 
-## 4. 你的保证
+You grant the Maintainer and recipients of software distributed by the Maintainer a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable (except as stated in this section) patent license to make, have made, use, offer to sell, sell, import, and otherwise transfer the Project. This license applies only to those patent claims licensable by you that are necessarily infringed by your Contribution alone or by the combination of your Contribution with the Project to which such Contribution was submitted. If any entity institutes patent litigation against you or any other entity (including a cross-claim or counterclaim in a lawsuit) alleging that your Contribution, or the Project to which you have contributed, constitutes direct or contributory patent infringement, then any patent licenses granted to that entity under this agreement for that Contribution or the Project terminate as of the date such litigation is filed.
 
-- 你有权授予上述许可。如果你的雇主对你的创作享有权利，你已经获得雇主许可，或者雇主已放弃对该贡献的权利。
-- 每项贡献都是你的原创作品。包含他人作品的部分，你会在提交时注明来源和许可。
-- 除本协议明确约定的以外，你按「现状」提供贡献，不提供任何明示或默示的担保。
+## 4. Your representations
 
-## 5. 你保留的权利
+You represent that:
 
-你保留贡献的版权，可以把自己的贡献用于任何其他用途。
+- You are legally entitled to grant the above licenses. If your employer has rights to intellectual property that you create that includes your Contributions, you have received permission to make Contributions on behalf of that employer, or your employer has waived such rights for your Contributions to the Project.
+- Each of your Contributions is your original creation (see section 5 for submitting work by others).
+- Your Contribution submissions include complete details of any third-party license or other restriction (including, but not limited to, related patents and trademarks) of which you are personally aware and which is associated with any part of your Contributions.
 
-## 6. 通知
+## 5. Work by others
 
-如果你得知上述保证在任何方面不再准确，你同意通知维护者。
+If you wish to submit work that is not your original creation, you may submit it to the Maintainer separately from any Contribution, identifying the complete details of its source and of any license or other restriction (including, but not limited to, related patents, trademarks and license agreements) of which you are personally aware, and conspicuously marking the work as "Submitted on behalf of a third party: [named here]".
+
+## 6. No warranty
+
+You are not expected to provide support for your Contributions, except to the extent you wish to. Unless required by applicable law or agreed to in writing, you provide your Contributions on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied, including, without limitation, any warranties or conditions of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A PARTICULAR PURPOSE.
+
+## 7. Rights you keep
+
+Except for the licenses granted in this agreement to the Maintainer and to recipients of software distributed by the Maintainer, you reserve all right, title and interest in and to your Contributions, and you may use them for any other purpose.
+
+## 8. Notification
+
+You agree to notify the Maintainer if you become aware of any facts or circumstances that would make the representations in this agreement inaccurate in any respect.
 
 ---
 
-**如何签署：** 第一次提交 Pull Request 时，CLA 机器人会在 PR 下方留言，按提示回复
+**How to sign:** On your first pull request, the CLA bot will comment on the PR. Reply with
 
 > I have read the CLA Document and I hereby sign the CLA
 
-即完成签署。签署记录（GitHub 用户名和时间）会保存在本仓库里。
+to sign. The signature record (GitHub username and time) is stored in this repository.

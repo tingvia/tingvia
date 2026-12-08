@@ -171,6 +171,19 @@ describe("协议一致性（spec/openapi.yaml）", () => {
     await conforms(await client("/auth/pair", { method: "POST" }), "/auth/pair", "post");
   });
 
+  test("/auth/web-login：发起、查看、确认、轮询", async () => {
+    const same = { "sec-fetch-site": "same-origin" };
+    const req = await conforms(await client("/auth/web-login", { method: "POST", headers: same, auth: false }), "/auth/web-login", "post");
+    const poll = () => client("/auth/web-login/poll", { method: "POST", headers: same, auth: false, body: JSON.stringify({ id: req.id, secret: req.secret }) });
+    expect((await conforms(await poll(), "/auth/web-login/poll", "post")).status).toBe("pending");
+    await conforms(await client(`/auth/web-login/${req.id}`), "/auth/web-login/{id}");
+    const ok = await client(`/auth/web-login/${req.id}`, { method: "POST", body: JSON.stringify({ approve: true }) });
+    await conforms(ok, "/auth/web-login/{id}", "post");
+    expect((await conforms(await poll(), "/auth/web-login/poll", "post")).status).toBe("approved");
+    await conforms(await client(`/auth/web-login/${req.id}`), "/auth/web-login/{id}");
+    await conforms(await client("/auth/web-login", { method: "POST", headers: { "sec-fetch-site": "cross-site" }, auth: false }), "/auth/web-login", "post");
+  });
+
   test("/works 全量、增量（含墓碑）、详情、搜索", async () => {
     const all = await conforms(await client("/works"), "/works");
     expect(all.items.length).toBe(2);

@@ -4,3 +4,4 @@ test
 dist
 *.db
 admin/dist
+web/dist

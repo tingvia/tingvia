@@ -1,0 +1,10 @@
+{
+  ".url": {
+    "SYNO.SDS.Tingvia": {
+      "type": "url",
+      "icon": "images/tingvia_{0}.png",
+      "title": "Tingvia",
+      "url": "3rdparty/tingvia/index.html"
+    }
+  }
+}

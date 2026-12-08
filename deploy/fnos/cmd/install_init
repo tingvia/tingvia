@@ -1,0 +1,32 @@
+#!/bin/bash
+set -eu
+
+fail() {
+  if [[ -n ${TRIM_TEMP_LOGFILE:-} ]]; then
+    printf '%s\n' "$1" > "$TRIM_TEMP_LOGFILE"
+  fi
+  exit 1
+}
+
+# 和服务端 server/src/context.ts 的 PLACEHOLDER_PASSWORDS 同一份名单：去掉首尾空白、不分大小写。服务端会悄悄弃用这些密码
+is_placeholder() {
+  local p
+  p="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  case $p in
+    换成你的密码 | 换成你自己的密码 | change-me | changeme | password | your-password) return 0 ;;
+  esac
+  return 1
+}
+
+port=${wizard_port:-8080}
+if [[ ! $port =~ ^[1-9][0-9]{3,4}$ ]] || (( port < 1024 || port > 65535 )); then
+  fail 'The Tingvia port must be between 1024 and 65535. / Tingvia 服务端口须为 1024–65535。'
+fi
+
+# 向导规则之外再查一次初始管理员密码
+if [[ -n ${wizard_admin_password:-} ]]; then
+  (( ${#wizard_admin_password} >= 8 )) || fail 'The initial admin password needs at least 8 characters. / 初始管理员密码至少 8 个字符。'
+  if is_placeholder "$wizard_admin_password"; then
+    fail 'Placeholder passwords like password or changeme are not allowed. Choose your own. / 不能用示例里的占位密码（如 password、changeme），请换一个自己的密码。'
+  fi
+fi

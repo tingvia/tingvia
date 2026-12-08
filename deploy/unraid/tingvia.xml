@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<!-- Unraid Community Applications 模板。 -->
+<!-- Unraid Community Applications template. -->
 <Container version="2">
   <Name>Tingvia</Name>
   <Repository>ghcr.io/tingvia/tingvia-server:latest</Repository>
@@ -9,13 +9,15 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/tingvia/tingvia/issues</Support>
   <Project>https://github.com/tingvia/tingvia</Project>
-  <Overview>Tingvia 服务端：把已有的有声书、课程、剧集文件夹变成 Tingvia App 里的书架。文件夹即作品，同名音视频合并为一集，进度在 App 里续播。媒体目录只读挂载。</Overview>
+  <Overview>Tingvia Server turns your existing audiobook, course and show folders into a library for the Tingvia app (iPhone, iPad, CarPlay, Apple TV) and its built-in web player. Each folder is a title; audio and video files with the same name become one episode with shared progress, and the app picks up where you left off. Media is mounted read-only.
+
+Tingvia 服务端：把已有的有声书、课程、剧集文件夹变成 Tingvia App 和自带网页收听里的作品。文件夹即作品，同名音视频合并为一集，进度在 App 里续播。媒体目录只读挂载。</Overview>
   <Category>MediaServer:Books MediaServer:Music</Category>
   <WebUI>http://[IP]:[PORT:8080]/admin/</WebUI>
   <Icon>https://raw.githubusercontent.com/tingvia/tingvia/main/deploy/icon.png</Icon>
-  <Config Name="Web 端口" Target="8080" Default="8080" Mode="tcp" Description="管理后台和 App 连接用的端口" Type="Port" Display="always" Required="true" Mask="false">8080</Config>
-  <Config Name="数据目录" Target="/data" Default="/mnt/user/appdata/tingvia" Mode="rw" Description="数据库、上传的文件、缓存" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/tingvia</Config>
-  <Config Name="媒体目录" Target="/media" Default="/mnt/user/media" Mode="ro" Description="已有的媒体目录（只读）：每个一级文件夹是一部作品" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/media</Config>
-  <Config Name="管理员密码" Target="TINGVIA_ADMIN_PASSWORD" Default="" Mode="" Description="只在第一次启动时生效；不填会随机生成并打印在日志里" Type="Variable" Display="always" Required="false" Mask="true"></Config>
-  <Config Name="对外地址" Target="TINGVIA_PUBLIC_URL" Default="" Mode="" Description="写进邀请二维码的外网地址，如 https://audio.example.com（可不填）" Type="Variable" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="Web port" Target="8080" Default="8080" Mode="tcp" Description="Port for the admin, web player and app connections" Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/tingvia" Mode="rw" Description="Database, uploaded files, cache" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/tingvia</Config>
+  <Config Name="Media" Target="/media" Default="/mnt/user/media" Mode="ro" Description="Your existing media folder (read-only); each top-level folder is a title" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/media</Config>
+  <Config Name="Admin password" Target="TINGVIA_ADMIN_PASSWORD" Default="" Mode="" Description="Only used on first start; leave empty to generate a random one, printed in the log" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Public URL" Target="TINGVIA_PUBLIC_URL" Default="" Mode="" Description="Optional internet address put into invite QR codes, e.g. https://audio.example.com" Type="Variable" Display="always" Required="false" Mask="false"></Config>
 </Container>

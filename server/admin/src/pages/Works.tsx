@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { api } from "../api";
+import { api, coverSrc } from "../api";
 import { KIND_LABEL } from "../format";
 import { t } from "../i18n";
 import { keys, useAct, useLibraries, useWorks } from "../queries";
@@ -97,7 +97,7 @@ export function WorksPage() {
               onClick={() => setFilter(kind)}
               className={cx(
                 "h-9 rounded-full border px-3.5 text-sm transition",
-                filter === kind ? "border-invert bg-invert text-on-invert" : "border-line-strong text-ink-2 hover:bg-surface",
+                filter === kind ? "border-amber bg-amber-soft font-semibold text-amber-text" : "border-line-strong text-ink-2 hover:bg-surface",
               )}
             >
               {kind === "all" ? t("全部") : t(KIND_LABEL[kind])} <span className="text-xs opacity-60">{count}</span>
@@ -111,23 +111,24 @@ export function WorksPage() {
       ) : shown.length === 0 ? (
         <Empty>{t("没有符合条件的作品。")}</Empty>
       ) : (
-        <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-[22px] gap-y-7 sm:grid-cols-[repeat(auto-fill,minmax(168px,1fr))]">
+        <ul className="stagger grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-x-7 gap-y-9 sm:grid-cols-[repeat(auto-fill,minmax(150px,1fr))]">
           {shown.map((w) => (
-            <li key={w.id}>
-              <Link href={`/works/${w.id}`} data-testid="work-tile" className="group flex flex-col gap-2.5 text-ink">
-                <Cover work={w} className="transition group-hover:-translate-y-0.5" />
+            <li key={w.id} data-cover-id={w.id}>
+              <Link href={`/works/${w.id}`} data-testid="work-tile" className="group flex flex-col gap-3 text-center text-ink">
+                <Cover work={w} src={coverSrc(w)} shape="book" className="book-lift" />
                 <div className="flex flex-col gap-0.5">
-                  <span className="leading-snug font-semibold">{w.title}</span>
-                  <span className="text-[13px] text-muted" data-testid="work-meta">
-                    {[w.author, t(KIND_LABEL[w.kind]), t("{n} 集", { n: w.episodeCount })].filter(Boolean).join(" · ")}
+                  <span className="ink-title line-clamp-2 font-serif text-[16px] leading-snug tracking-[0.06em]">{w.title}</span>
+                  {w.author && <span className="truncate text-[13px] text-muted">{w.author}</span>}
+                  <span className="inline-flex items-center justify-center gap-1 text-xs text-faint">
+                    {w.origin === "library" && (
+                      <span data-testid="library-badge" title={t("媒体库|单个")} className="inline-flex">
+                        <IconFolder size={12} />
+                        <span className="sr-only">{t("媒体库|单个")}</span>
+                      </span>
+                    )}
+                    <span data-testid="work-meta">{[t(KIND_LABEL[w.kind]), t("{n} 集", { n: w.episodeCount })].join(" · ")}</span>
                   </span>
                 </div>
-                {w.origin === "library" && (
-                  <span className="inline-flex items-center gap-1 self-start rounded-full border border-line-strong px-2 text-xs text-muted" data-testid="library-badge">
-                    <IconFolder size={12} />
-                    {t("媒体库|单个")}
-                  </span>
-                )}
               </Link>
             </li>
           ))}

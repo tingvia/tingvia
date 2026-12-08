@@ -12,14 +12,51 @@ case "$1" in
   start)
     running && exit 0
     mkdir -p "$VAR_DIR/data"
+    # 安装 / 升级向导新选的共享文件夹：DSM 7 在 /var/packages/tingvia/shares/<名字> 放了指向它的链接（套件用户调不了 synoshare），
+    # 解析出实际路径交给服务端加成媒体库。链接还没有就留到下次启动
+    if [ -f "$VAR_DIR/media-share.pending" ]; then
+      share="$(head -n 1 "$VAR_DIR/media-share.pending")"
+      share_path="$(realpath "/var/packages/tingvia/shares/$share" 2>/dev/null)"
+      if [ -n "$share" ] && [ -n "$share_path" ] && [ -d "$share_path" ]; then
+        printf '%s\n' "$share_path" >>"$VAR_DIR/data/pending-libraries"
+        rm -f "$VAR_DIR/media-share.pending"
+      fi
+    fi
     set -a
     [ -f "$VAR_DIR/env" ] && . "$VAR_DIR/env"
+    # 旧安装向导保存的目录已登记在数据库。由后台管理，避免旧地址在重启时被重新添加。
+    unset TINGVIA_LIBRARIES
     TINGVIA_DATA_DIR="$VAR_DIR/data"
+    # 目录选择器列出 /volumeN 下的共享文件夹、给出群晖的授权步骤
+    TINGVIA_NAS=synology
     PORT="${PORT:-8080}"
     set +a
+    # 安装向导的初始管理员密码（postinst 写的单独文件）：当数据读出来，不经过 shell 解释
+    PASSWORD_FILE="$VAR_DIR/initial-password"
+    if [ -r "$PASSWORD_FILE" ]; then
+      TINGVIA_ADMIN_PASSWORD="$(cat "$PASSWORD_FILE")"
+      export TINGVIA_ADMIN_PASSWORD
+    fi
+    # DSM 的启动页只需要公开服务端口（配置文件只给套件用户读）。
+    if ! (umask 022; printf '%s\n' "$PORT" > "$PKG_DIR/ui/port.tmp" &&
+        mv -f "$PKG_DIR/ui/port.tmp" "$PKG_DIR/ui/port.txt"); then
+      echo "Could not update the DSM launcher port" >>"$LOG_FILE"
+    fi
+    log_size="$(wc -c 2>/dev/null <"$LOG_FILE" || echo 0)"
     nohup "$PKG_DIR/bin/tingvia-server" >>"$LOG_FILE" 2>&1 &
     echo $! >"$PID_FILE"
     sleep 1
+    # 有初始密码文件时等服务端开始监听（密码已存进数据库）再删掉它；没起来就留着，下次启动再用
+    if [ -f "$PASSWORD_FILE" ]; then
+      for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+        running || break
+        if tail -c +"$((log_size + 1))" "$LOG_FILE" 2>/dev/null | grep -Fq '[tingvia] Listening on '; then
+          rm -f "$PASSWORD_FILE"
+          break
+        fi
+        sleep 1
+      done
+    fi
     running
     ;;
   stop)

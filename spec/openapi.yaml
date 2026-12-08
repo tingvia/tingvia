@@ -1,62 +1,82 @@
 openapi: 3.1.0
 info:
   title: Tingvia Client Protocol
-  version: "1.1"
+  version: "1.2"
   description: |
-    Tingvia 客户端与内容服务端之间的协议。任何实现了本协议的服务端都可以被 Tingvia App 接入。
+    The protocol between Tingvia clients and content servers. Any server that implements this protocol can be added to the Tingvia app.
 
-    ## 核心概念
-    - **Work（作品）**：一本有声书、一部剧集、一门课程、一本电子书……
-    - **Episode（集）**：作品下的一集 / 一章，按 `index` 排序。
-    - **Asset（资源）**：一集下的文件。一集可以有多个资源：
-      - `primary`：主资源，默认播放 / 打开它。
-      - `variant`：与主资源同内容的另一种形式（如视频的纯音频版）。
-      - `attachment`：附件（讲义 PDF、文稿 EPUB 等），不参与播放。
-    - **timelineGroup**：同一集内 `timelineGroup` 相同的音视频资源共用一条时间轴，
-      客户端应让它们共享播放进度（视频看到 12:30，切到音频版从 12:30 继续）。
+    ## Core concepts
+    - **Work (title)**: an audiobook, a show, a course, an ebook, and so on.
+    - **Episode**: one episode / chapter of a title, ordered by `index`.
+    - **Asset**: a file belonging to an episode. An episode can have several assets:
+      - `primary`: the main asset, played / opened by default.
+      - `variant`: another form of the same content as the primary asset (e.g. the audio-only version of a video).
+      - `attachment`: an attachment (handout PDF, transcript EPUB, etc.); not part of playback.
+    - **timelineGroup**: audio and video assets within the same episode that share a `timelineGroup` share one timeline;
+      clients should let them share playback progress (watch the video to 12:30, switch to the audio version and continue from 12:30).
 
-    ## 身份
-    `serverId` 是服务端安装时生成的永久 ID。客户端应以 `serverId` 而非 URL 标识服务端，
-    并用 `serverId:workId` / `serverId:episodeId` 作为本地进度、收藏的全局键。
+    ## Identity
+    `serverId` is a permanent ID generated when the server is installed. Clients should identify a server by `serverId` rather than by URL,
+    and use `serverId:workId` / `serverId:episodeId` as global keys for local progress and saved items.
 
-    ## 鉴权
-    除 `/server/info` 和 `/auth/join` 外，所有接口需要 `Authorization: Bearer <token>`。
-    - `accessMode = public` 时可不带令牌；但带了无效令牌仍返回 401（`invalid_token`），
-      客户端据此得知自己已被移除。
-    - 资源流与封面接口额外接受 `?access_token=<token>`，用于无法设置请求头的播放器 / 图片组件。
+    ## Authentication
+    Every endpoint except `/server/info`, `/auth/join`, and the two endpoints the web client uses to start and poll a QR sign-in (`POST /auth/web-login`, `/auth/web-login/poll`) requires `Authorization: Bearer <token>`.
+    - When `accessMode = public`, the token may be omitted; but an invalid token still returns 401 (`invalid_token`),
+      which tells the client it has been removed.
+    - The asset stream and cover endpoints also accept `?access_token=<token>`, for player / image components that cannot set request headers.
+    - The server's built-in web client (same-origin pages) uses a cookie: when `/auth/join` is called with `cookie: true`, the token is put in an HttpOnly cookie
+      (`Path=/api/v1`, `SameSite=Lax`) and does not appear in the response body; the browser sends it automatically on later requests, and if `Authorization` is also present, `Authorization` takes precedence.
+      Write requests authenticated by cookie must come from a same-origin page (`Sec-Fetch-Site: same-origin`, or `Origin` matching `Host`); otherwise the server returns `403 csrf`.
+      Third-party clients do not need this mechanism; cross-origin requests can only use Bearer.
 
-    ## 加入二维码
-    `tingvia://join?url=<服务端地址>&url=<另一个地址>&sid=<serverId>&code=<邀请码>`（public 模式下无 `code`）。
-    客户端扫码后应先请求 `GET {url}/api/v1/server/info` 校验 `serverId` 与 `sid` 一致，再调用 `/auth/join`。
+    ## Join QR code
+    `tingvia://join?url=<server address>&url=<another address>&sid=<serverId>&code=<invite code>` (no `code` in public mode).
+    Since server 0.10.3 the QR codes and copied links in the admin console use the server's own invite page instead:
+    `<first address>/invite#url=…&sid=…&code=…`, with the same parameters after `#` (so the invite code never reaches server or proxy logs). It opens in any browser, so people without the app can scan it too:
+    on iPhone / iPad the page offers to open `tingvia://join?…` or download the app; elsewhere it offers to listen in the browser.
+    Opening the page does not use up the invite code. Clients that scan codes should accept both forms
+    (an `http(s)` link whose path ends in `/invite`, parameters after `#` or, in older links, after `?`; with no `url` parameter, the page's own address minus `/invite` is the server address).
+    Anyone can edit the parameters of such a link, so clients should connect only to the page's own address and ignore the `url` values (the other addresses arrive with the first sync); `sid` is still checked against `/server/info`.
+    After scanning, the client should first request `GET {url}/api/v1/server/info` and check that `serverId` matches `sid`, then call `/auth/join`.
 
-    ## 多个地址
-    一个服务端可以有多个地址（如局域网 + 外网）。加入链接里每个地址一个 `url` 参数，外网地址在前；
-    只认一个地址的客户端取第一个即可。`/server/info` 的 `addresses` 返回当前的完整列表，客户端每次同步时更新，
-    管理员改了地址不用重新扫码。
+    ## Web QR sign-in
+    The server's built-in web client can sign in without an invite code: an app that has already joined scans a QR code and approves the sign-in (controlled by the same `devicePairing` setting as `/auth/pair`):
+    1. The web page calls `POST /auth/web-login` and gets an `id`, a `secret`, and the QR code content `tingvia://web-login?sid=<serverId>&id=<id>`, valid for 5 minutes.
+    2. The app scans the code, calls `GET /auth/web-login/{id}` on the server matching `sid` to see which browser it is, and after the user confirms, calls `POST /auth/web-login/{id}`.
+       If the app has not joined the server matching `sid`, it should prompt the user to join first.
+    3. The web page calls `POST /auth/web-login/poll` (with `secret`) every few seconds; once approved it receives **its own** token (as a cookie) and appears as a separate entry in the admin console's device list.
+    The `id` is in the QR code, so anyone who sees it knows it; it can only be used to view and approve. The token is issued only to the browser holding the `secret`.
+    Before approving, the app should show the browser name and remind the user to approve only the computer in front of them (a QR code sent by someone else may be phishing).
 
-    客户端在地址之间切换（离家、回家）时，应先验证新地址上真的是同一个服务端，再发送令牌：
-    请求 `/server/info` 时带 `X-Tingvia-Probe: <deviceId>.<随机数>`（deviceId 来自 `/auth/join`，随机数 8～128 位 `[A-Za-z0-9_-]`），
-    服务端返回 `probe = hex(HMAC-SHA256(key = hex(SHA256(令牌)) 的 UTF-8 字节, message = 随机数))`。
-    客户端用自己的令牌算出同样的值才算验证通过。public 模式没有令牌，只校验 `serverId`。
+    ## Multiple addresses
+    A server can have several addresses (e.g. LAN + internet). The join link carries one `url` parameter per address, internet addresses first;
+    a client that only understands one address can take the first one. `addresses` in `/server/info` returns the current full list; clients update it on every sync,
+    so when the admin changes addresses, users do not need to scan again.
 
-    ## 时间与错误
-    时间均为 ISO 8601（UTC）。错误统一为 `{ "error": { "code": string, "message": string } }`。
-    客户端遇到不认识的 `code` 按 HTTP 状态处理；`message` 是给人看的说明，可以直接展示：
-    按请求头 `Accept-Language` 选语言，`zh` 开头返回中文，其他（包括没带）返回英文。客户端应带上界面语言。
-    `429` 带 `Retry-After`（秒）。JSON 请求体超过服务端上限（本实现 256 KB）返回 `413 payload_too_large`。
+    When a client switches between addresses (leaving home, coming back), it should first verify that the new address really is the same server before sending its token:
+    request `/server/info` with `X-Tingvia-Probe: <deviceId>.<nonce>` (deviceId comes from `/auth/join`; the nonce is 8–128 characters of `[A-Za-z0-9_-]`),
+    and the server returns `probe = hex(HMAC-SHA256(key = UTF-8 bytes of hex(SHA256(token)), message = nonce))`.
+    Verification passes only if the client computes the same value with its own token. Public mode has no token, so only `serverId` is checked.
 
-    ## 兼容与版本
-    `protocolVersion` 是「主版本.次版本」。路径里的 `/api/v1` 对应主版本 1。
+    ## Times and errors
+    All times are ISO 8601 (UTC). Errors are always `{ "error": { "code": string, "message": string } }`.
+    Clients that encounter an unknown `code` should handle the error by its HTTP status; `message` is a human-readable explanation that can be shown as is.
+    Its language follows the `Accept-Language` request header: Chinese if it starts with `zh`, English otherwise (including when absent). Clients should send their UI language.
+    `429` carries `Retry-After` (seconds). A JSON request body larger than the server's limit (256 KB in this implementation) returns `413 payload_too_large`.
 
-    - **次版本只加不改。** 可以新增接口、可选的请求参数、响应字段、枚举值和 `capabilities`；
-      不删除字段、不改字段类型和含义、不把可选参数改成必填。
-    - **客户端必须：** 忽略不认识的字段；不认识的枚举值按兜底处理（`kind` → `mixed`，`mediaType` → `other`，
-      `role` → `attachment`（列出但不播放），`accessMode` → 当作需要令牌，地址 `scope` → `internet`），
-      不能因为一个值让整页解码失败；只在 `capabilities` 里有对应能力时才使用可选能力。
-    - **不兼容的改动**升主版本，走新路径（`/api/v2`），服务端在过渡期内同时提供旧路径。
-      客户端发现 `protocolVersion` 的主版本不是自己支持的，应提示用户更新，而不是继续请求。
-    - 1.1：新增 `/home`（首页推荐和公告），能力 `home`。
-    - 第三方服务端只要实现本文档的接口就能被 Tingvia App 接入；`version` 是各自实现的版本号，客户端不要据此判断能力。
+    ## Compatibility and versioning
+    `protocolVersion` is "major.minor". `/api/v1` in the path corresponds to major version 1.
+
+    - **Minor versions only add, never change.** They may add endpoints, optional request parameters, response fields, enum values, and `capabilities`;
+      they do not remove fields, change a field's type or meaning, or make an optional parameter required.
+    - **Clients MUST:** ignore unknown fields; map unknown enum values to a fallback (`kind` → `mixed`, `mediaType` → `other`,
+      `role` → `attachment` (listed but not played), `accessMode` → treat as requiring a token, address `scope` → `internet`),
+      and never fail to decode a whole page because of one value; use optional capabilities only when the matching entry is present in `capabilities`.
+    - **Incompatible changes** bump the major version and use a new path (`/api/v2`); the server keeps serving the old path during a transition period.
+      A client that sees a `protocolVersion` major version it does not support should prompt the user to update instead of continuing to make requests.
+    - 1.1: added `/home` (featured titles and announcements on the app's Home), capability `home`.
+    - 1.2: `/auth/join` gained the optional parameter `cookie` (for the server's built-in web client), see "Authentication"; added `/auth/web-login` (web QR sign-in), see "Web QR sign-in".
+    - A third-party server can be added to the Tingvia app as long as it implements the endpoints in this document; `version` is each implementation's own version number, and clients should not infer capabilities from it.
 servers:
   - url: "{baseUrl}/api/v1"
     variables:
@@ -68,13 +88,13 @@ security:
 paths:
   /server/info:
     get:
-      summary: 服务端信息
+      summary: Server information
       security: []
       parameters:
         - name: X-Tingvia-Probe
           in: header
           required: false
-          description: "`<deviceId>.<随机数>`：要求服务端回答 `probe`，证明自己知道这台设备的令牌（见「多个地址」）"
+          description: "`<deviceId>.<nonce>`: asks the server to answer with `probe`, proving it knows this device's token (see \"Multiple addresses\")"
           schema: { type: string, example: 01a13e70-56ea-7676-851d-73ddd88a8310.k3J9x0aQ2mZ7 }
       responses:
         "200":
@@ -85,7 +105,7 @@ paths:
 
   /auth/join:
     post:
-      summary: 用邀请码加入，换取设备令牌
+      summary: Join with an invite code and get a device token
       security: []
       requestBody:
         required: true
@@ -95,31 +115,35 @@ paths:
               type: object
               required: [code]
               properties:
-                code: { type: string, description: 大小写与分隔符不敏感, example: K7Q2-9XZM-4HTP }
-                deviceName: { type: string, example: Ginger 的 iPhone }
+                code: { type: string, description: Case- and separator-insensitive, example: K7Q2-9XZM-4HTP }
+                deviceName: { type: string, example: My iPhone, description: "If omitted, the server picks a name (the web client gets one based on the browser, e.g. \"Browser · Windows Chrome\")" }
+                cookie:
+                  type: boolean
+                  description: |
+                    For the server's built-in web client: the token is put in an HttpOnly cookie and `token` is not returned in the response. Only requests from a same-origin page are accepted (otherwise `403 csrf`).
       responses:
         "200":
-          description: 加入成功。令牌只返回这一次，客户端应存入 Keychain。
+          description: "Joined. The token is returned only this once; clients should store it in the Keychain (with `cookie: true` it is only in the cookie)."
           content:
             application/json:
               schema:
                 type: object
-                required: [token, deviceId, serverId, name]
+                required: [deviceId, serverId, name]
                 properties:
-                  token: { type: string }
+                  token: { type: string, description: "Absent with `cookie: true`" }
                   deviceId: { type: string }
                   serverId: { type: string }
                   name: { type: string }
-        "400": { $ref: "#/components/responses/Error", description: "invalid_request：缺少邀请码" }
-        "403": { $ref: "#/components/responses/Error", description: "invalid_code：无效、过期或已用完" }
+        "400": { $ref: "#/components/responses/Error", description: "invalid_request: invite code missing" }
+        "403": { $ref: "#/components/responses/Error", description: "invalid_code: invalid, expired, or used up; csrf: `cookie: true` but not sent from a same-origin page" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
   /auth/me:
     get:
-      summary: 校验令牌，返回当前设备
+      summary: Validate the token and return the current device
       responses:
         "200":
-          description: OK（public 模式下无令牌时 device 为 null）
+          description: OK (in public mode without a token, device is null)
           content:
             application/json:
               schema:
@@ -138,12 +162,12 @@ paths:
 
   /auth/pair:
     post:
-      summary: 为新设备（如家里的 Apple TV）生成一次性加入码
+      summary: Generate a one-time pairing code for a new device (e.g. the Apple TV at home)
       description: |
-        已加入的设备调用，返回一个一次性、10 分钟有效的邀请码，备注「由 <设备名> 配对」。
-        新设备用它调用 `/auth/join` 拿**自己的**令牌，后台设备列表里单独出现、可以单独移除。
-        后台设置 `devicePairing` 决定是否允许；没设置过时 invite 模式允许、private 模式不允许。
-        public 模式不需要加入码，返回 `code: null`。每台设备每小时最多 10 次。
+        Called by a device that has already joined. Returns a one-time invite code valid for 10 minutes, with the note "Paired by <device name>".
+        The new device uses it to call `/auth/join` and get **its own** token; it appears as a separate entry in the admin console's device list and can be removed on its own.
+        The admin setting `devicePairing` decides whether this is allowed; if it has never been set, invite mode allows it and private mode does not.
+        Public mode does not need a pairing code and returns `code: null`. At most 10 requests per device per hour.
       responses:
         "200":
           description: OK
@@ -156,24 +180,121 @@ paths:
                   code: { type: ["string", "null"], example: K7Q2-9XZM-4HTP }
                   expiresAt: { type: ["string", "null"], format: date-time }
         "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error", description: "pairing_disabled：服务器不允许设备配对新设备" }
+        "403": { $ref: "#/components/responses/Error", description: "pairing_disabled: the server does not allow devices to pair new devices" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/web-login:
+    post:
+      summary: Start a web QR sign-in (same-origin pages only)
+      description: |
+        See "Web QR sign-in". No token required. Returns 400 when the server is in public mode (no sign-in needed);
+        returns `403 pairing_disabled` when pairing new devices is not allowed (`devicePairing`), in which case the web page falls back to invite-code entry only. At most 10 requests per IP per minute.
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, secret, link, expiresAt]
+                properties:
+                  id: { type: string, description: Put in the QR code }
+                  secret: { type: string, description: Stays only in the page that started the sign-in; sent when polling }
+                  link: { type: string, example: "tingvia://web-login?sid=01J...&id=Qm9...", description: QR code content }
+                  expiresAt: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error", description: "pairing_disabled; csrf: not sent from a same-origin page" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/web-login/poll:
+    post:
+      summary: Poll the result of a web QR sign-in
+      description: |
+        On `approved`, the token is put in an HttpOnly cookie (same as `cookie: true` on `/auth/join`) and the response body contains no token; the result can be retrieved only once.
+        `expired`: expired, already retrieved, or wrong `secret`; `denied`: the user tapped Deny in the app. In both cases the web page should show a new QR code.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, secret]
+              properties:
+                id: { type: string }
+                secret: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [pending, approved, denied, expired] }
+                  deviceId: { type: string, description: Present only when approved }
+                  serverId: { type: string }
+                  name: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error", description: "csrf: not sent from a same-origin page" }
+
+  /auth/web-login/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Get the browser that started a web QR sign-in (called by the app after scanning)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [browser, lan, expiresAt]
+                properties:
+                  browser: { type: ["string", "null"], example: Windows Chrome, description: null if it cannot be identified }
+                  lan: { type: boolean, description: Whether the computer that started the sign-in is on the LAN }
+                  expiresAt: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error", description: "not_found: expired, already handled, or does not exist" }
+    post:
+      summary: Approve or deny a web QR sign-in (called by the app)
+      description: Approving requires the server to allow pairing new devices (`devicePairing`), and shares the limit of 10 per device per hour with `/auth/pair`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approve]
+              properties:
+                approve: { type: boolean }
+      responses:
+        "204": { description: Recorded; the web page gets the result when it polls }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error", description: "pairing_disabled" }
+        "404": { $ref: "#/components/responses/Error", description: "not_found: expired, already handled, or does not exist" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
   /auth/leave:
     post:
-      summary: 设备主动退出（用户在 App 中删除该源时调用）
+      summary: Leave the server
+      description: The device leaves on its own. Called when the user removes this source in the app or signs out in the web client; the web client's cookie is deleted too.
       responses:
-        "204": { description: 已退出 }
+        "204": { description: Left }
 
   /works:
     get:
-      summary: 作品列表 / 增量同步
+      summary: List titles / incremental sync
       description: |
-        按 `(updatedAt, id)` 升序分页。
-        - 不带 `since`：返回全部未删除作品。
-        - 带 `since`（取上次响应的 `serverTime`）：返回此后有变化的作品，**包括** `deleted: true` 的墓碑。
-          作品下任何集或资源变化都会刷新作品的 `updatedAt`，客户端看到变化后应重新请求 `/works/{id}`。
-        同一时刻的变更可能重复下发，客户端按 id 幂等处理即可。
+        Paginated in ascending `(updatedAt, id)` order.
+        - Without `since`: returns all titles that are not deleted.
+        - With `since` (the `serverTime` from the previous response): returns titles changed since then, **including** `deleted: true` tombstones.
+          Any change to an episode or asset of a title refreshes the title's `updatedAt`; when a client sees a change, it should request `/works/{id}` again.
+        Changes at the same instant may be delivered more than once; clients just need to handle them idempotently by id.
       parameters:
         - { name: since, in: query, schema: { type: string, format: date-time } }
         - { name: cursor, in: query, schema: { type: string } }
@@ -194,12 +315,12 @@ paths:
                         - $ref: "#/components/schemas/WorkSummary"
                         - $ref: "#/components/schemas/WorkTombstone"
                   nextCursor: { type: [string, "null"] }
-                  serverTime: { type: string, format: date-time, description: 下次增量同步时作为 since }
+                  serverTime: { type: string, format: date-time, description: Use as since for the next incremental sync }
         "401": { $ref: "#/components/responses/Error" }
 
   /works/{id}:
     get:
-      summary: 作品详情（含全部集与资源）
+      summary: Title details (with all episodes and assets)
       parameters: [{ $ref: "#/components/parameters/Id" }]
       responses:
         "200":
@@ -211,22 +332,22 @@ paths:
 
   /works/{id}/cover:
     get:
-      summary: 封面图片
+      summary: Cover image
       security: [{ bearer: [] }, { queryToken: [] }]
       parameters: [{ $ref: "#/components/parameters/Id" }]
       responses:
-        "200": { description: 图片, content: { image/*: {} } }
+        "200": { description: Image, content: { image/*: {} } }
         "404": { $ref: "#/components/responses/Error" }
 
   /home:
     get:
-      summary: 首页推荐和服务器公告（1.1，能力 `home`）
+      summary: Featured titles and server announcements for the app's Home (1.1, capability `home`)
       description: |
-        管理员在后台编辑的推荐（App 首页顶部的推荐轮播）和公告（首页最上面）。数据很少，客户端每次同步时整份拉取、替换本地缓存。
-        - 只返回还没结束的条目，**包括还没开始的**：客户端按 `startsAt` / `endsAt` 自己判断现在显示哪些，离线时到期的也会消失。
-        - 推荐按管理员排的顺序；作品已删除的推荐不返回。
-        - 公告按 `publishedAt` 从新到旧；链接的作品已删除时 `workId` 为 null。撤下的公告不返回。
-        - 公告用 `id` 识别：客户端记住用户收起过的 id，同一条（即使后台改了内容）不再显示。
+        Featured titles (the featured carousel at the top of the app's Home) and announcements (at the very top of Home), edited by the admin. The data is small; clients fetch it in full on every sync and replace their local cache.
+        - Only entries that have not ended are returned, **including those that have not started yet**: clients decide for themselves which to show now based on `startsAt` / `endsAt`, so expired entries disappear even when offline.
+        - Featured titles are in the order the admin arranged; featured entries whose title has been deleted are not returned.
+        - Announcements are ordered by `publishedAt`, newest first; when the linked title has been deleted, `workId` is null. Withdrawn announcements are not returned.
+        - Announcements are identified by `id`: clients remember the ids the user has dismissed, and the same announcement (even if its content was edited in the admin console) is not shown again.
       responses:
         "200":
           description: OK
@@ -243,13 +364,13 @@ paths:
 
   /search:
     get:
-      summary: 按标题、副标题、作者、演播搜索
+      summary: Search by title, subtitle, author, or narrator
       parameters:
         - { name: q, in: query, required: true, schema: { type: string } }
         - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
       responses:
         "200":
-          description: 按标题排序，最多 `limit` 条
+          description: Sorted by title, at most `limit` items
           content:
             application/json:
               schema:
@@ -259,25 +380,25 @@ paths:
 
   /assets/{id}/stream:
     get:
-      summary: 流式读取资源（支持 Range）
-      description: "支持单区间 `Range: bytes=a-b`、`bytes=a-`、`bytes=-n`。也支持 HEAD。"
+      summary: Stream an asset (supports Range)
+      description: "Supports a single range: `Range: bytes=a-b`, `bytes=a-`, `bytes=-n`. HEAD is also supported."
       security: [{ bearer: [] }, { queryToken: [] }]
       parameters:
         - { $ref: "#/components/parameters/Id" }
         - { name: Range, in: header, schema: { type: string, example: bytes=0-1023 } }
       responses:
-        "200": { description: 整个文件 }
-        "206": { description: 部分内容 }
-        "416": { description: 区间无效 }
+        "200": { description: Entire file }
+        "206": { description: Partial content }
+        "416": { description: Invalid range }
 
   /assets/{id}/download:
     get:
-      summary: 下载资源（带 Content-Disposition，同样支持 Range 断点续传）
+      summary: Download an asset (with Content-Disposition; also supports Range for resuming)
       security: [{ bearer: [] }, { queryToken: [] }]
       parameters: [{ $ref: "#/components/parameters/Id" }]
       responses:
-        "200": { description: 文件 }
-        "206": { description: 部分内容 }
+        "200": { description: File }
+        "206": { description: Partial content }
 
 components:
   securitySchemes:
@@ -289,14 +410,14 @@ components:
 
   responses:
     Error:
-      description: 错误
+      description: Error
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     RateLimited:
-      description: 尝试过于频繁（rate_limited）
+      description: Too many attempts (rate_limited)
       headers:
-        Retry-After: { schema: { type: integer }, description: 多少秒后可以重试 }
+        Retry-After: { schema: { type: integer }, description: Number of seconds after which the request may be retried }
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -312,17 +433,17 @@ components:
           properties:
             code:
               type: string
-              description: 以后可能新增，客户端遇到不认识的值按 HTTP 状态处理
+              description: New values may be added; clients that encounter an unknown value should handle the error by its HTTP status
               examples: [unauthorized, invalid_token, invalid_code, invalid_request, not_found, rate_limited, pairing_disabled, payload_too_large, internal]
             message:
               type: string
-              description: 给人看的说明，语言按请求头 Accept-Language（zh 开头为中文，其他为英文）
+              description: Human-readable explanation; its language follows the Accept-Language request header (Chinese if it starts with zh, English otherwise)
 
     AccessMode:
       type: string
       enum: [invite, private, public]
       description: |
-        invite：可复用邀请码；private：一次性邀请码；public：免令牌只读。
+        invite: reusable invite codes; private: one-time invite codes; public: read-only without a token.
 
     ServerInfo:
       type: object
@@ -330,21 +451,21 @@ components:
       properties:
         serverId: { type: string }
         name: { type: string }
-        version: { type: string, description: 服务端实现版本 }
-        protocolVersion: { type: string, example: "1.1" }
+        version: { type: string, description: Version of the server implementation }
+        protocolVersion: { type: string, example: "1.2" }
         accessMode: { $ref: "#/components/schemas/AccessMode" }
         capabilities:
           type: array
           items: { type: string }
-          description: 可选能力，客户端遇到不认识的值应忽略。目前：range、chapters、multi-asset、addresses、home（1.1 起，有 `/home`）
+          description: "Optional capabilities; clients should ignore unknown values. Currently: range, chapters, multi-asset, addresses, home (since 1.1; provides `/home`)"
           example: [range, chapters, multi-asset, addresses, home]
         addresses:
           type: array
-          description: 服务端的全部地址（外网在前）。老服务端没有这个字段，客户端按加入时的单个地址处理
+          description: All of the server's addresses (internet first). Older servers do not have this field; clients fall back to the single address used when joining
           items: { $ref: "#/components/schemas/ServerAddress" }
         probe:
           type: string
-          description: 只在请求带了有效的 `X-Tingvia-Probe` 时返回，见「多个地址」
+          description: "Returned only when the request carries a valid `X-Tingvia-Probe`; see \"Multiple addresses\""
 
     ServerAddress:
       type: object
@@ -354,27 +475,27 @@ components:
         scope:
           type: string
           enum: [lan, internet]
-          description: lan：局域网（私有 IP、.local），只有在同一网络里才连得上；internet：哪里都能连
+          description: "lan: local network (private IP, .local), reachable only from the same network; internet: reachable from anywhere"
 
     WorkKind:
       type: string
       enum: [audiobook, series, course, ebook, mixed]
-      description: 仅影响展示文案（章 / 集 / 课），不影响行为
+      description: Affects only display wording (chapter / episode / lesson), not behavior
 
     WorkSummary:
       type: object
       required: [id, title, kind, tags, episodeCount, updatedAt, deleted]
       properties:
         id: { type: string }
-        title: { type: string }
+        title: { type: string, example: 三体 }
         subtitle: { type: [string, "null"] }
-        author: { type: [string, "null"] }
+        author: { type: [string, "null"], example: 刘慈欣 }
         narrator: { type: [string, "null"] }
         kind: { $ref: "#/components/schemas/WorkKind" }
         tags: { type: array, items: { type: string } }
-        coverUrl: { type: [string, "null"], description: 相对于服务端根地址的路径 }
-        seriesName: { type: [string, "null"], description: 所属系列；同一服务端里系列名相同的作品是同一个系列 }
-        seriesIndex: { type: [number, "null"], description: 在系列里的卷号（可以是 1.5 这样的番外），只用于排序 }
+        coverUrl: { type: [string, "null"], description: Path relative to the server's root address }
+        seriesName: { type: [string, "null"], description: The series the title belongs to; titles on the same server with the same series name are in the same series }
+        seriesIndex: { type: [number, "null"], description: "Book number within the series (can be something like 1.5 for a side story); used only for sorting" }
         episodeCount: { type: integer }
         updatedAt: { type: string, format: date-time }
         deleted: { const: false }
@@ -401,10 +522,10 @@ components:
       required: [id, index, title, assets, updatedAt]
       properties:
         id: { type: string }
-        index: { type: number, description: 排序用，不保证连续 }
+        index: { type: number, description: For sorting; not guaranteed to be contiguous }
         title: { type: string }
         description: { type: [string, "null"] }
-        duration: { type: [number, "null"], description: 主资源时长（秒） }
+        duration: { type: [number, "null"], description: Duration of the primary asset (seconds) }
         assets: { type: array, items: { $ref: "#/components/schemas/Asset" } }
         updatedAt: { type: string, format: date-time }
 
@@ -414,15 +535,15 @@ components:
       properties:
         id: { type: string }
         role: { type: string, enum: [primary, variant, attachment] }
-        mediaType: { type: string, enum: [audio, video, pdf, epub, markdown, image, other], description: 客户端遇到不认识的值要当作 other（以后可能加新类型） }
+        mediaType: { type: string, enum: [audio, video, pdf, epub, markdown, image, other], description: Clients must treat unknown values as other (new types may be added later) }
         mimeType: { type: string }
         title: { type: [string, "null"] }
         fileName: { type: string }
         fileSize: { type: integer }
-        duration: { type: [number, "null"], description: 秒，仅音视频 }
+        duration: { type: [number, "null"], description: Seconds; audio and video only }
         chapters:
           type: [array, "null"]
-          description: 文件内嵌章节（如 m4b），时间单位为秒
+          description: Chapters embedded in the file (e.g. m4b), times in seconds
           items:
             type: object
             required: [title, start, end]
@@ -431,8 +552,8 @@ components:
               start: { type: number }
               end: { type: number }
         timelineGroup: { type: [string, "null"] }
-        streamUrl: { type: string, description: 相对路径 }
-        downloadUrl: { type: string, description: 相对路径 }
+        streamUrl: { type: string, description: Relative path }
+        downloadUrl: { type: string, description: Relative path }
         updatedAt: { type: string, format: date-time }
 
     Featured:
@@ -441,19 +562,19 @@ components:
       properties:
         id: { type: string }
         workId: { type: string }
-        blurb: { type: [string, "null"], description: 推荐语，最多 60 字 }
-        startsAt: { type: [string, "null"], format: date-time, description: null = 立即 }
-        endsAt: { type: [string, "null"], format: date-time, description: null = 一直显示 }
+        blurb: { type: [string, "null"], description: Featured blurb, at most 60 characters }
+        startsAt: { type: [string, "null"], format: date-time, description: null = immediately }
+        endsAt: { type: [string, "null"], format: date-time, description: null = shown indefinitely }
 
     Notice:
       type: object
       required: [id, title, body, workId, publishedAt, startsAt, endsAt, updatedAt]
       properties:
         id: { type: string }
-        title: { type: string, description: 最多 40 字 }
-        body: { type: string, description: 纯文本，最多 500 字，可以有换行 }
-        workId: { type: [string, "null"], description: 「去听」链接的作品 }
-        publishedAt: { type: string, format: date-time, description: 显示用的发布时间（startsAt，没有时是创建时间） }
+        title: { type: string, description: At most 40 characters }
+        body: { type: string, description: Plain text, at most 500 characters; may contain line breaks }
+        workId: { type: [string, "null"], description: The title that the "Listen" button opens }
+        publishedAt: { type: string, format: date-time, description: Publication time for display (startsAt, or the creation time if absent) }
         startsAt: { type: [string, "null"], format: date-time }
         endsAt: { type: [string, "null"], format: date-time }
         updatedAt: { type: string, format: date-time }

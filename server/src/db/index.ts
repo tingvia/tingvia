@@ -56,7 +56,7 @@ function backupBeforeMigrating(sqlite: Database, path: string) {
   const target = `${path}.before-${entries[applied]!.tag}`;
   if (existsSync(target)) return;
   sqlite.exec(`VACUUM INTO '${target.replaceAll("'", "''")}'`);
-  console.log(`[tingvia] 数据库升级前已备份到 ${target}`);
+  console.log(`[tingvia] Database backed up to ${target} before upgrading`);
 }
 
 export function getSetting(db: DB, key: string): string | undefined {

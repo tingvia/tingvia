@@ -1,13 +1,15 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
+import { basename, join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
 import type { Config } from "./config";
 import { getSetting, openDatabase, setSetting, type DB } from "./db";
 import { newId, randomToken } from "./lib/crypto";
 import { LibraryManager } from "./library";
 import { adminSessions } from "./db/schema";
+import { relativizeManagedPaths } from "./lib/managed-path";
 
-/** 文档和 docker-compose 示例里的占位密码（小写比较） */
-const PLACEHOLDER_PASSWORDS = new Set(["换成你的密码", "换成你自己的密码", "change-me", "changeme", "password", "your-password"]);
+/** 文档和 docker-compose 示例里的占位密码（去掉首尾空白后小写比较）。NAS 安装向导和套件脚本拒绝同一份名单（test/wizard.test.ts 对照） */
+export const PLACEHOLDER_PASSWORDS = new Set(["换成你的密码", "换成你自己的密码", "change-me", "changeme", "password", "your-password"]);
 
 export const ACCESS_MODES = ["invite", "private", "public"] as const;
 export type AccessMode = (typeof ACCESS_MODES)[number];
@@ -19,13 +21,16 @@ export type AppContext = {
   libraries: LibraryManager;
 };
 
-export const PROTOCOL_VERSION = "1.1";
+export const PROTOCOL_VERSION = "1.2";
 /** 服务端实现版本，和 package.json 一致（单文件二进制里也能读到：编译时内联） */
 export const SERVER_VERSION: string = pkg.version;
 
 export async function createContext(config: Config, log: (msg: string) => void = console.log): Promise<AppContext> {
   mkdirSync(config.mediaDir, { recursive: true });
   const db = openDatabase(config.dbPath);
+  // 老版本给上传的资源、封面存了绝对路径：改成相对数据目录 media 的，数据目录挪了位置也能找到
+  const relativized = relativizeManagedPaths(db);
+  if (relativized > 0) log(`[tingvia] Changed ${relativized} uploaded file path(s) to be relative to the data directory`);
 
   let serverId = getSetting(db, "serverId");
   if (!serverId) {
@@ -38,7 +43,7 @@ export async function createContext(config: Config, log: (msg: string) => void =
   // 文档、docker-compose 里的占位密码没改就启动：不能让一个公开的字符串成为真正的管理员密码
   let envPassword = config.adminPassword;
   if (envPassword && PLACEHOLDER_PASSWORDS.has(envPassword.trim().toLowerCase())) {
-    log("[tingvia] 警告：TINGVIA_ADMIN_PASSWORD 还是示例里的占位密码，已忽略，改用随机密码。请换成你自己的密码。");
+    log("[tingvia] Warning: TINGVIA_ADMIN_PASSWORD is still the placeholder from the example, so it was ignored and a random password is used instead. Set a password of your own.");
     envPassword = null;
   }
   const reset = config.resetAdminPassword;
@@ -47,12 +52,14 @@ export async function createContext(config: Config, log: (msg: string) => void =
     setSetting(db, "adminPasswordHash", await Bun.password.hash(password));
     if (reset) {
       db.delete(adminSessions).run();
-      log("[tingvia] 已按 TINGVIA_RESET_ADMIN_PASSWORD 重设管理员密码，所有后台登录已失效。确认能登录后请去掉这个环境变量。");
+      log("[tingvia] Admin password reset because TINGVIA_RESET_ADMIN_PASSWORD is set; all admin sessions were signed out. Remove this environment variable once you can sign in.");
     }
     if (!envPassword) {
-      log(`[tingvia] 已生成管理员${reset ? "" : "初始"}密码：${password}  （登录后台后请尽快修改）`);
+      log(`[tingvia] Generated ${reset ? "a new" : "an initial"} admin password: ${password}  (change it in the admin after signing in)`);
     }
   }
+
+  await applyPasswordResetFile(db, config.dataDir, log);
 
   const libraries = new LibraryManager(db, {
     dataDir: config.dataDir,
@@ -63,6 +70,7 @@ export async function createContext(config: Config, log: (msg: string) => void =
     log,
   });
   libraries.syncEnv();
+  libraries.importPending(join(config.dataDir, "pending-libraries"));
 
   return { config, db, serverId, libraries };
 }
@@ -141,4 +149,103 @@ export function getAddresses(ctx: AppContext, requestUrl: string): ServerAddress
     add(origin, addressScope(origin));
   }
   return [...all.filter((a) => a.scope === "internet"), ...all.filter((a) => a.scope === "lan")];
+}
+
+/** 忘记管理员密码时，NAS 套件脚本（群晖升级向导）或用户自己把新密码写进数据目录里的这个文件 */
+export const PASSWORD_RESET_FILE = "reset-admin-password";
+
+/**
+ * 飞牛 config_callback 把「应用设置 → 重设管理员密码」里的值写到这个文件。和 reset-admin-password 不同：
+ * 向导的值之后每次回调（比如改授权目录）都可能还带着，所以只有和上次向导交过的值不同时才重设——
+ * 否则管理员在后台改过密码后，一次无关的回调就会把密码改回向导里的旧值。上次的值用 argon2 记在数据库（wizardPasswordHash），
+ * 后台改密码不动它：想再用向导重设，要填一个和上次不同的密码（向导说明里写了）
+ */
+export const WIZARD_PASSWORD_FILE = "wizard-admin-password";
+/** 0.10.3 以前的飞牛版本已经交过这个值（旧记号对得上）：只记下来，不重设。config_callback 升级后第一次回调时写 */
+export const WIZARD_PASSWORD_KNOWN_FILE = "wizard-admin-password.known";
+
+/** 处理过或读不了的文件记下来（按文件），免得每 15 秒重设一次、把刚登录的人踢出去，或反复刷同一条日志 */
+const lastResetStamps = new Map<string, string>();
+
+/** 读出重设文件里的密码；没有、读不了或这个版本已经处理过时返回 null */
+function readResetFile(file: string, log: (msg: string) => void): string | null {
+  let stamp: string;
+  try {
+    const st = statSync(file);
+    // chmod / chown 只改 ctime：照日志提示改了权限之后要能重新读
+    stamp = `${st.ino}:${st.mtimeMs}:${st.ctimeMs}:${st.size}`;
+  } catch {
+    return null;
+  }
+  if (lastResetStamps.get(file) === stamp) return null;
+  try {
+    return readFileSync(file, "utf8").replace(/\r?\n$/, "");
+  } catch (e) {
+    // 典型情况：NAS 的脚本以 root 写了这个文件、权限 600，服务端（应用用户）读不了。不记日志的话完全看不出为什么没重设
+    lastResetStamps.set(file, stamp);
+    log(`[tingvia] Couldn't read ${file}: ${(e as Error).message}. Password not reset; make the file readable by the user running Tingvia`);
+    return null;
+  }
+}
+
+function removeResetFile(file: string, log: (msg: string) => void) {
+  try {
+    unlinkSync(file);
+    lastResetStamps.delete(file);
+  } catch (e) {
+    try {
+      const st = statSync(file);
+      lastResetStamps.set(file, `${st.ino}:${st.mtimeMs}:${st.ctimeMs}:${st.size}`);
+    } catch {}
+    log(`[tingvia] Couldn't delete ${file}: ${(e as Error).message}. Please delete it manually`);
+  }
+}
+
+async function resetAdminPassword(db: DB, password: string, file: string, log: (msg: string) => void): Promise<boolean> {
+  if (password.length < 8) log(`[tingvia] The new password in ${file} is shorter than 8 characters; password not reset`);
+  else if (PLACEHOLDER_PASSWORDS.has(password.trim().toLowerCase())) log(`[tingvia] ${file} still contains a placeholder password from the examples; password not reset`);
+  else {
+    setSetting(db, "adminPasswordHash", await Bun.password.hash(password));
+    db.delete(adminSessions).run();
+    log(`[tingvia] Admin password reset from ${basename(file)}; all admin sessions were signed out`);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 数据目录里有 reset-admin-password（内容就是新密码，只去掉结尾的换行）：重设管理员密码、让所有后台登录失效，然后删掉文件。
+ * 飞牛向导写的 wizard-admin-password 同理，但和上次向导的值相同时不重设（见 WIZARD_PASSWORD_FILE）。
+ * 启动时看一次，运行中每 15 秒看一次（index.ts），不用重启服务。返回是否重设了
+ */
+export async function applyPasswordResetFile(db: DB, dataDir: string, log: (msg: string) => void = console.log): Promise<boolean> {
+  let ok = false;
+
+  const known = join(dataDir, WIZARD_PASSWORD_KNOWN_FILE);
+  const knownPassword = readResetFile(known, log);
+  if (knownPassword !== null) {
+    setSetting(db, "wizardPasswordHash", await Bun.password.hash(knownPassword));
+    removeResetFile(known, log);
+  }
+
+  const wizard = join(dataDir, WIZARD_PASSWORD_FILE);
+  const wizardPassword = readResetFile(wizard, log);
+  if (wizardPassword !== null) {
+    const last = getSetting(db, "wizardPasswordHash");
+    if (last && (await Bun.password.verify(wizardPassword, last))) {
+      // 回调带着上次的值（改授权目录等），不是新的重设请求
+    } else {
+      ok = await resetAdminPassword(db, wizardPassword, wizard, log);
+      if (ok) setSetting(db, "wizardPasswordHash", await Bun.password.hash(wizardPassword));
+    }
+    removeResetFile(wizard, log);
+  }
+
+  const file = join(dataDir, PASSWORD_RESET_FILE);
+  const password = readResetFile(file, log);
+  if (password !== null) {
+    if (await resetAdminPassword(db, password, file, log)) ok = true;
+    removeResetFile(file, log);
+  }
+  return ok;
 }

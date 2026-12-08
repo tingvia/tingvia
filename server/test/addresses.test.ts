@@ -53,9 +53,22 @@ describe("地址列表", () => {
     expect((await info()).addresses).toEqual([{ url: "http://192.168.1.10:8080", scope: "lan" }]);
   });
 
+  test("没设置过对外地址：设置接口分开返回保存值（空）和默认值（请求的地址），只改别的设置不会把它固化", async () => {
+    let s: any = await (await admin("/settings")).json();
+    expect(s.publicUrlSaved).toBe("");
+    expect(s.publicUrlDefault).toBe("http://192.168.1.10:8080");
+    expect(s.publicUrl).toBe("http://192.168.1.10:8080");
+    s = await (await admin("/settings", { method: "PATCH", body: JSON.stringify({ name: "改个名" }) })).json();
+    expect(s.publicUrlSaved).toBe("");
+    // 换个地址打开后台：默认值跟着变，说明没存下来
+    const other: any = await (await app.request("http://nas.local:8080/admin/api/settings", { headers: { cookie, "x-tingvia-admin": "1" } })).json();
+    expect(other.publicUrl).toBe("http://nas.local:8080");
+  });
+
   test("后台设置对外地址和局域网地址：外网排前面；二维码里每个地址一个 url 参数", async () => {
     const s: any = await (await admin("/settings", { method: "PATCH", body: JSON.stringify({ publicUrl: "https://audio.example.com/", lanUrls: ["http://192.168.1.10:8080/", "http://nas.local:8080", "http://nas.local:8080"] }) })).json();
     expect(s.lanUrls).toEqual(["http://192.168.1.10:8080", "http://nas.local:8080"]);
+    expect(s.publicUrlSaved).toBe("https://audio.example.com");
     expect(s.addresses).toEqual([
       { url: "https://audio.example.com", scope: "internet" },
       { url: "http://192.168.1.10:8080", scope: "lan" },
@@ -73,6 +86,12 @@ describe("地址列表", () => {
     // 老客户端只取第一个 url
     expect(link.searchParams.get("url")).toBe("https://audio.example.com");
     expect(link.searchParams.get("sid")).toBe(ctx.serverId);
+    // 邀请网页放在第一个地址（外网）下，带同样的参数
+    const page = new URL(inv.inviteUrl);
+    expect(page.origin + page.pathname).toBe("https://audio.example.com/invite");
+    // 参数在 # 后面（不进访问日志）
+    expect(page.search).toBe("");
+    expect(page.hash).toBe(`#${link.search.slice(1)}`);
   });
 
   test("格式不对的局域网地址被拒绝", async () => {

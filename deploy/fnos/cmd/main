@@ -1,0 +1,106 @@
+#!/bin/bash
+set -eu
+umask 077
+
+bin="$TRIM_APPDEST/bin/tingvia-server"
+pid_file="$TRIM_PKGVAR/tingvia.pid"
+log_file="$TRIM_PKGVAR/tingvia.log"
+password_file="$TRIM_PKGVAR/initial-password"
+read -r boot_id < /proc/sys/kernel/random/boot_id
+
+process_start_time() {
+  local stat
+  local -a fields
+  read -r stat 2>/dev/null < "/proc/$1/stat" || return 1
+  # The command name in parentheses may contain spaces. Field 22 is start time.
+  read -ra fields <<< "${stat##*) }"
+  [[ ${fields[0]:-Z} != Z && -n ${fields[19]:-} ]] || return 1
+  printf '%s\n' "${fields[19]}"
+}
+
+running() {
+  local started saved_boot current
+  [[ -r "$pid_file" ]] || return 1
+  read -r pid started saved_boot < "$pid_file" || return 1
+  [[ $pid =~ ^[1-9][0-9]*$ && $saved_boot == "$boot_id" ]] || return 1
+  current="$(process_start_time "$pid")" || return 1
+  [[ $current == "$started" ]]
+}
+
+stop() {
+  if running; then
+    kill -TERM "$pid" || return 1
+    for ((attempt = 0; attempt < 10; attempt++)); do
+      running || break
+      sleep 1
+    done
+    if running; then
+      return 1
+    fi
+  fi
+  rm -f "$pid_file"
+}
+
+case ${1:-} in
+  status)
+    running && exit 0
+    exit 3
+    ;;
+  start|stop)
+    # Serialize lifecycle requests. The server closes this descriptor when spawned.
+    exec 9>"$TRIM_PKGVAR/lifecycle.lock"
+    flock -x 9
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+
+if [[ $1 == stop ]]; then
+  stop
+  exit
+fi
+
+running && exit 0
+export PORT=8080
+if [[ -r "$TRIM_PKGVAR/port" ]]; then
+  # 空文件时 read 返回非 0，set -e 下不能让启动中断；读到的不是端口号就用默认值
+  read -r PORT < "$TRIM_PKGVAR/port" || true
+  [[ $PORT =~ ^[1-9][0-9]{0,4}$ ]] || PORT=8080
+fi
+export TINGVIA_DATA_DIR="$TRIM_PKGVAR/data"
+# 目录选择器列出授权目录、给出飞牛的授权步骤；新授权的目录由 sync-paths.sh 交给服务端加成媒体库
+export TINGVIA_NAS=fnos TINGVIA_NAS_PATHS_FILE="$TRIM_PKGVAR/accessible-paths"
+# 改过飞牛桌面端口的，在「应用设置」里填（cmd/config_callback 写这个文件），服务端每次现读
+export TINGVIA_NAS_DESKTOP_PORTS_FILE="$TRIM_PKGVAR/desktop-ports"
+"$TRIM_APPDEST/sync-paths.sh" || true
+unset TINGVIA_LIBRARIES wizard_admin_password wizard_reset_password
+if [[ -r "$password_file" ]]; then
+  TINGVIA_ADMIN_PASSWORD=
+  IFS= read -r -d '' TINGVIA_ADMIN_PASSWORD < "$password_file" || true
+  export TINGVIA_ADMIN_PASSWORD
+fi
+
+# Keep the previous run available for diagnosis and check readiness in the new log.
+if [[ -f "$log_file" ]]; then
+  mv -f "$log_file" "$log_file.previous"
+fi
+nohup "$bin" 9>&- </dev/null >"$log_file" 2>&1 &
+child=$!
+if started="$(process_start_time "$child")"; then
+  printf '%s %s %s\n' "$child" "$started" "$boot_id" > "$pid_file"
+  for ((attempt = 0; attempt < 30; attempt++)); do
+    running || break
+    if grep -Fq '[tingvia] Listening on ' "$log_file"; then
+      rm -f "$password_file"
+      exit 0
+    fi
+    sleep 1
+  done
+fi
+
+stop || true
+if [[ -n ${TRIM_TEMP_LOGFILE:-} ]]; then
+  printf 'Tingvia failed to start. Check port %s and the log at %s. / Tingvia 启动失败，请检查端口 %s 和日志 %s。\n' "$PORT" "$log_file" "$PORT" "$log_file" > "$TRIM_TEMP_LOGFILE"
+fi
+exit 1

@@ -1,0 +1,14 @@
+{
+  "name": "Tingvia",
+  "short_name": "Tingvia",
+  "description": "Listen to the audiobooks, courses and shows on your Tingvia server",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f2ec",
+  "theme_color": "#f5f2ec",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

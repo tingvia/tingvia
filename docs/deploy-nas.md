@@ -1,88 +1,131 @@
-# 在 NAS 上部署 Tingvia 服务端
+# Deploying Tingvia Server on a NAS
 
-> 镜像 `ghcr.io/tingvia/tingvia-server`（amd64 / arm64）和单文件二进制在每次发布时由 GitHub Actions 构建，二进制在 Releases 页下载。各应用商店还没有提交，先用下面的模板自己导入。也可以在 `server/` 里 `docker build -t tingvia-server .` 自己构建，或者用 `scripts/build-server.sh` 编译单文件二进制。
+**English** · [简体中文](deploy-nas.zh-CN.md)
 
-所有方式都一样：
+> The `ghcr.io/tingvia/tingvia-server` image (amd64 / arm64) and the single-file binaries are built by GitHub Actions for every release; download the binaries from the Releases page. Nothing has been submitted to the app stores yet, so import one of the templates below yourself for now. You can also build the image yourself with `docker build -t tingvia-server .` in `server/`, or compile a single-file binary with `scripts/build-server.sh`.
 
-- **数据目录**（数据库、上传的文件、缓存）要可写；**媒体目录**只读就够了，Tingvia 不会往里写任何东西。
-- 第一次启动用 `TINGVIA_ADMIN_PASSWORD` 设管理员密码（不设会随机生成，打印在日志里），然后打开 `http://<NAS 地址>:8080/admin/`。
-- 媒体目录可以用环境变量 `TINGVIA_LIBRARIES`（分号分隔）指定，也可以之后在后台「媒体库」页添加。每个一级文件夹是一部作品，规则见 [`server/README.md`](../server/README.md#媒体库只读扫描已有的媒体目录)。
-- 外网访问：iOS 要求 HTTPS（局域网地址除外），见 `server/README.md` 的「从外网访问」。
+The following applies to every method:
 
-| 方式 | 适合 | 文件 |
+- The **data directory** (database, uploaded files, cache) must be writable; the **media folders** only need to be readable. Tingvia never writes anything to them.
+- On first start, set the admin password with `TINGVIA_ADMIN_PASSWORD` (if you don't, a random one is generated and printed to the log), then open `http://<NAS address>:8080/admin/`.
+- Media folders can be added on the Libraries page in the admin console. With Docker, or when you run the binary directly, you can also set them with the `TINGVIA_LIBRARIES` environment variable (separated by semicolons). By default each top-level folder is one title; see [`server/README.md`](../server/README.md#media-libraries) for the rules.
+- Access from the internet: iOS requires HTTPS (except for local network addresses); see [Access from the internet](../server/README.md#access-from-the-internet) in `server/README.md`.
+
+| Method | Good for | Files |
 |---|---|---|
-| Docker / docker compose | 有 Docker 的 NAS：群晖 Container Manager、威联通 Container Station、飞牛 fnOS、TrueNAS SCALE、Unraid、CasaOS、Umbrel、普通 Linux | [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) |
-| 群晖原生套件（SPK） | DSM 7，不想装 Container Manager 的机型 | [`deploy/synology/`](../deploy/synology) |
-| 威联通原生套件（QPKG） | QTS 5 / QuTS hero | [`deploy/qnap/`](../deploy/qnap) |
-| 单文件二进制 | 其他 Linux、macOS | `scripts/build-server.sh` |
+| Docker / docker compose | Any NAS with Docker: Synology Container Manager, QNAP Container Station, fnOS, TrueNAS SCALE, Unraid, CasaOS, Umbrel, plain Linux | [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) |
+| Synology native package (SPK) | DSM 7; for models where you'd rather not install Container Manager | [`deploy/synology/`](../deploy/synology) |
+| fnOS native package (FPK) | fnOS, manual install, no Docker needed | [`deploy/fnos/`](../deploy/fnos) |
+| QNAP native package (QPKG) | QTS 5 / QuTS hero | [`deploy/qnap/`](../deploy/qnap) |
+| Single-file binary | Other Linux, macOS | `scripts/build-server.sh` |
 
-支持的 CPU：x86-64（不要求 AVX2）、ARM64。**不支持 32 位 ARM**（如 DS218j、老的威联通 ARM 机型），这些机型也跑不了 Docker。
+Supported CPUs: x86-64 (no AVX2 required) and ARM64. **32-bit ARM isn't supported** (such as the DS218j and older QNAP ARM models), which can't run Docker either.
 
 ## Docker / docker compose
 
 ```bash
-cp deploy/docker-compose.yml ./ && vi docker-compose.yml    # 改管理员密码、媒体目录路径
+cp deploy/docker-compose.yml ./ && vi docker-compose.yml    # set the admin password and media folder paths
 docker compose up -d
 ```
 
-镜像默认 `TINGVIA_LIBRARIES=/media`，把媒体目录以 `:ro` 挂到 `/media` 即可。多个目录就挂到 `/media/有声书`、`/media/课程`，并设置 `TINGVIA_LIBRARIES=/media/有声书;/media/课程`（或者在后台分别添加，作品层级可以不同）。
+The image defaults to `TINGVIA_LIBRARIES=/media`, so just mount your media folder at `/media` with `:ro`. For several folders, mount them at `/media/audiobooks` and `/media/courses` and set `TINGVIA_LIBRARIES=/media/audiobooks;/media/courses` (or add them separately in the admin console, where each can have a different folder layout).
 
-镜像里没有 ffmpeg（元数据用内置的 music-metadata 读取）。有特殊格式读不出时长时，可以基于它加一层 `RUN apk add --no-cache ffmpeg`。
+The image includes ffmpeg / ffprobe: metadata is read first with the built-in music-metadata, ffprobe fills in duration and chapters when that fails, and ffmpeg grabs a frame when a video has no cover.
 
-### 群晖 Container Manager
+### Synology Container Manager
 
-「项目」→「新增」→ 选一个放 compose 的文件夹 → 「创建 docker-compose.yml」粘贴上面的文件。媒体目录写 `/volume1/<共享文件夹>`。
+Project → Create → choose a folder for the compose file → "Create docker-compose.yml" and paste the file above. Use `/volume1/<shared folder>` for the media folder.
 
-### 威联通 Container Station
+### QNAP Container Station
 
-「应用程序」→「创建」→ 粘贴 compose。媒体目录写 `/share/<共享文件夹>`。
+Applications → Create → paste the compose file. Use `/share/<shared folder>` for the media folder.
 
-### 飞牛 fnOS
+### fnOS
 
-「Docker」→「Compose」→「新增项目」→ 粘贴 compose。媒体目录写 `/vol1/1000/<文件夹>`（以「文件管理」里显示的实际路径为准）。fnOS 应用中心的原生套件格式还没有研究，暂时只提供 compose。
+Docker → Compose → Add project → paste the compose file. Use `/vol1/1000/<folder>` for the media folder (use the actual path shown in File Manager).
 
-### TrueNAS SCALE、Unraid、CasaOS、Umbrel
+### TrueNAS SCALE, Unraid, CasaOS, Umbrel
 
-- TrueNAS SCALE 24.10+：[`deploy/truenas/README.md`](../deploy/truenas/README.md)（自定义应用 → 通过 YAML 安装）。
-- Unraid：把 [`deploy/unraid/tingvia.xml`](../deploy/unraid/tingvia.xml) 放进 `/boot/config/plugins/dockerMan/templates-user/`，在「Docker → 添加容器」里选它。上架 Community Applications 需要一个模板仓库和论坛支持帖。
-- CasaOS / ZimaOS：应用商店 →「自定义安装」→ 导入 [`deploy/casaos/docker-compose.yml`](../deploy/casaos/docker-compose.yml)。进官方商店要向 `IceWhaleTech/CasaOS-AppStore` 提 PR。
-- Umbrel：[`deploy/umbrel/`](../deploy/umbrel) 是社区应用商店的格式（`umbrel-app.yml` + compose），媒体放在 Home 里的 `Tingvia` 文件夹。`app_proxy` 对 `/api/*` 放行，App 才能用自己的令牌访问。
+- TrueNAS SCALE 24.10+: [`deploy/truenas/README.md`](../deploy/truenas/README.md) (Custom App → Install via YAML).
+- Unraid: put [`deploy/unraid/tingvia.xml`](../deploy/unraid/tingvia.xml) in `/boot/config/plugins/dockerMan/templates-user/` and pick it under Docker → Add Container. Listing on Community Applications needs a template repository and a forum support thread.
+- CasaOS / ZimaOS: App Store → Custom Install → import [`deploy/casaos/docker-compose.yml`](../deploy/casaos/docker-compose.yml). Getting into the official store means opening a PR against `IceWhaleTech/CasaOS-AppStore`.
+- Umbrel: [`deploy/umbrel/`](../deploy/umbrel) is in the community app store format (`umbrel-app.yml` + compose); media goes in the `Tingvia` folder in Home. `app_proxy` lets `/api/*` through so the app can connect with its own token.
 
-## 群晖原生套件（SPK）
+## Synology native package (SPK)
 
 ```bash
 scripts/build-server.sh linux-x64 linux-arm64
-deploy/synology/build-spk.sh           # 输出 server/dist/tingvia-<版本>-x86_64.spk、-armv8.spk
+deploy/synology/build-spk.sh           # outputs server/dist/tingvia-<version>-<revision>-x86_64.spk and -armv8.spk
 ```
 
-安装：
+Installing:
 
-1. 套件中心 → 右上角「手动安装」→ 选对应架构的 `.spk`（Intel / AMD 机型用 x86_64，RTD1619B 等 ARM64 机型用 armv8）。未签名的第三方套件会弹出警告，确认后继续。
-2. 安装向导里填媒体目录（可留空，之后在后台添加）、管理员密码、端口。
-3. **给套件读媒体目录的权限（只读）**：「控制面板 → 共享文件夹」→ 选中媒体所在的共享文件夹 →「编辑 → 权限」→ 左上角下拉选「系统内部用户」→ 找到 `tingvia` → 勾「只读」→ 保存。套件以系统用户 `tingvia` 运行（不是 root），只能读到授权给它的共享文件夹，系统层面就是只读的。
-4. 套件中心里点「打开」进入管理后台。
+1. Package Center → Manual Install (top right) → choose the `.spk` for your architecture (x86_64 for Intel / AMD models, armv8 for ARM64 models such as RTD1619B). DSM warns about unsigned third-party packages; confirm to continue.
+2. In the install wizard, choose **the shared folder that holds your media** (the drop-down lists this NAS's shared folders), then enter the admin password and port. During installation, DSM uses `data-share` in `conf/resource` to automatically give the system internal user `tingvia` **read-only** access to that folder, so you don't need to go into Control Panel. The package runs as `tingvia` (not root) and can only read the shared folders granted to it, so it's read-only at the system level.
+3. Click Open in Package Center, or click the Tingvia icon in the DSM main menu, to open the admin console. The shared folder you chose is already the first library and is being scanned (the start script resolves the actual volume path from `/var/packages/tingvia/shares/<name>` and hands it to the server to add; see below). When the scan finishes, create an invite QR code in the admin console and scan it with Tingvia on your phone to join.
+4. **Adding more folders**: in the admin console, Libraries → Add folder → Browse… lists all shared folders. Folders Tingvia can't read are marked "No access"; click one to see how to grant access (Control Panel → Shared Folder → Edit → Permissions → System internal user → `tingvia` → Read only); once granted, click Refresh to pick it. When you upgrade the package, the wizard asks for a shared folder again; a new one is granted and added as a library automatically in the same way, and existing libraries are kept. You can also type the actual volume path (e.g. `/volume2/Audiobooks`) or go directly to `http://<NAS local IP>:<port>/admin/`.
 
-- 数据在 `/var/packages/tingvia/var/data`，配置在 `/var/packages/tingvia/var/env`（媒体目录、端口；改完在套件中心停止再启动），日志在 `/var/packages/tingvia/var/tingvia.log`。升级套件时数据和配置都保留。
-- 防火墙：套件声明了 8080 端口（`tingvia.sc`），可以在「控制面板 → 安全性 → 防火墙」里按应用放行。
-- QuickConnect 不支持第三方套件，外网访问请用反向代理（DSM 自带「登录门户 → 高级 → 反向代理服务器」）或 Tailscale。
+- Details of the automatic grant (DSM 7 data-share): if the shared folder already exists, it only adds read-only access for `tingvia` and leaves other users alone. `once` isn't enabled, so it's reapplied on every start (if you remove it in Control Panel, it comes back on the next start). Uninstalling the package **doesn't** revoke this permission or delete the shared folder; remove `tingvia` manually in Control Panel if needed.
+- The shared folder name chosen in the wizard is stored in `var/media-share` (the default for the upgrade wizard); `var/media-share.pending` means it hasn't been handed to the server yet. When the server sees `pending-libraries` (one path per line) in the data directory, it adds them as regular libraries and deletes the file. Libraries deleted in the admin console aren't added back.
 
-## 威联通原生套件（QPKG）
+- The database and files uploaded through the web are in `/var/packages/tingvia/var/data`. DSM links the package's `var` to `@appdata/tingvia` on the install volume. The port setting is in `var/env` and the log in `var/tingvia.log`. The initial admin password from the install wizard doesn't go in `env`; it's written separately to `var/initial-password` (readable only by the package user) and deleted once the server has started successfully for the first time (and saved it in the database). The line that 0.10.0 and earlier wrote to `env` is removed automatically on upgrade. Package upgrades keep all of this data. You keep managing the shared folders for your libraries yourself; Tingvia only scans them read-only. Libraries registered by the install wizard in older versions can be edited directly in the admin console.
+- Firewall: the package declares port 8080 (`tingvia.sc`), so you can allow it by application under Control Panel → Security → Firewall.
+- **Forgot the admin password**: click "Forgot password?" on the sign-in page for the same steps. DSM 7 has no settings wizard for packages, so there are two ways:
+  - Control Panel → Task Scheduler → Create → Triggered Task → User-defined script. Under General, set the user to `root`; under Task Settings, enter the script `printf '%s' 'new-password' > /var/packages/tingvia/var/data/reset-admin-password` (no single quotes in the password). Save, select the task and click Run. The server resets the password within 15 seconds, deletes the file and signs out all admin sessions. Delete the task afterwards (the script contains the password in plain text).
+  - When upgrading the package, fill in the upgrade wizard's second field, "New admin password" (leave it empty to keep the current one). `deploy/synology/scripts/postupgrade` writes it to the same file, and the password is reset at startup.
+- QuickConnect doesn't support third-party packages. For access from the internet, use a reverse proxy (built into DSM under Login Portal → Advanced → Reverse Proxy) or Tailscale.
 
-见 [`deploy/qnap/README.md`](../deploy/qnap/README.md)。打包需要 QNAP 的 QDK；QTS 5 安装未签名的包要先在 App Center 设置里允许。QTS 的套件以 admin 运行，系统层面不会限制成只读（Tingvia 本身不写媒体目录）；要系统层面只读请用 Container Station + `:ro`。
+## fnOS native package (FPK)
 
-## 已经验证 / 只能在真 NAS 上验证
+To build, put [the official fnOS fnpack](https://developer.fnnas.com/) on your PATH, or point `FNPACK` at its absolute path. Since fnpack 1.3, packages are signed with a developer certificate by default (run `fnpack cert import -key developer.key -crt developer.crt` first). If you don't have a certificate yet, `FNPACK_NOSIGN=1` builds an unsigned package. That's only for local debugging; fnOS may warn about it or refuse to install it.
 
-本机（macOS + Docker Desktop）已验证：
+```bash
+scripts/build-server.sh linux-x64 linux-arm64
+deploy/fnos/build-fpk.sh
+```
 
-- Docker 镜像：`docker compose up` 后健康检查通过，启动扫描示例目录，容器里写不进 `:ro` 挂载的媒体目录。
-- 单文件二进制：linux-arm64 产物在 debian:10 容器里以非 root 运行，扫描、文件监听、媒体目录未被写入（`scripts/binary-docker-smoke.sh`）；darwin-arm64 产物被模拟器里的 App 加入并播放。
-- SPK：打包结构；在 debian 容器里模拟 DSM 的目录和环境变量，执行安装向导脚本（写配置、升级不覆盖）、以 `tingvia` 用户启动 / 状态 / 停止。
-- QPKG：`tingvia.sh` 在容器里模拟启动、生成配置、停止。
+The packages are written to `server/dist/`. Use `tingvia-<version>-fnos-x86.fpk` for Intel / AMD and `tingvia-<version>-fnos-arm.fpk` for ARM64. You can also pass `x86` or `arm` to the build script to build only that architecture. The package declares fnOS 1.1.8 as the minimum system version, because the desktop entry uses the port entered in the install wizard.
 
-只能在真 NAS 上验证：
+1. In fnOS, open App Center → Manual install and choose the right FPK. In the install wizard, enter the server port (8080 by default; pick another if it's taken) and the initial admin password.
+2. Open Tingvia from the fnOS desktop (it opens in an fnOS window; the entry is `type: iframe` in `app/ui/config`) and sign in with the password you set during installation.
+3. **Grant access to your media folders in either of two ways:**
+   - **Pick directly in Tingvia (fnOS 1.2.0401 or later, admin accounts only)**: Libraries → Add folder → Browse… → Choose folder… opens fnOS's own folder picker. Once you choose, fnOS grants the folder to Tingvia, and Tingvia immediately adds it as a library and scans it.
+   - **Grant in the app settings**: go to Tingvia's App settings → authorized folders, add the folder and choose read-only. When the grants change, fnOS calls `cmd/config_callback`, and `app/sync-paths.sh` writes `TRIM_DATA_ACCESSIBLE_PATHS` to `var/accessible-paths` and appends **newly granted** folders to `var/data/pending-libraries`. The server adds them as libraries and scans them within 15 seconds (without restarting the service).
+4. When the scan finishes, create an invite QR code in the admin console and scan it with Tingvia on your phone to join. After that, Add folder → Browse… starts from the authorized folders. Revoking access doesn't delete the library; scans just report that it can't be read.
 
-- SPK：DSM 7 手动安装、安装向导界面、套件中心「打开」按钮、`arch` 字符串（尤其 ARM64 机型是否认 `armv8`）、防火墙端口规则（`conf/resource` 的 `port-config`）、升级 / 卸载保留数据、系统内部用户 `tingvia` 的只读授权是否生效。
-- QPKG：`qbuild` 出包、QTS 5 上安装未签名包、App Center 启动 / 停止 / 开机自启。
-- x64 产物在不支持 AVX2 的 CPU（J4125、赛扬、凌动）上运行（本机的 amd64 模拟带 AVX2）。
-- 各应用商店模板（Unraid、TrueNAS、CasaOS、Umbrel、fnOS）的实际安装；Umbrel 的 `app_proxy` 放行 `/api/*` 后 App 能否直连。
-- 真实硬件的性能：首次扫描大目录的耗时和内存、机械盘休眠与定时扫描、inotify 句柄上限（`fs.inotify.max_user_watches`）。
+The fnOS install wizard has no folder picker, and entering a path there doesn't grant access, so granting can only be done after installation.
+
+**How the fnOS folder picker is wired up** (`server/admin/src/fnos.ts`):
+- `manifest` sets `micro_app=true`, and `config/resource` declares `api-scope: ["trim.file.sharedAccess"]`.
+- When the admin console runs inside an fnOS window (iframe), it uses the fnOS JS SDK `@trimjs/web-app` to handshake with the desktop and calls `pickSharedFile`; the folder it returns goes to `POST /admin/api/libraries/import` to be added as a library. When the server has `TINGVIA_NAS=fnos` set, the admin console's CSP allows embedding only by the fnOS desktop on the same hostname (ports 5666 / 5667, or 80 / 443 without a port; `frame-ancestors 'self' http://<host> https://<host> http://<host>:5666 …`), so other sites and other apps on the NAS can't embed it. If the fnOS desktop is opened on another port (changed in fnOS or forwarded by a router), enter it under "fnOS desktop port" in App settings: the callback writes it to `var/desktop-ports` (`TINGVIA_NAS_DESKTOP_PORTS_FILE`), which the server reads on every request.
+- The authorized folders in the browse list = `var/accessible-paths` (from App settings) + the open API `trim.file.getSharedAccessibleFolders` (folders granted through the picker; the server calls it over `/var/run/trim_open_gateway_apiscope.socket`, using the `TRIM_API_TOKEN` injected at startup).
+- A separate browser tab (going directly to `http://<NAS>:<port>/admin/`) can't reach the fnOS desktop, so there's no "Choose folder…" button; it tells you to open Tingvia from the fnOS desktop. The SDK's `openAppAuth` redirects a standalone page to `/app-auth/` on the page's own origin, which doesn't exist on Tingvia's port, so it isn't used. Using it would mean switching to the unified gateway (`/app/tingvia`), which this version doesn't do.
+- **Known limitation**: when you access fnOS over https (e.g. port 5667 or FN Connect), the browser blocks the http iframe inside the https page, so the Tingvia window won't open. In that case, go directly to `http://<NAS>:<port>/admin/` and grant access through App settings.
+- End-to-end test: `scripts/fnos-e2e.sh` (Docker; a fake fnOS simulates the open API and the desktop's penpal handshake, and Playwright drives the UI inside the iframe. If Docker Hub / npm aren't reachable, use the `BUN_IMAGE`, `PW_IMAGE` and `NPM_REGISTRY` environment variables to switch mirrors).
+
+The database, uploaded files and cache are in `/var/apps/tingvia/var/data`; the port setting and service log are in `var/port` and `var/tingvia.log`. The app runs as a dedicated package user. Upgrades keep the existing data, port and admin password. You can change the password in the Tingvia admin console.
+
+**Forgot the admin password**: go to App Center → Tingvia → App settings, enter a new password (at least 8 characters) under "Reset admin password" and confirm. This is the `wizard/config` wizard: on submit, fnOS calls `cmd/config_callback`, which writes the new password to `var/data/reset-admin-password`. The server resets the password within 15 seconds, deletes the file and signs out all admin sessions, no restart needed (if the service isn't running, the reset happens on the next start). fnOS passes this value again every time it calls `config_callback` later (for example, when you change authorized folders), so the script records the SHA-256 of the submitted password in `var/data/reset-admin-password.applied` and doesn't submit the same value twice. When the password is changed any other way (in the admin console, or with `TINGVIA_RESET_ADMIN_PASSWORD`), the server deletes that record, so entering the same password again still resets it. A reset also clears the sign-in attempt limit, so earlier wrong guesses don't block the new password. Reinstalling doesn't help: the existing database keeps the old password.
+
+## QNAP native package (QPKG)
+
+See [`deploy/qnap/README.md`](../deploy/qnap/README.md). Building requires QNAP's QDK; installing an unsigned package on QTS 5 must first be allowed in App Center settings. QTS packages run as admin, so the system doesn't restrict them to read-only (Tingvia itself doesn't write to media folders); for read-only at the system level, use Container Station + `:ro`.
+
+## What's been verified, and what still needs a real NAS
+
+Verified locally (macOS + Docker Desktop):
+
+- Docker image: after `docker compose up`, the health check passes, the sample folder is scanned at startup, and the container can't write to the media folder mounted `:ro`.
+- Single-file binary: the linux-arm64 build runs as non-root in a debian:10 container; scanning and file watching work and the media folder isn't written to (`scripts/binary-docker-smoke.sh`). The app, running in the simulator, joined a server running the darwin-arm64 build and played from it.
+- SPK: package structure. In a debian container simulating DSM's folders and environment variables, ran the install wizard scripts (writing config, not overwriting on upgrade) and start / status / stop as the `tingvia` user.
+- QPKG: `tingvia.sh` simulated start, config generation and stop in a container.
+- FPK: built with the official fnpack; checked the manifest, archive and binary for x86-64 and ARM64. Both architectures were tested as a non-root user in a Debian 10 container for config, start/stop, admin sign-in, port conflicts and restart after upgrade (x86-64 under emulation).
+
+Can only be verified on a real NAS:
+
+- SPK: manual install on DSM 7, the install wizard UI, the Open button in Package Center, the `arch` string (especially whether ARM64 models accept `armv8`), firewall port rules (`port-config` in `conf/resource`), keeping data across upgrade / uninstall, whether read-only access for the system internal user `tingvia` takes effect; the install wizard's shared folder drop-down (`SYNO.Core.Share`), automatic grants via `data-share`, the `/var/packages/tingvia/shares/` links, switching shared folders in the upgrade wizard, the upgrade wizard's "New admin password", and whether the server can read and delete a file written to the package data directory by a Task Scheduler task running as root.
+- QPKG: building with `qbuild`, installing an unsigned package on QTS 5, start / stop / start at boot in App Center.
+- Running the x64 build on CPUs without AVX2 (J4125, Celeron, Atom) (local amd64 emulation has AVX2).
+- FPK: manual install on fnOS, the install wizard, whether the `wizard/config` wizard in App settings shows up next to the authorized folders, whether `config_callback` includes `wizard_reset_password` after submitting, port substitution in the desktop iframe entry, read-only folder grants, whether `config_callback` includes the new `TRIM_DATA_ACCESSIBLE_PATHS` after granting (automatic library adding depends on it), the SDK handshake with the real desktop and `pickSharedFile` under `micro_app` (the fake fnOS follows the SDK 0.7.0 protocol), whether `api-scope` causes installation to be refused on systems before 1.2.0401, and data handling after upgrade and uninstall.
+- Actual installation from each app store template (Unraid, TrueNAS, CasaOS, Umbrel); whether the app can connect directly once Umbrel's `app_proxy` lets `/api/*` through.
+- Performance on real hardware: time and memory for the first scan of a large folder, hard drive sleep vs. scheduled scans, the inotify watch limit (`fs.inotify.max_user_watches`).

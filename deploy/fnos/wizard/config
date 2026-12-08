@@ -1,0 +1,41 @@
+[
+  {
+    "stepTitle": "Tingvia settings / Tingvia 设置",
+    "items": [
+      {
+        "type": "password",
+        "field": "wizard_reset_password",
+        "label": "Reset admin password / 重设管理员密码",
+        "rules": [
+          {
+            "min": 8,
+            "message": "At least 8 characters / 密码至少 8 个字符"
+          },
+          {
+            "pattern": "^(?!\\s*(?:[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Cc][Hh][Aa][Nn][Gg][Ee]-?[Mm][Ee]|[Yy][Oo][Uu][Rr]-[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|换成你的密码|换成你自己的密码)\\s*$)",
+            "message": "Placeholder passwords like password or changeme are not allowed. Choose your own. / 不能用示例里的占位密码（如 password、changeme），请换一个自己的密码"
+          }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "Forgot the Tingvia admin password? Enter a new one here and confirm. It takes effect within 15 seconds and signs out every admin session. To reset again later, enter a password different from the last one entered here. Leave it empty if you don't need a reset.\n\n忘记 Tingvia 管理员密码时，在这里填新密码并确定，15 秒内生效，所有后台登录随之失效。以后要再次重设，请填一个和上次在这里填的不同的密码。不用重设就留空。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_desktop_port",
+        "label": "fnOS desktop port (only if changed) / 飞牛桌面端口（改过才填）",
+        "rules": [
+          {
+            "pattern": "^$|^[1-9][0-9]{0,4}$",
+            "message": "Enter a port number, or leave empty / 请填端口号，或留空"
+          }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "The fnOS desktop opens Tingvia in a window on the default http port 5666. If you open the fnOS desktop on another port (changed in fnOS, or forwarded by your router), enter that port here, otherwise the Tingvia window can't open. Leave it empty otherwise.\n\n飞牛桌面默认在 http 5666 端口打开 Tingvia 窗口。如果你用别的端口打开飞牛桌面（在飞牛里改过，或路由器转发了别的端口），在这里填那个端口，否则 Tingvia 窗口打不开。没改过就留空。"
+      }
+    ]
+  }
+]

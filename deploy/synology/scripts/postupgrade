@@ -1,2 +1,44 @@
 #!/bin/sh
+# 升级向导可能换了共享文件夹（见 WIZARD_UIFILES/upgrade_uifile.sh）
+VAR_DIR="${SYNOPKG_PKGVAR:-/var/packages/tingvia/var}"
+ENV_FILE="$VAR_DIR/env"
+mkdir -p "$VAR_DIR"
+# 0.10.0 及以前的安装向导把初始管理员密码以 TINGVIA_ADMIN_PASSWORD='…' 原样拼进了 env（含单引号时 . 加载会出错，服务端起不来）。
+# 现在初始密码走单独的 initial-password（见 postinst），这里把那一行拿掉：还没有数据库（从没成功启动过）时把它原样转进
+# initial-password。env 里有 TINGVIA_RESET_ADMIN_PASSWORD 说明是用户自己在用这两项重设密码，不动
+if [ -f "$ENV_FILE" ] && grep -q '^TINGVIA_ADMIN_PASSWORD=' "$ENV_FILE" &&
+  ! grep -q '^[[:space:]]*TINGVIA_RESET_ADMIN_PASSWORD=' "$ENV_FILE"; then
+  if [ ! -f "$VAR_DIR/data/tingvia.db" ] && [ ! -f "$VAR_DIR/initial-password" ]; then
+    q="'"
+    line="$(grep '^TINGVIA_ADMIN_PASSWORD=' "$ENV_FILE" | head -n 1)"
+    case "$line" in
+      "TINGVIA_ADMIN_PASSWORD=$q"*"$q")
+        value="${line#"TINGVIA_ADMIN_PASSWORD=$q"}"
+        value="${value%"$q"}"
+        [ -n "$value" ] && (umask 077 && printf '%s' "$value" >"$VAR_DIR/initial-password")
+        ;;
+    esac
+  fi
+  # grep -v 一行不剩时退出码是 1，也算成功；2 才是出错，那样不替换
+  (
+    umask 077
+    grep -v '^TINGVIA_ADMIN_PASSWORD=' "$ENV_FILE" >"$ENV_FILE.tmp"
+    if [ $? -le 1 ]; then mv -f "$ENV_FILE.tmp" "$ENV_FILE"; else rm -f "$ENV_FILE.tmp"; fi
+  )
+fi
+# 向导选的共享文件夹（conf/resource 的 data-share 已在启用时给 tingvia 加了只读权限）：记下名字给升级向导做默认值；
+# 和上次不同时留一个 media-share.pending，启动脚本把它的实际路径交给服务端加成媒体库
+if [ -n "${wizard_media_share:-}" ]; then
+  old=""
+  [ -f "$VAR_DIR/media-share" ] && old="$(head -n 1 "$VAR_DIR/media-share")"
+  if [ "$wizard_media_share" != "$old" ]; then
+    printf '%s\n' "$wizard_media_share" >"$VAR_DIR/media-share"
+    printf '%s\n' "$wizard_media_share" >"$VAR_DIR/media-share.pending"
+  fi
+fi
+# 升级向导里填了新管理员密码：写进数据目录的 reset-admin-password，服务端启动时重设并删掉这个文件
+if [ -n "${wizard_reset_password:-}" ]; then
+  mkdir -p "$VAR_DIR/data"
+  (umask 077 && printf '%s' "$wizard_reset_password" >"$VAR_DIR/data/reset-admin-password")
+fi
 exit 0

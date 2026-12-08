@@ -1,32 +1,35 @@
-# 参与贡献
+# Contributing
 
-谢谢你愿意帮忙！
+**English** · [简体中文](CONTRIBUTING.zh-CN.md)
 
-## 提交代码之前
+Thanks for your interest in contributing! Issues and pull requests are welcome in English or Chinese.
 
-1. **签署 CLA。** 第一次提交 PR 时，机器人会在 PR 里请你回复一句话签署 [CLA](CLA.md)，签一次以后都有效。
-   签 CLA 是为了让项目以后可以调整许可（例如提供商业授权），你仍然保留自己代码的版权。
-2. 较大的改动请先开 issue 讨论，避免白做。
-3. 协议（`spec/openapi.yaml`）的改动必须遵守文档里的「兼容与版本」：次版本只加不改。
+## Before you submit code
 
-## 开发
+1. **Sign the CLA.** On your first PR, a bot will ask you to sign the [CLA](CLA.md) by replying with a one-line comment. You only need to sign once.
+   The CLA lets the project adjust its license later (for example, to offer a commercial license); you keep the copyright to your code.
+2. For larger changes, please open an issue to discuss first so nobody's work goes to waste.
+3. Changes to the protocol (`spec/openapi.yaml`) must follow its "Compatibility and versioning" rules: minor versions only add, never change.
+
+## Development
 
 ```bash
 cd server
 bun install
-bun run dev          # http://localhost:8080/admin/（同时自动重新打包管理后台，改完刷新浏览器）
-bun test             # 单元、接口、协议一致性测试
+bun run dev          # http://localhost:8080/admin/ (also rebuilds the admin console automatically; refresh the browser after a change)
+bun test             # unit, API and protocol conformance tests
 bun run typecheck
 ```
 
-- 改了导入规则：先改 `spec/import-rules/cases.json` 的用例，再改实现（App 端也用同一份用例）。
-- 新增数据库迁移：加进 `server/src/embedded.js`（单文件二进制只带这里列出的文件，`test/embedded.test.ts` 会检查）。
-- 管理后台在 `server/admin`：React + TypeScript + Tailwind CSS，`admin/build.ts` 用 Bun 打包到 `admin/dist`（不进 git，测试前会自动打包）。颜色只用 `admin/src/app.css` 里的语义 token，深浅色自动适配；接口返回的类型手写在 `admin/src/types.ts`，改了后台接口的返回字段要同步。
-- 数据库迁移只新增表和列，不删、不改已有列：老版本的库要能直接升级。
-- 服务端返回给人看的文字（报错的 `message`、媒体库状态说明）中英都要有：在 `server/src/i18n.ts` 里加一行「中文: 英文」，代码里照旧写中文原文（`apiError(c, 404, "not_found", "作品不存在")`）；语言按请求头 `Accept-Language` 选，术语沿用 `server/admin/src/i18n/en.ts` 里已有的译法。
-- 改了客户端接口的响应：同步更新 `spec/openapi.yaml`，`test/protocol.test.ts` 会把真实响应和文档对一遍。
-- 管理后台浏览器测试：`scripts/admin-ui.sh`（需要 Playwright 的 chromium）。
+- Changing import rules: update the test cases in `spec/import-rules/cases.json` first, then the implementation (the app uses the same cases).
+- Adding a database migration: add it to `server/src/embedded.js` (the single-file binary only bundles the files listed there; `test/embedded.test.ts` checks this).
+- The admin console lives in `server/admin`: React + TypeScript + Tailwind CSS, bundled by `admin/build.ts` with Bun into `admin/dist` (not in git; built automatically before tests). Use only the semantic color tokens in `admin/src/app.css` so light and dark modes work automatically. API response types are hand-written in `admin/src/types.ts`; keep them in sync when you change the fields an admin endpoint returns.
+- Database migrations only add tables and columns — never drop or change existing ones — so older databases can upgrade directly.
+- Human-readable text returned by the server (error `message`s, library status descriptions) must exist in both Chinese and English: add a `"Chinese": "English"` line to `server/src/i18n.ts`, and keep writing the Chinese source text in code (`apiError(c, 404, "not_found", "作品不存在")`). The language is chosen by the `Accept-Language` request header; reuse the terms already in `server/admin/src/i18n/en.ts`.
+- Changing a client API response: update `spec/openapi.yaml` as well; `test/protocol.test.ts` checks real responses against it.
+- The web player lives in `server/web`: it's bundled together with the admin console by `admin/build.ts` and imports the theme, book covers, icons and i18n helpers (`admin/src/i18n/core.ts`) directly from `admin/src`; its own English strings are in `web/src/i18n/en.ts`. It only uses the client API (`/api/v1`), authenticated with an HttpOnly cookie.
+- Browser tests for the admin console: `scripts/admin-ui.sh`; for the web player: `scripts/web-ui.sh` (both need Playwright's chromium).
 
-## 代码风格
+## Code style
 
-跟着周围的代码走：TypeScript 严格模式，注释说「为什么」，用户可见的文字中英文都要写：服务端在 `server/src/i18n.ts`、后台在 `server/admin/src/i18n/`（中文原文当键，配上英文）。
+Follow the surrounding code: TypeScript strict mode, comments explain "why", and user-facing text is written in both Chinese and English — the server in `server/src/i18n.ts`, the admin console in `server/admin/src/i18n/` (the Chinese source text is the key, paired with its English translation). Code comments are currently mostly in Chinese; English comments are fine in new code.

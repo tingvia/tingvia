@@ -129,6 +129,8 @@ describe("完整流程：建作品 → 上传多资源 → 邀请 → 设备加�
     inviteId = inv.id;
     inviteCode = inv.code;
     expect(inv.joinUrl).toStartWith(`tingvia://join?url=${encodeURIComponent(BASE)}&sid=${ctx.serverId}&code=`);
+    // 二维码和复制的链接是服务端自己的网页：没装 App 也打得开，参数和 tingvia:// 链接一样
+    expect(inv.inviteUrl).toBe(`${BASE}/invite#url=${encodeURIComponent(BASE)}&sid=${ctx.serverId}&code=${inv.code}`);
     const qr = await admin(`/invites/${inviteId}/qr.svg`);
     expect(qr.headers.get("content-type")).toBe("image/svg+xml");
     expect(await qr.text()).toContain("<svg");

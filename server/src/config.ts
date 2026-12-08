@@ -1,4 +1,4 @@
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 export type Config = {
   port: number;
@@ -24,10 +24,18 @@ export type Config = {
   // TINGVIA_RESET_ADMIN_PASSWORD=1：启动时把管理员密码重设成 TINGVIA_ADMIN_PASSWORD（没设就随机生成），并让所有后台登录失效
   resetAdminPassword: boolean;
   defaultServerName: string;
+  // 跑在哪种 NAS 套件里（TINGVIA_NAS，由群晖 / 飞牛的启动脚本设置）：目录选择器据此列出共享文件夹、给出授权步骤
+  nas: NasKind | null;
+  /** 飞牛桌面的端口（允许它把后台嵌进 iframe），默认 5666、5667 */
+  nasDesktopPorts: number[];
+  /** 飞牛套件的「应用设置」里填的桌面端口（每次现读，填了就加上），见 nasDesktopPortsNow */
+  nasDesktopPortsFile: string | null;
 };
 
+export type NasKind = "synology" | "fnos";
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
-  const dataDir = resolve(env.TINGVIA_DATA_DIR ?? "./data");
+  const dataDir = resolve(env.TINGVIA_DATA_DIR ?? join(defaultHome(), "data"));
   return {
     port: Number(env.PORT ?? env.TINGVIA_PORT ?? 8080),
     dataDir,
@@ -49,5 +57,27 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     adminPassword: env.TINGVIA_ADMIN_PASSWORD || null,
     resetAdminPassword: env.TINGVIA_RESET_ADMIN_PASSWORD === "1" || env.TINGVIA_RESET_ADMIN_PASSWORD === "true",
     defaultServerName: env.TINGVIA_SERVER_NAME ?? "Tingvia",
+    nas: env.TINGVIA_NAS === "synology" || env.TINGVIA_NAS === "fnos" ? env.TINGVIA_NAS : null,
+    nasDesktopPorts: parsePorts(env.TINGVIA_NAS_DESKTOP_PORTS) ?? [5666, 5667],
+    nasDesktopPortsFile: env.TINGVIA_NAS_DESKTOP_PORTS_FILE || null,
   };
+}
+
+/**
+ * 默认数据目录的上一级。Windows 上双击 exe 时工作目录不一定是 exe 所在的文件夹（快捷方式、从别处拖过来），
+ * 所以编译出来的 exe 把数据放在 exe 旁边；其他情况（NAS、Docker、bun 直接跑）照旧用工作目录
+ */
+export function defaultHome(): string {
+  const exe = process.execPath;
+  if (process.platform === "win32" && !/[\\/]bun(\.exe)?$/i.test(exe)) return dirname(exe);
+  return ".";
+}
+
+/** 逗号分隔的端口号；空或没有合法端口时返回 null */
+export function parsePorts(raw: string | undefined): number[] | null {
+  const ports = (raw ?? "")
+    .split(/[,\s]+/)
+    .map((p) => Number(p.trim()))
+    .filter((p) => Number.isInteger(p) && p > 0 && p < 65536);
+  return ports.length ? ports : null;
 }

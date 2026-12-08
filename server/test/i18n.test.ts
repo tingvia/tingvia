@@ -75,7 +75,7 @@ describe("Accept-Language", () => {
         headers: { cookie, "x-tingvia-admin": "1", "content-type": "application/json", ...(lang && { "accept-language": lang }) },
         body: JSON.stringify({ lanUrls: ["192.168.1.10"] }),
       });
-    expect(await errorOf(patch())).toEqual({ code: "invalid_request", message: "Invalid LAN address: 192.168.1.10 (e.g. http://192.168.1.10:8080)" });
+    expect(await errorOf(patch())).toEqual({ code: "invalid_request", message: "Invalid local network address: 192.168.1.10 (e.g. http://192.168.1.10:8080)" });
     expect(await errorOf(patch("zh-CN"))).toEqual({ code: "invalid_request", message: "局域网地址格式不对：192.168.1.10（如 http://192.168.1.10:8080）" });
 
     const password = (lang?: string) =>

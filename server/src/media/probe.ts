@@ -88,6 +88,29 @@ export async function readMediaInfo(path: string, opts: { artwork?: boolean } = 
   return info;
 }
 
+/** 从正片附近采样，用 thumbnail 选一张颜色分布最接近样本平均值的画面。 */
+export async function readVideoCover(bin: string, path: string, duration: number | null): Promise<Uint8Array | null> {
+  const start = duration ? Math.min(duration * 0.25, 90) : 0;
+  const fps = duration && duration - start < 3 ? 12 : 3;
+  const filter = `fps=${fps},scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2,thumbnail=10`;
+  try {
+    const proc = Bun.spawn([
+      bin, "-nostdin", "-loglevel", "error", "-ss", String(start), "-i", path,
+      "-map", "0:V:0", "-an", "-vf", filter, "-frames:v", "1",
+      "-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "pipe:1",
+    ], { stdout: "pipe", stderr: "ignore" });
+    const timer = setTimeout(() => proc.kill(9), 30_000);
+    try {
+      const data = new Uint8Array(await new Response(proc.stdout).arrayBuffer());
+      return (await proc.exited) === 0 && data.length > 0 ? data : null;
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
+}
+
 /** 后台上传用：时长与内嵌章节 */
 export async function probeMedia(path: string): Promise<ProbeResult> {
   const { duration, chapters } = await readMediaInfo(path);

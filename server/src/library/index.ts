@@ -1,15 +1,15 @@
-import { watch, type FSWatcher } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, opendirSync, readFileSync, unlinkSync, watch, type FSWatcher } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
 import { and, asc, count, eq, inArray, isNull } from "drizzle-orm";
 import type { DB } from "../db";
 import { assets, episodes, libraries, libraryFiles, works } from "../db/schema";
 import { newId } from "../lib/crypto";
-import { msg, type Msg } from "../i18n";
+import { msg, Msg } from "../i18n";
 import { isIgnored } from "./rules";
 
 /** setInterval / setTimeout 的上限（2^31-1 毫秒），超过会溢出成 1 毫秒 */
 const MAX_TIMER_MS = 2 ** 31 - 1;
-import { libraryNameFor, Scanner, validateLibraryPath, type ScanOptions, type ScanProgress, type ScanResult } from "./scanner";
+import { directoryReadError, libraryNameFor, Scanner, validateLibraryPath, type ScanOptions, type ScanProgress, type ScanResult } from "./scanner";
 
 export type LibraryRow = typeof libraries.$inferSelect;
 
@@ -37,6 +37,7 @@ export class LibraryManager {
   private readonly watchers = new Map<string, { watcher: FSWatcher; timer?: Timer }>();
   private readonly watchErrors = new Map<string, Msg>();
   private interval?: Timer;
+  private pendingTimer?: Timer;
 
   constructor(
     private readonly db: DB,
@@ -61,11 +62,49 @@ export class LibraryManager {
       }
       const err = validateLibraryPath(path, this.opts.dataDir, this.list().map((l) => l.path));
       if (err) {
-        this.opts.log?.(`[tingvia] 忽略媒体库 ${path}：${err.render("zh")}`);
+        this.opts.log?.(`[tingvia] Ignoring library ${path}: ${err.render("en")}`);
         continue;
       }
       this.db.insert(libraries).values({ id: newId(), path, name: libraryNameFor(path), fromEnv: true, createdAt: Date.now() }).run();
     }
+  }
+
+  /**
+   * NAS 上刚授权给 Tingvia 的文件夹（群晖安装向导选的共享文件夹、飞牛「授权目录」里新加的）：
+   * 套件脚本把路径一行一个写进数据目录的 pending-libraries，这里加成普通媒体库（后台可改可删），然后删掉这个文件，
+   * 删掉的媒体库不会再被加回来。启动时读一次；运行中飞牛改授权不重启服务，所以 start() 之后每 15 秒看一眼。
+   */
+  importPending(file: string, scan = false) {
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      return;
+    }
+    for (const raw of text.split("\n").map((l) => l.trim()).filter(Boolean)) {
+      if (!isAbsolute(raw)) continue;
+      const path = resolve(raw);
+      const result = this.addAuthorized(path);
+      if (!result) continue;
+      if (result instanceof Msg) this.opts.log?.(`[tingvia] Folder ${path} granted by the NAS was not added as a library: ${result.render("en")}`);
+      else {
+        this.opts.log?.(`[tingvia] Added library ${path} granted by the NAS`);
+        if (scan) this.scan(result.id).catch(() => {});
+      }
+    }
+    try {
+      unlinkSync(file);
+    } catch (e) {
+      this.opts.log?.(`[tingvia] Couldn't delete ${file}: ${(e as Error).message}`);
+    }
+  }
+
+  /** NAS 刚授权的目录加成媒体库：已经是媒体库的返回 null（不算错），其余同 add */
+  addAuthorized(raw: string): Msg | LibraryRow | null {
+    if (!isAbsolute(raw.trim())) return msg("需要绝对路径");
+    const path = resolve(raw.trim());
+    if (this.list().some((l) => l.path === path)) return null;
+    return this.add({ path });
   }
 
   list(): LibraryRow[] {
@@ -79,9 +118,11 @@ export class LibraryManager {
   /** 后台添加媒体库。返回错误信息或新媒体库 */
   add(input: { path: string; name?: string; depth?: number }): Msg | LibraryRow {
     const raw = input.path.trim();
-    const path = raw.startsWith("/") ? resolve(raw) : raw;
+    const path = isAbsolute(raw) ? resolve(raw) : raw;
     const err = validateLibraryPath(path, this.opts.dataDir, this.list().map((l) => l.path)) ?? validateDepth(input.depth);
     if (err) return err;
+    const readError = checkDirectory(path);
+    if (readError) return readError;
     const id = newId();
     this.db
       .insert(libraries)
@@ -91,23 +132,36 @@ export class LibraryManager {
     return this.get(id)!;
   }
 
-  /** 改名称、层级、启用。层级变了要重新分组（资源 id 保留） */
-  update(id: string, input: { name?: string; depth?: number; enabled?: boolean }): Msg | LibraryRow {
+  /** 更正路径时保留媒体库记录，由下一次扫描认领原有资源。 */
+  update(id: string, input: { path?: string; name?: string; depth?: number; enabled?: boolean }): Msg | LibraryRow {
     const lib = this.get(id);
     if (!lib) return msg("媒体库不存在");
     const err = validateDepth(input.depth);
     if (err) return err;
     if (input.name !== undefined && !input.name.trim()) return msg("名称不能为空");
+    const raw = input.path?.trim();
+    const path = raw !== undefined && isAbsolute(raw) ? resolve(raw) : raw;
+    const changedPath = path !== undefined && path !== lib.path;
+    if (changedPath) {
+      if (lib.fromEnv) return msg("请在环境变量 TINGVIA_LIBRARIES 中修改这个目录");
+      if (this.isScanning(id)) return msg("扫描正在进行，请等扫描结束再修改目录");
+      const pathError = validateLibraryPath(path, this.opts.dataDir, this.list().filter((l) => l.id !== id).map((l) => l.path));
+      if (pathError) return pathError;
+      const readError = checkDirectory(path);
+      if (readError) return readError;
+    }
     this.db
       .update(libraries)
       .set({
         ...(input.name !== undefined && { name: input.name.trim() }),
         ...(input.depth !== undefined && { depth: input.depth }),
         ...(input.enabled !== undefined && { enabled: input.enabled }),
+        ...(changedPath && { path, status: "idle", statusMessage: null, lastScanAt: null, lastScan: null }),
       })
       .where(eq(libraries.id, id))
       .run();
     const next = this.get(id)!;
+    if (changedPath) this.unwatch(id);
     if (next.enabled) this.watch(next);
     else this.unwatch(id);
     return next;
@@ -159,10 +213,12 @@ export class LibraryManager {
       try {
         const result = await this.scanner.scan(id, { ...opts, onProgress: (p) => this.progress.set(id, p) });
         // 目录之前不在（监听没建起来），现在回来了：补上监听
-        if (result.status === "idle" && lib.enabled && !this.watchers.has(id)) this.watch(lib);
+        // 用扫描后的状态：扫描途中媒体库被删除或停用了，就不能再挂上监听（不然没人会关掉它）
+        const current = this.get(id);
+        if (result.status === "idle" && current?.enabled && !this.watchers.has(id)) this.watch(current);
         this.opts.log?.(
-          `[tingvia] 扫描 ${lib.path}：${result.status}，${result.works} 部作品 / ${result.files} 个文件，新增 ${result.added}、移动 ${result.moved}、修改 ${result.modified}、删除 ${result.removed}，${result.ms} ms` +
-            (result.message ? `（${result.message.render("zh")}）` : ""),
+          `[tingvia] Scanned ${lib.path}: ${result.status}, ${result.works} titles / ${result.files} files, added ${result.added}, moved ${result.moved}, modified ${result.modified}, removed ${result.removed}, ${result.ms} ms` +
+            (result.message ? ` (${result.message.render("en")})` : ""),
         );
         return result;
       } finally {
@@ -176,7 +232,7 @@ export class LibraryManager {
 
   /** 扫描所有启用的媒体库（启动时、定时） */
   async scanAll(): Promise<void> {
-    await Promise.all(this.list().filter((l) => l.enabled).map((l) => this.scan(l.id).catch((e) => this.opts.log?.(`[tingvia] 扫描失败 ${l.path}：${e}`))));
+    await Promise.all(this.list().filter((l) => l.enabled).map((l) => this.scan(l.id).catch((e) => this.opts.log?.(`[tingvia] Scan failed for ${l.path}: ${e}`))));
   }
 
   /** 媒体库的作品数和文件数（后台显示） */
@@ -189,8 +245,9 @@ export class LibraryManager {
   // ───────────── 监听与定时 ─────────────
 
   /** 启动监听和定时对账（服务启动时调用；测试里按需调用） */
-  start() {
+  start(pendingFile?: string) {
     for (const lib of this.list()) if (lib.enabled) this.watch(lib);
+    if (pendingFile) this.pendingTimer = setInterval(() => existsSync(pendingFile) && this.importPending(pendingFile, true), 15_000);
     const minutes = this.opts.scanIntervalMinutes ?? 0;
     // setInterval 超过 2^31-1 毫秒（约 24.8 天）会溢出成 1 毫秒，变成不停地全量扫描
     if (minutes > 0) this.interval = setInterval(() => void this.scanAll(), Math.min(minutes * 60_000, MAX_TIMER_MS));
@@ -199,6 +256,7 @@ export class LibraryManager {
   stop() {
     for (const id of [...this.watchers.keys()]) this.unwatch(id);
     clearInterval(this.interval);
+    clearInterval(this.pendingTimer);
   }
 
   /** 监听状态：null = 没开监听（关闭了或媒体库停用）；否则 { ok, error } */
@@ -221,13 +279,18 @@ export class LibraryManager {
         entry.timer = setTimeout(() => void this.scan(lib.id).catch(() => {}), debounce);
       });
       watcher.on("error", (e) => {
+        if (this.watchers.get(lib.id)?.watcher !== watcher) return;
         this.watchErrors.set(lib.id, msg("监听中断：{error}，只靠定时扫描", { error: (e as Error).message }));
         this.unwatch(lib.id, true);
       });
       this.watchers.set(lib.id, { watcher });
     } catch (e) {
       // 目录不在、inotify 句柄不够（ENOSPC）、文件系统不支持
-      this.watchErrors.set(lib.id, msg("监听不可用：{error}，只靠定时扫描", { error: (e as Error).message }));
+      const code = (e as NodeJS.ErrnoException).code;
+      const error = code === "ENOENT" || code === "EACCES" || code === "EPERM"
+        ? directoryReadError(lib.path, e)
+        : null;
+      this.watchErrors.set(lib.id, error ?? msg("监听不可用：{error}，只靠定时扫描", { error: (e as Error).message }));
     }
   }
 
@@ -239,6 +302,15 @@ export class LibraryManager {
       this.watchers.delete(id);
     }
     if (!keepError) this.watchErrors.delete(id);
+  }
+}
+
+function checkDirectory(path: string): Msg | null {
+  try {
+    opendirSync(path).closeSync();
+    return null;
+  } catch (error) {
+    return directoryReadError(path, error);
   }
 }
 

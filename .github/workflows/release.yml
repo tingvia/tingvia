@@ -17,11 +17,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: v
-        name: 标签和 package.json 的版本一致，更新日志里有这个版本
+        name: Tag matches package.json and the changelog has this version
         run: |
           v=$(jq -r .version server/package.json)
-          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "标签 $GITHUB_REF_NAME 和 package.json 的 $v 不一致"; exit 1; }
-          grep -q "^## $v" server/CHANGELOG.md || { echo "server/CHANGELOG.md 里没有 $v"; exit 1; }
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME does not match version $v in package.json"; exit 1; }
+          # "## 0.9.1" must not match "## 0.9.10": the version is followed by a space or the end of the line
+          grep -qE "^## ${v//./\\.}( |$)" server/CHANGELOG.md || { echo "server/CHANGELOG.md has no entry for $v"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@v2
         with:
@@ -39,15 +40,15 @@ jobs:
         with:
           bun-version: 1.4.2
       - run: scripts/build-server.sh linux-x64 linux-arm64 darwin-arm64
-      - name: 压缩、算校验和
+      - name: Compress and compute checksums
         working-directory: server/dist
         run: |
           for f in tingvia-server-*; do gzip -9 "$f"; done
           sha256sum *.gz > SHA256SUMS
-      - name: 从更新日志取这一版的说明
+      - name: Extract this version's notes from the changelog
         run: |
           awk -v v="## ${{ needs.check.outputs.version }}" '
-            index($0, v) == 1 { on = 1; next }
+            ($0 == v || index($0, v " ") == 1) { on = 1; next }
             on && /^## / { exit }
             on { print }
           ' server/CHANGELOG.md > release-notes.md

@@ -30,10 +30,11 @@ const EN = {
   设备令牌无效或已被吊销: "The device token is invalid or has been revoked",
   请先登录: "Please sign in first",
   "缺少 X-Tingvia-Admin 请求头": "Missing X-Tingvia-Admin header",
+  请求不是从本站页面发出的: "The request did not come from this site",
   "尝试过于频繁，请 15 分钟后再试": "Too many attempts. Try again in 15 minutes.",
   "登录尝试过于频繁，请稍后再试": "Too many sign-in attempts. Try again later.",
-  密码错误: "Wrong password",
-  当前密码错误: "Current password is wrong",
+  密码错误: "Incorrect password",
+  当前密码错误: "Current password is incorrect",
   "新密码至少 8 位": "New password must be at least 8 characters",
   "新密码最多 {max} 位": "New password can be at most {max} characters",
 
@@ -43,7 +44,14 @@ const EN = {
   "服务器不允许设备配对新设备，请让管理员在后台生成邀请码":
     "This server doesn't allow devices to pair new devices. Ask the admin to create an invite code.",
   未命名设备: "Unnamed device",
+  浏览器: "Browser",
+  "浏览器 · {browser}": "Browser · {browser}",
   "由 {device} 配对": "Paired by {device}",
+  // 网页扫码登录
+  缺少参数: "Missing parameters",
+  "这台服务器不需要加入，直接打开就能收听": "This server is open to everyone. No need to join.",
+  "服务器不允许扫码登录，请输入管理员给的邀请码": "This server doesn't allow QR code sign-in. Enter the invite code from the admin.",
+  "二维码已过期，请在网页上刷新后重扫": "The QR code has expired. Refresh it on the web page and scan again.",
   "maxUses 需为正整数": "maxUses must be a positive integer",
   "expiresInHours 需大于 0": "expiresInHours must be greater than 0",
   邀请不存在: "Invite not found",
@@ -54,7 +62,7 @@ const EN = {
   "devicePairing 需为布尔值": "devicePairing must be a boolean",
   "地址需以 http:// 或 https:// 开头": "Address must start with http:// or https://",
   "lanUrls 需为数组": "lanUrls must be an array",
-  "局域网地址格式不对：{url}（如 http://192.168.1.10:8080）": "Invalid LAN address: {url} (e.g. http://192.168.1.10:8080)",
+  "局域网地址格式不对：{url}（如 http://192.168.1.10:8080）": "Invalid local network address: {url} (e.g. http://192.168.1.10:8080)",
 
   // ── 作品、集、资源 ──
   作品不存在: "Title not found",
@@ -78,7 +86,7 @@ const EN = {
   "ids 需为字符串数组": "ids must be an array of strings",
   "缺少 fileName": "Missing fileName",
   "未知 role": "Unknown role",
-  "本集已有 primary 资源，请先修改原资源的 role": "This episode already has a primary file. Change that file's role first.",
+  "本集已有 primary 资源，请先修改原资源的 role": "This episode already has a main file. Change that file's role first.",
 
   // ── 首页运营 ──
   请选择一部作品: "Choose a title",
@@ -95,19 +103,27 @@ const EN = {
 
   // ── 媒体库 ──
   缺少目录: "Missing folder",
+  "{path}：{reason}": "{path}: {reason}",
   媒体库不存在: "Library not found",
   无法读取这个目录: "Can't read this folder",
+  "找不到目录 {path}，请核对服务器上的实际路径和存储卷": "Folder {path} wasn't found. Check its actual path and volume on the server.",
+  "服务无权读取 {path}，请检查共享文件夹和子目录的权限": "The service can't read {path}. Check the shared folder and subfolder permissions.",
+  "请在环境变量 TINGVIA_LIBRARIES 中修改这个目录": "Change this folder in the TINGVIA_LIBRARIES environment variable.",
+  "扫描正在进行，请等扫描结束再修改目录": "Wait for the scan to finish before changing the folder.",
   "这个媒体库来自环境变量 TINGVIA_LIBRARIES，要删除请修改环境变量":
     "This library comes from the TINGVIA_LIBRARIES environment variable. Change the variable to remove it.",
-  "作品层级需为 1～5 的整数": "Title depth must be a whole number from 1 to 5",
+  "作品层级需为 1～5 的整数": "Folder levels must be a whole number from 1 to 5",
   需要绝对路径: "An absolute path is required",
-  "不能是数据目录，也不能和数据目录互相包含": "Can't be the data folder, inside it, or contain it",
+  "不能是数据目录，也不能和数据目录互相包含": "Can't be the data directory, inside it, or contain it",
   "和媒体库 {path} 互相包含": "Overlaps with library {path}",
   // 扫描状态（存进 libraries.status_message，响应时按语言生成）
   "扫描出错：{error}": "Scan failed: {error}",
   "媒体库已删除，扫描中止": "The library was removed, so the scan stopped",
+  // 旧版本存进数据库的状态说明，仍要能翻译
   "目录是空的（可能是磁盘没挂上或权限变了），这次不做改动":
     "The folder is empty (the disk may not be mounted, or permissions changed). Nothing was changed this time.",
+  "目录是空的（可能是磁盘没挂上或权限变了），确认后才会删除":
+    "The folder is empty (the disk may not be mounted, or permissions changed). Its titles will be removed only after you confirm.",
   "有 {missing} 个文件不见了（共 {total} 个），确认后才会删除":
     "{missing} of {total} files are missing. They'll be removed only after you confirm.",
   不是目录: "Not a folder",

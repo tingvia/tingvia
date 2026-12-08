@@ -1,0 +1,49 @@
+#!/bin/bash
+set -eu
+umask 077
+
+# 以 root 运行时（飞牛文档没写明 run-as=package 下回调用哪个用户）写出的文件归 root、权限 600，服务端（应用用户）读不了：交给应用用户
+give_to_app() {
+  if [[ $EUID == 0 && -n ${TRIM_USERNAME:-} ]]; then
+    chown "$TRIM_USERNAME" "$@"
+  fi
+}
+
+# 「应用设置 → 重设管理员密码」：把向导的值写进数据目录的 wizard-admin-password，服务端 15 秒内处理并删掉这个文件（不用重启；
+# 没在运行就下次启动时处理）。向导的值之后每次回调（比如改授权目录）都可能还带着：服务端用 argon2 记下上次向导的值，
+# 相同就不重设，免得把管理员在后台改过的密码改回去。这里不留任何和密码有关的记号
+if [[ -n ${wizard_reset_password:-} ]]; then
+  data="$TRIM_PKGVAR/data"
+  if [[ ! -d $data ]]; then
+    mkdir -p "$data"
+    give_to_app "$data"
+  fi
+  target="$data/wizard-admin-password"
+  # 0.10.3 以前的版本在这两处留了「已交过」的 SHA-256 摘要：对得上说明这个值已经生效过，只让服务端记下、不重设；然后删掉旧记号
+  digest="$(printf '%s' "$wizard_reset_password" | sha256sum | cut -d ' ' -f 1)"
+  for legacy in "$TRIM_PKGVAR/reset-password-applied" "$data/reset-admin-password.applied"; do
+    if [[ -e $legacy ]]; then
+      applied=""
+      # 文件是空的或没有结尾换行时 read 返回非 0，set -e 下不能让它中断回调
+      if [[ -r $legacy ]]; then
+        read -r applied < "$legacy" || true
+      fi
+      [[ $digest == "$applied" ]] && target="$data/wizard-admin-password.known"
+      rm -f "$legacy"
+    fi
+  done
+  printf '%s' "$wizard_reset_password" > "$target.tmp"
+  give_to_app "$target.tmp"
+  mv -f "$target.tmp" "$target"
+fi
+
+# 「应用设置 → 飞牛桌面端口」：允许这个端口上的飞牛桌面把后台嵌进窗口（服务端每次现读 desktop-ports，不用重启）。留空恢复默认
+if [[ ${wizard_desktop_port:-} =~ ^[1-9][0-9]{0,4}$ ]]; then
+  printf '%s\n' "$wizard_desktop_port" > "$TRIM_PKGVAR/desktop-ports"
+  give_to_app "$TRIM_PKGVAR/desktop-ports"
+else
+  rm -f "$TRIM_PKGVAR/desktop-ports"
+fi
+
+# 用户在「应用设置」里改了授权目录：同步给服务端（不用重启，新授权的目录会自动加成媒体库）
+"$TRIM_APPDEST/sync-paths.sh"
