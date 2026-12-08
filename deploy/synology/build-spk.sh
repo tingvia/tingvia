@@ -8,6 +8,13 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 VERSION="$(python3 -c 'import json; print(json.load(open("'"$ROOT"'/server/package.json"))["version"])')"
 PACKAGE_VERSION="$VERSION-0001"
 ARCHES=("$@")
+
+# 包里的文件一律归 root。macOS 的 bsdtar 和 Linux（CI）的 GNU tar 参数不一样
+if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+  tar_root() { tar --no-xattrs --owner=root:0 --group=root:0 --mode=go-w "$@"; }
+else
+  tar_root() { COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname root --gname root "$@"; }
+fi
 [[ ${#ARCHES[@]} -gt 0 ]] || ARCHES=(x86_64 armv8)
 
 for arch in "${ARCHES[@]}"; do
@@ -24,7 +31,7 @@ for arch in "${ARCHES[@]}"; do
   chmod 755 "$work/pkg/bin/tingvia-server"
   cp "$HERE/tingvia.sc" "$work/pkg/app/"
   cp -R "$HERE/ui" "$work/pkg/"
-  COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname root --gname root -czf "$work/spk/package.tgz" -C "$work/pkg" bin app ui
+  tar_root -czf "$work/spk/package.tgz" -C "$work/pkg" bin app ui
 
   cp -R "$HERE/scripts" "$HERE/conf" "$HERE/WIZARD_UIFILES" "$work/spk/"
   cp "$HERE/ui/images/tingvia_64.png" "$work/spk/PACKAGE_ICON.PNG"
@@ -51,7 +58,7 @@ INFO
 
   out="$ROOT/server/dist/tingvia-$PACKAGE_VERSION-$arch.spk"
   mkdir -p "$(dirname "$out")"
-  COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname root --gname root -cf "$out" -C "$work/spk" INFO package.tgz scripts conf WIZARD_UIFILES PACKAGE_ICON.PNG PACKAGE_ICON_256.PNG
+  tar_root -cf "$out" -C "$work/spk" INFO package.tgz scripts conf WIZARD_UIFILES PACKAGE_ICON.PNG PACKAGE_ICON_256.PNG
   rm -rf "$work"
   echo "$out ($(du -h "$out" | cut -f1))"
 done

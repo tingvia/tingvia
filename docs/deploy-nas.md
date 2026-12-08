@@ -2,7 +2,7 @@
 
 **English** · [简体中文](deploy-nas.zh-CN.md)
 
-> The `ghcr.io/tingvia/tingvia-server` image (amd64 / arm64) and the single-file binaries are built by GitHub Actions for every release; download the binaries from the Releases page. Nothing has been submitted to the app stores yet, so import one of the templates below yourself for now. You can also build the image yourself with `docker build -t tingvia-server .` in `server/`, or compile a single-file binary with `scripts/build-server.sh`.
+> The `ghcr.io/tingvia/tingvia-server` image (amd64 / arm64), the single-file binaries, the Synology SPK and the fnOS FPK are built by GitHub Actions for every release; download the binaries and packages from the Releases page. Nothing has been submitted to the app stores yet, so import one of the templates below yourself for now. You can also build the image yourself with `docker build -t tingvia-server .` in `server/`, or compile a single-file binary with `scripts/build-server.sh`.
 
 The following applies to every method:
 
@@ -53,6 +53,8 @@ Docker → Compose → Add project → paste the compose file. Use `/vol1/1000/<
 
 ## Synology native package (SPK)
 
+Each [release](https://github.com/tingvia/tingvia/releases) has ready-made `tingvia-<version>-<revision>-x86_64.spk` and `-armv8.spk` attached. To build them yourself:
+
 ```bash
 scripts/build-server.sh linux-x64 linux-arm64
 deploy/synology/build-spk.sh           # outputs server/dist/tingvia-<version>-<revision>-x86_64.spk and -armv8.spk
@@ -76,6 +78,8 @@ Installing:
 - QuickConnect doesn't support third-party packages. For access from the internet, use a reverse proxy (built into DSM under Login Portal → Advanced → Reverse Proxy) or Tailscale.
 
 ## fnOS native package (FPK)
+
+Each [release](https://github.com/tingvia/tingvia/releases) has ready-made `tingvia-<version>-fnos-x86.fpk` and `-fnos-arm.fpk` attached (unsigned until the project has an fnOS developer certificate). To build them yourself:
 
 To build, put [the official fnOS fnpack](https://developer.fnnas.com/) on your PATH, or point `FNPACK` at its absolute path. Since fnpack 1.3, packages are signed with a developer certificate by default (run `fnpack cert import -key developer.key -crt developer.crt` first). If you don't have a certificate yet, `FNPACK_NOSIGN=1` builds an unsigned package. That's only for local debugging; fnOS may warn about it or refuse to install it.
 

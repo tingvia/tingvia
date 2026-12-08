@@ -47,6 +47,7 @@ for platform in "${platforms[@]}"; do
   cp "$stage/app/ui/images/icon_64.png" "$stage/ICON.PNG"
   cp "$stage/app/ui/images/icon_256.png" "$stage/ICON_256.PNG"
 
+  chmod -R go-w "$stage"   # 检出时 umask 是 002 的机器上，别让包里的文件组可写
   (cd "$stage" && "$FNPACK" build "${sign_args[@]}")
   out="$DIST/tingvia-$VERSION-fnos-$platform.fpk"
   mv "$stage/tingvia.fpk" "$out"

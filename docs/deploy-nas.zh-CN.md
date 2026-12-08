@@ -2,7 +2,7 @@
 
 [English](deploy-nas.md) · **简体中文**
 
-> 镜像 `ghcr.io/tingvia/tingvia-server`（amd64 / arm64）和单文件二进制在每次发布时由 GitHub Actions 构建，二进制在 Releases 页下载。各应用商店还没有提交，先用下面的模板自己导入。也可以在 `server/` 里 `docker build -t tingvia-server .` 自己构建，或者用 `scripts/build-server.sh` 编译单文件二进制。
+> 镜像 `ghcr.io/tingvia/tingvia-server`（amd64 / arm64）、单文件二进制、群晖 SPK 和飞牛 FPK 在每次发布时由 GitHub Actions 构建，二进制和安装包在 Releases 页下载。各应用商店还没有提交，先用下面的模板自己导入。也可以在 `server/` 里 `docker build -t tingvia-server .` 自己构建，或者用 `scripts/build-server.sh` 编译单文件二进制。
 
 所有方式都一样：
 
@@ -53,6 +53,8 @@ docker compose up -d
 
 ## 群晖原生套件（SPK）
 
+每个 [Release](https://github.com/tingvia/tingvia/releases) 都附带打好的 `tingvia-<版本>-<修订号>-x86_64.spk` 和 `-armv8.spk`。自己打包：
+
 ```bash
 scripts/build-server.sh linux-x64 linux-arm64
 deploy/synology/build-spk.sh           # 输出 server/dist/tingvia-<版本>-<修订号>-x86_64.spk、-armv8.spk
@@ -76,6 +78,8 @@ deploy/synology/build-spk.sh           # 输出 server/dist/tingvia-<版本>-<�
 - QuickConnect 不支持第三方套件，外网访问请用反向代理（DSM 自带「登录门户 → 高级 → 反向代理服务器」）或 Tailscale。
 
 ## 飞牛原生套件（FPK）
+
+每个 [Release](https://github.com/tingvia/tingvia/releases) 都附带打好的 `tingvia-<版本>-fnos-x86.fpk` 和 `-fnos-arm.fpk`（项目还没有飞牛开发者证书，目前是不签名的包）。自己打包：
 
 构建时将[飞牛官方 fnpack](https://developer.fnnas.com/) 加入 PATH，或用 `FNPACK` 指定其绝对路径。fnpack 1.3 起默认用开发者证书签名（先 `fnpack cert import -key developer.key -crt developer.crt`）；还没有证书时可以 `FNPACK_NOSIGN=1` 打不签名的包，只适合本地调试，飞牛系统安装时可能提示或拒绝。
 
