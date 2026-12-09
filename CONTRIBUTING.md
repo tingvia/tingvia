@@ -4,6 +4,10 @@
 
 Thanks for your interest in contributing! Issues and pull requests are welcome in English or Chinese.
 
+- **Questions and setup help**: please use [Discussions](https://github.com/tingvia/tingvia/discussions); issues are for bugs and feature requests.
+- **Security issues**: report them privately, see [SECURITY.md](SECURITY.md).
+- Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Before you submit code
 
 1. **Sign the CLA.** On your first PR, a bot will ask you to sign the [CLA](CLA.md) by replying with a one-line comment. You only need to sign once.

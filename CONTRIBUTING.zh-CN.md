@@ -4,6 +4,10 @@
 
 谢谢你愿意帮忙！issue 和 PR 用中文或英文写都可以。
 
+- **使用问题、部署求助**：请到 [Discussions](https://github.com/tingvia/tingvia/discussions) 提问；issue 用来报 bug 和提功能建议。
+- **安全问题**：请私下报告，见 [SECURITY.zh-CN.md](SECURITY.zh-CN.md)。
+- 参与的每个人都请遵守[行为准则](CODE_OF_CONDUCT.md)。
+
 ## 提交代码之前
 
 1. **签署 CLA。** 第一次提交 PR 时，机器人会在 PR 里请你回复一句话签署 [CLA](CLA.md)（以英文版为准，[中文参考译文](CLA.zh-CN.md)），签一次以后都有效。

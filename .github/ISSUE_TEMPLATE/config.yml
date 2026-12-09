@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and help
+    url: https://github.com/tingvia/tingvia/discussions
+    about: Setup questions, "is this possible?", sharing your setup — please ask in Discussions. 使用问题请到 Discussions 提问。
+  - name: Report a security vulnerability
+    url: https://github.com/tingvia/tingvia/security/advisories/new
+    about: Please report security issues privately, not in public issues. 安全问题请私下报告。
