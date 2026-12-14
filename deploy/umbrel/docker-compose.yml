@@ -9,7 +9,7 @@ services:
       # open the invite page /invite and the web player at /. The admin console has its own password, as on every other platform
       PROXY_AUTH_ADD: "false"
   server:
-    image: ghcr.io/tingvia/tingvia-server:0.10.3
+    image: ghcr.io/tingvia/tingvia-server:0.10.4
     restart: on-failure
     environment:
       TINGVIA_DATA_DIR: /data

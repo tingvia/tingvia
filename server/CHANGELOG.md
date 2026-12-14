@@ -5,6 +5,14 @@
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, a minor version bump (0.x) may include changes that need your attention; they are called out here.
 The client protocol has its own version (`protocolVersion`, see "Compatibility and versioning" in `spec/openapi.yaml`), independent of the server version.
 
+## 0.10.4 (beta update)
+
+Protocol is still 1.2.
+
+**Changes**
+- Windows: on first run the exe asks once for administrator permission (UAC) to add a firewall rule, so phones, tablets and TVs on your home network can connect without changing firewall settings by hand. The rule allows only devices on the local subnet, on any network type (Windows often marks home Wi-Fi as "Public", where its own prompt's default doesn't allow access). Inbound rules Windows created for the exe earlier, including block rules from dismissing its prompt, are replaced. If you click "No", Windows' own prompt appears as before. Set `TINGVIA_FIREWALL=0` to skip this.
+- Windows: the console window lists the addresses other devices on your network can use.
+
 ## 0.10.3 (beta update)
 
 Protocol is still 1.2.
