@@ -5,6 +5,13 @@
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, a minor version bump (0.x) may include changes that need your attention; they are called out here.
 The client protocol has its own version (`protocolVersion`, see "Compatibility and versioning" in `spec/openapi.yaml`), independent of the server version.
 
+## 0.10.5 (beta update)
+
+Protocol is still 1.2. No changes to the server itself.
+
+**Changes**
+- Releases now include the Windows build (`tingvia-server-<version>-windows-x64.exe`, 64-bit Windows 10 / 11). Download it and double-click to run; see the server README's Windows section. 0.10.4's Windows changes are in this build.
+
 ## 0.10.4 (beta update)
 
 Protocol is still 1.2.
