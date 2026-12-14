@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { defaultHome, loadConfig } from "./config";
 import { applyPasswordResetFile, createContext, getAccessMode, getServerName } from "./context";
 import { createApp } from "./app";
+import { networkInterfaces } from "node:os";
+import { ensureFirewallRule } from "./lib/windows-firewall";
 
 // Windows 上双击 exe 运行（不是 bun 直接跑）：启动后自动打开管理后台；启动失败时窗口先别关，让人看到报错
 const windowsApp = process.platform === "win32" && defaultHome() !== ".";
@@ -11,7 +13,10 @@ async function start() {
   const config = loadConfig();
   const ctx = await createContext(config);
   const app = createApp(ctx);
+  // 第一次监听之前先放行防火墙，免得 Windows 自己弹窗（见 windows-firewall.ts）
+  if (windowsApp && process.env.TINGVIA_FIREWALL !== "0") await ensureFirewallRule();
   const server = Bun.serve({
+    // 不指定 hostname 时 Bun 监听 0.0.0.0（所有网卡），局域网里的设备可以直接连
     port: config.port,
     // 音视频文件可能很大；JSON 接口另有上限（app.ts）
     maxRequestBodySize: 64 * 1024 ** 3,
@@ -36,6 +41,7 @@ const { config, ctx, server } = started;
 console.log(`[tingvia] ${getServerName(ctx)} (${ctx.serverId}) access=${getAccessMode(ctx)}`);
 console.log(`[tingvia] Listening on ${server.url}  admin ${server.url}admin/`);
 if (windowsApp) {
+  for (const url of lanAddresses(server.port)) console.log(`[tingvia] On your network: ${url}`);
   console.log(`[tingvia] Data directory ${config.dataDir}`);
   console.log("[tingvia] Closing this window stops the server");
   if (process.env.TINGVIA_OPEN_BROWSER !== "0")
@@ -78,4 +84,13 @@ async function removeStaleUploads(dir: string) {
       if (e.isFile() && e.name.endsWith(".uploading")) await rm(join(e.parentPath, e.name), { force: true });
     }
   } catch {}
+}
+
+/** 网卡上的私有 IPv4 地址：Windows 窗口里告诉用户手机该连哪个地址 */
+function lanAddresses(port: number | undefined) {
+  const out: string[] = [];
+  for (const list of Object.values(networkInterfaces()))
+    for (const a of list ?? [])
+      if (a.family === "IPv4" && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address)) out.push(`http://${a.address}:${port}`);
+  return out;
 }

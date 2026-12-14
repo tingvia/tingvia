@@ -45,7 +45,7 @@ TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/Audiobooks ./tingvi
 - Data (database, uploaded files) goes in a `data` folder next to the exe; back up that folder. If `TINGVIA_DATA_DIR` is set, that takes precedence.
 - When adding a library, the folder picker starts from the drives under "This PC", or you can type a path like `D:\Audiobooks`.
 - If the port is in use, the window stays open showing the error; set the `PORT` environment variable to use another port. To stop it opening the browser, set `TINGVIA_OPEN_BROWSER=0`.
-- On first run Windows may say "Windows protected your PC" (the exe isn't signed). Click "More info → Run anyway". When the firewall asks, allow "Private networks" so other devices at home can connect.
+- On first run Windows may say "Windows protected your PC" (the exe isn't signed). Click "More info → Run anyway". On first run it asks for administrator permission once (UAC) to add a firewall rule, so phones and TVs on your home network can connect; the rule only allows devices on the local subnet. If you click "No", allow access when Windows asks instead. The window lists the addresses other devices can use.
 - An exe cross-compiled on Mac / Linux uses the default icon and has no version info (Bun can only set those when compiling on Windows).
 
 For NAS deployment (Synology / QNAP packages, Unraid, TrueNAS, CasaOS, Umbrel, fnOS), see [`docs/deploy-nas.md`](../docs/deploy-nas.md).
@@ -71,6 +71,7 @@ For NAS deployment (Synology / QNAP packages, Unraid, TrueNAS, CasaOS, Umbrel, f
 | `TINGVIA_FFPROBE` | `ffprobe` on `PATH` | Optional. Fills in duration / chapters when the built-in metadata reader (music-metadata) can't |
 | `TINGVIA_FFMPEG` | `ffmpeg` on `PATH` | Grabs a video frame when a library item has no cover. Included in the Docker image; install it yourself for other setups |
 | `TINGVIA_OPEN_BROWSER` | on | Windows exe only: `0` stops it opening the admin console after starting |
+| `TINGVIA_FIREWALL` | on | Windows exe only: `0` stops it adding the firewall rule on first run |
 
 ## Media libraries
 
