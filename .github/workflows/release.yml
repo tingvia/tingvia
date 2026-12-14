@@ -39,7 +39,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
-      - run: scripts/build-server.sh linux-x64 linux-arm64 darwin-arm64
+      - run: scripts/build-server.sh linux-x64 linux-arm64 darwin-arm64 windows-x64
       - name: Synology package (SPK)
         run: deploy/synology/build-spk.sh x86_64 armv8
       - name: fnOS package (FPK)
@@ -65,8 +65,9 @@ jobs:
       - name: Compress and compute checksums
         working-directory: server/dist
         run: |
-          for f in tingvia-server-*; do gzip -9 "$f"; done
-          sha256sum *.gz *.spk *.fpk > SHA256SUMS
+          # The Windows exe stays as is so it can be double-clicked straight from Downloads
+          for f in tingvia-server-*; do [[ $f == *.exe ]] || gzip -9 "$f"; done
+          sha256sum *.gz *.exe *.spk *.fpk > SHA256SUMS
       - name: Extract this version's notes from the changelog
         run: |
           awk -v v="## ${{ needs.check.outputs.version }}" '
@@ -81,6 +82,7 @@ jobs:
           prerelease: ${{ startsWith(github.ref_name, 'v0.') }}
           files: |
             server/dist/*.gz
+            server/dist/*.exe
             server/dist/*.spk
             server/dist/*.fpk
             server/dist/SHA256SUMS

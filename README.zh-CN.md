@@ -151,6 +151,8 @@ TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia
 ```
 
 x64 版本不要求 AVX2，J4125 处理器的群晖、威联通赛扬 / 凌动机型都能运行。
+
+Windows 10 / 11：下载 `tingvia-server-*-windows-x64.exe` 双击运行，会在浏览器打开管理后台；第一次运行会请求一次权限，让家里局域网的设备能连上。数据放在 exe 旁边的 `data` 文件夹。详见[服务端说明](server/README.zh-CN.md#windows)。
 </details>
 
 ## 文件夹怎么放

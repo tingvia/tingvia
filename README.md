@@ -151,6 +151,8 @@ TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/audiobooks ./tingvi
 ```
 
 The x64 build doesn't require AVX2, so it runs on Synology models with a J4125 CPU and on QNAP Celeron / Atom models.
+
+On Windows 10 / 11, download `tingvia-server-*-windows-x64.exe` and double-click it: it opens the admin console in your browser and, the first time, asks once for permission to let devices on your home network connect. Data goes in a `data` folder next to the exe. See the [server README](server/README.md#windows) for details.
 </details>
 
 ## Organizing your folders

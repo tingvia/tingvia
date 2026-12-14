@@ -39,7 +39,7 @@ TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/Audiobooks ./tingvi
 
 ### Windows
 
-`scripts/build-server.sh windows-x64` outputs `tingvia-server-<version>-windows-x64.exe` (about 85 MB, 64-bit Windows 10 / 11).
+Download `tingvia-server-<version>-windows-x64.exe` from [Releases](https://github.com/tingvia/tingvia/releases) (about 85 MB, 64-bit Windows 10 / 11), or build it with `scripts/build-server.sh windows-x64`.
 
 - Just double-click it. The command window that opens is the server; once it starts, it opens the admin console in your browser. The admin password for the first start is printed in this window. Closing the window stops the server.
 - Data (database, uploaded files) goes in a `data` folder next to the exe; back up that folder. If `TINGVIA_DATA_DIR` is set, that takes precedence.

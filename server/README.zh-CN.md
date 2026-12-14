@@ -39,7 +39,7 @@ TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia
 
 ### Windows
 
-`scripts/build-server.sh windows-x64` 输出 `tingvia-server-<版本>-windows-x64.exe`（约 85 MB，Windows 10 / 11 64 位）。
+从 [Releases](https://github.com/tingvia/tingvia/releases) 下载 `tingvia-server-<版本>-windows-x64.exe`（约 85 MB，Windows 10 / 11 64 位），或者用 `scripts/build-server.sh windows-x64` 自己编译。
 
 - 双击就能用：弹出的黑色窗口就是服务端，启动后自动在浏览器里打开管理后台；首次启动的管理员密码打印在这个窗口里。关掉窗口就停止服务。
 - 数据（数据库、上传的文件）放在 exe 旁边的 `data` 文件夹，要备份就拷这个文件夹。设置了 `TINGVIA_DATA_DIR` 就以它为准。
