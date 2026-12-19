@@ -6,6 +6,10 @@
 
 自托管服务端 · 配合 Tingvia App（iPhone / iPad / CarPlay / Apple TV）
 
+<a href="https://apps.apple.com/app/id6826154505"><img src="docs/images/app-store-badge-zh.svg" height="44" alt="在 App Store 下载"></a>
+
+<sub>中国大陆区 App Store 暂未上架</sub>
+
 [![CI](https://github.com/tingvia/tingvia/actions/workflows/ci.yml/badge.svg)](https://github.com/tingvia/tingvia/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-f0a640)](LICENSE)
 [![Protocol: 1.2](https://img.shields.io/badge/protocol-1.2-0b0c0f)](spec/openapi.yaml)
@@ -42,7 +46,7 @@ Tingvia 服务端读取这些文件夹，**不复制、不改动任何文件**�
 
 ### 听：在哪儿都能接着放
 
-Tingvia App 负责播放（App 单独发布，不在本仓库）：
+Tingvia App 负责播放，[在 App Store 下载](https://apps.apple.com/app/id6826154505)（中国大陆区暂未上架；App 源码不在本仓库）：
 
 - 每部作品单独记住听到哪一集、哪一秒；首页「继续收听」一点就放。
 - CarPlay、锁屏控制、Siri 和快捷指令（「用 Tingvia 继续收听」）。

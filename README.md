@@ -6,6 +6,8 @@
 
 Self-hosted server · works with the Tingvia app (iPhone / iPad / CarPlay / Apple TV)
 
+<a href="https://apps.apple.com/app/id6826154505"><img src="docs/images/app-store-badge.svg" height="44" alt="Download on the App Store"></a>
+
 [![CI](https://github.com/tingvia/tingvia/actions/workflows/ci.yml/badge.svg)](https://github.com/tingvia/tingvia/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-f0a640)](LICENSE)
 [![Protocol: 1.2](https://img.shields.io/badge/protocol-1.2-0b0c0f)](spec/openapi.yaml)
@@ -42,7 +44,7 @@ Tingvia Server reads those folders — **without copying or changing a single fi
 
 ### Listening: pick up anywhere
 
-Playback happens in the Tingvia app (distributed separately; its source isn't in this repository):
+Playback happens in the Tingvia app, [available on the App Store](https://apps.apple.com/app/id6826154505) (not yet in mainland China; the app's source isn't in this repository):
 
 - Each title keeps its own place, down to the episode and the second; tap **Continue Listening** on Home to resume.
 - CarPlay, Lock Screen controls, Siri and Shortcuts ("Continue listening in Tingvia").
