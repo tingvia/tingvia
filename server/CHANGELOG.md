@@ -5,6 +5,13 @@
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, a minor version bump (0.x) may include changes that need your attention; they are called out here.
 The client protocol has its own version (`protocolVersion`, see "Compatibility and versioning" in `spec/openapi.yaml`), independent of the server version.
 
+## 0.10.6 (beta update)
+
+Protocol is still 1.2.
+
+**Changes**
+- The Tingvia iOS app is now on the App Store. On iPhone and iPad, the invite and join pages link to it instead of saying it is coming soon.
+
 ## 0.10.5 (beta update)
 
 Protocol is still 1.2. No changes to the server itself.
