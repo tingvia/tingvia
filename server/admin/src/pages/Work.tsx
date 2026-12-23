@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useLocation } from "wouter";
-import { api, upload, coverSrc } from "../api";
+import { api, holdPage, upload, coverSrc } from "../api";
 import { fmtDur, fmtSize, fmtTotal, KIND_LABEL, MEDIA_LABEL, ROLE_LABEL, swap } from "../format";
 import { t, type Key } from "../i18n";
 import { keys, useAct, useLibraries, useWork } from "../queries";
@@ -9,17 +9,21 @@ import type { Asset, AssetRole, Episode, MediaType, WorkDetail, WorkKind } from 
 import { DropZone, Menu, SortableList } from "../ui/controls";
 import { Cover } from "../ui/Cover";
 import { useConfirm, useToast } from "../ui/feedback";
+import { QueryError, StaleNotice } from "../ui/LoadError";
+import { isComposing, useSubmit } from "../ui/submit";
 import { IconBack, IconChevron, IconPlus, IconTrash } from "../ui/icons";
 import { Badge, Button, Card, cx, Field, IconButton, Input, inputClass, Mono, Progress, Select, Textarea } from "../ui/kit";
 
 const OVERRIDE_LABEL: Record<string, Key> = { title: "标题", author: "作者", kind: "类型", series: "系列", cover: "封面" };
 
 export function WorkPage({ id }: { id: string }) {
-  const { data: work, error } = useWork(id);
-  if (error) return <p className="text-danger">{error.message}</p>;
-  if (!work) return null;
+  const query = useWork(id);
+  const work = query.data;
+  if (!work) return <QueryError queries={[query]} />;
+  // 切回这个标签页时会后台刷新：失败了也不能把表单卸掉，没保存的修改会丢
   return (
     <>
+      <StaleNotice query={query} />
       <MetaSection work={work} />
       <EpisodesSection work={work} />
       <DangerZone work={work} />
@@ -82,6 +86,7 @@ function MetaSection({ work }: { work: WorkDetail }) {
   }, [work.updatedAt]);
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
   const coverInput = useRef<HTMLInputElement>(null);
+  const [busy, submit] = useSubmit();
 
   const save = async () => {
     if (!draft.title.trim()) return toast.error(new Error(t("标题不能为空")));
@@ -122,7 +127,7 @@ function MetaSection({ work }: { work: WorkDetail }) {
         </Link>
         <div className="flex items-center gap-3">
           {dirty && <span className="text-[13px] text-muted">{t("有未保存的修改")}</span>}
-          <Button variant="primary" onClick={save} disabled={!dirty} data-testid="save-work">
+          <Button variant="primary" onClick={() => void submit(save)} disabled={busy || !dirty} data-testid="save-work">
             {t("保存")}
           </Button>
         </div>
@@ -178,7 +183,7 @@ function MetaSection({ work }: { work: WorkDetail }) {
           data-testid="work-form"
           onSubmit={(e) => {
             e.preventDefault();
-            save();
+            void submit(save);
           }}
         >
           <div className="flex flex-col gap-1">
@@ -249,6 +254,7 @@ function TagsInput({ tags, onChange }: { tags: string[]; onChange: (t: string[])
     setText("");
   };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (isComposing(e)) return;
     if (e.key === "Enter" || e.key === "," || e.key === "，") { // i18n-ignore 中文逗号也能分隔标签
       e.preventDefault();
       commit();
@@ -283,6 +289,9 @@ function TagsInput({ tags, onChange }: { tags: string[]; onChange: (t: string[])
 
 // ───────────── 集 ─────────────
 
+/** 没传上去的文件，留着让人重试。index：批量建集时它该排第几（重试后还在原来的位置）；ep：往已有的集里加的文件 */
+type FailedUpload = { file: File; error: string } & ({ kind: "bulk"; index: number } | { kind: "episode"; ep: { id: string; title: string } });
+
 type UploadState = { name: string; progress: number; index?: number; total?: number };
 
 const MEDIA_TONE: Record<MediaType, string> = {
@@ -309,6 +318,8 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
   const [adding, setAdding] = useState(false);
   const [bulk, setBulk] = useState<UploadState | null>(null);
   const [uploads, setUploads] = useState<Record<string, UploadState>>({});
+  const [failed, setFailed] = useState<FailedUpload[]>([]);
+  const [addingBusy, submitEpisode] = useSubmit();
   const total = work.episodes.reduce((s, e) => s + (e.duration ?? 0), 0);
 
   const toggle = (id: string) =>
@@ -326,38 +337,86 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
     );
   };
 
-  const uploadTo = async (ep: Episode, files: File[]) => {
+  const uploadTo = async (ep: { id: string; title: string }, files: File[]) => {
     setExpanded((s) => new Set(s).add(ep.id));
     let latest: WorkDetail | undefined;
+    const release = holdPage();
     for (const f of files) {
       setUploads((u) => ({ ...u, [ep.id]: { name: f.name, progress: 0 } }));
       try {
         latest = await upload<WorkDetail>(`/episodes/${ep.id}/assets?fileName=${encodeURIComponent(f.name)}`, f, (p) => setUploads((u) => ({ ...u, [ep.id]: { name: f.name, progress: p } })));
       } catch (err) {
-        toast.error(new Error(t("{file}：{error}", { file: f.name, error: (err as Error).message })));
+        setFailed((list) => [...list, { kind: "episode", ep, file: f, error: (err as Error).message }]);
       }
     }
+    release();
     setUploads(({ [ep.id]: _, ...rest }) => rest);
     setWork(latest);
   };
 
   /** 批量建集：按文件名自然排序，每个文件一集，集名是去掉扩展名的文件名 */
-  const bulkUpload = async (files: File[]) => {
+  const bulkUpload = (files: File[]) => {
     const list = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    // 序号先排好：中间有文件失败时给它留着位置，重试成功后还插在原来的地方
+    const first = Math.max(0, ...work.episodes.map((e) => e.index)) + 1;
+    // 之前失败、还没重试的也占着序号
+    const start = Math.max(first, ...failed.map((f) => (f.kind === "bulk" ? f.index + 1 : 0)));
+    return uploadEpisodes(list.map((file, i) => ({ file, index: start + i })));
+  };
+
+  const uploadEpisodes = async (items: { file: File; index: number }[]) => {
+    const release = holdPage();
     let latest: WorkDetail | undefined;
-    for (const [i, f] of list.entries()) {
-      setBulk({ name: f.name, progress: 0, index: i + 1, total: list.length });
+    for (const [i, { file: f, index }] of items.entries()) {
+      const progress = (p: number) => setBulk({ name: f.name, progress: p, index: i + 1, total: items.length });
+      progress(0);
+      let epId: string | undefined;
       try {
-        const created = await api<WorkDetail>(`/works/${work.id}/episodes`, { method: "POST", body: { title: f.name.replace(/\.[^.]+$/, "") } });
-        const ep = created.episodes.at(-1)!;
-        latest = await upload<WorkDetail>(`/episodes/${ep.id}/assets?fileName=${encodeURIComponent(f.name)}`, f, (p) => setBulk({ name: f.name, progress: p, index: i + 1, total: list.length }));
+        const created = await api<WorkDetail>(`/works/${work.id}/episodes`, { method: "POST", body: { title: f.name.replace(/\.[^.]+$/, ""), index } });
+        const known = new Set((latest ?? work).episodes.map((e) => e.id));
+        // 按序号排，新建的不一定在最后；同一个序号可能有别人刚加的，认准还没见过、没有文件的那个
+        epId = created.episodes.find((e) => e.index === index && !known.has(e.id) && e.assets.length === 0)?.id;
+        if (!epId) throw new Error(t("请求失败（{status}）", { status: 500 }));
+        latest = await upload<WorkDetail>(`/episodes/${epId}/assets?fileName=${encodeURIComponent(f.name)}`, f, progress);
       } catch (err) {
-        toast.error(new Error(t("{file}：{error}", { file: f.name, error: (err as Error).message })));
+        // 刚建的集里没有文件：删掉，不留一个放不了的空集给听众看到
+        if (epId) latest = (await removeEmptyEpisode(epId)) ?? latest;
+        setFailed((list) => [...list, { kind: "bulk", index, file: f, error: (err as Error).message }]);
       }
     }
+    release();
     setBulk(null);
-    if (latest) setWork(latest);
-    else setWork(await api<WorkDetail>(`/works/${work.id}`).catch(() => undefined));
+    setWork(await api<WorkDetail>(`/works/${work.id}`).catch(() => latest));
+  };
+
+  /** 删掉没传成文件的集。断网时删不掉：隔一会儿再试几次。返回删完之后的作品 */
+  const removeEmptyEpisode = async (id: string): Promise<WorkDetail | undefined> => {
+    for (const wait of [0, 1000, 3000]) {
+      await new Promise((r) => setTimeout(r, wait));
+      try {
+        const now = await api<WorkDetail>(`/works/${work.id}`);
+        const ep = now.episodes.find((e) => e.id === id);
+        if (!ep) return now;
+        await api(`/episodes/${id}`, { method: "DELETE" });
+        return { ...now, episodes: now.episodes.filter((e) => e.id !== id) };
+      } catch {}
+    }
+    return undefined;
+  };
+
+  const retryFailed = async () => {
+    const list = failed;
+    setFailed([]);
+    const byEpisode = new Map<string, { ep: { id: string; title: string }; files: File[] }>();
+    for (const f of list) {
+      if (f.kind !== "episode") continue;
+      const group = byEpisode.get(f.ep.id) ?? { ep: f.ep, files: [] };
+      group.files.push(f.file);
+      byEpisode.set(f.ep.id, group);
+    }
+    for (const { ep, files } of byEpisode.values()) await uploadTo(ep, files);
+    const bulkItems = list.filter((f) => f.kind === "bulk");
+    if (bulkItems.length) await uploadEpisodes(bulkItems);
   };
 
   const row = (ep: Episode, i: number, handle?: React.ReactNode) => (
@@ -401,7 +460,7 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
               onSubmit={async (e) => {
                 e.preventDefault();
                 const input = e.currentTarget.elements.namedItem("title") as HTMLInputElement;
-                const w = await act(() => api<WorkDetail>(`/works/${work.id}/episodes`, { method: "POST", body: { title: input.value } }));
+                const w = await submitEpisode(() => act(() => api<WorkDetail>(`/works/${work.id}/episodes`, { method: "POST", body: { title: input.value } })));
                 if (w) {
                   setWork(w);
                   setExpanded((s) => new Set(s).add(w.episodes.at(-1)!.id));
@@ -410,7 +469,7 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
               }}
             >
               <Input name="title" placeholder={t("新一集的标题")} required autoFocus className="flex-[1_1_240px]" />
-              <Button type="submit" variant="dark">
+              <Button type="submit" variant="dark" disabled={addingBusy}>
                 {t("添加")}
               </Button>
               <Button onClick={() => setAdding(false)}>{t("完成")}</Button>
@@ -427,6 +486,26 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
             <DropZone onFiles={bulkUpload} testId="bulk-file">
               {t("批量建集：拖入文件，或点击选择（每个文件一集，按文件名排序）")}
             </DropZone>
+          )}
+          {failed.length > 0 && (
+            <div role="alert" className="flex flex-col gap-2.5 rounded-xl bg-danger-soft px-4 py-3 text-[13px] text-danger-text" data-testid="upload-failed">
+              <strong>{t("{n} 个文件没传上去", { n: failed.length })}</strong>
+              <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+                {failed.map((f, i) => (
+                  <li key={i} className="break-all">
+                    {t("{file}：{error}", { file: f.file.name, error: f.error })}
+                  </li>
+                ))}
+              </ul>
+              <div className="flex gap-2">
+                <Button size="sm" variant="dark" onClick={() => void retryFailed()} disabled={bulk != null || Object.keys(uploads).length > 0} data-testid="retry-uploads">
+                  {t("重试失败的文件")}
+                </Button>
+                <Button size="sm" onClick={() => setFailed([])}>
+                  {t("不传了")}
+                </Button>
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -470,8 +549,17 @@ function EpisodeRow({
   const [renaming, setRenaming] = useState(false);
   const kinds = [...new Set(ep.assets.map((a) => a.mediaType))];
 
-  const rename = async (title: string) => {
+  // 回车、Esc 之后输入框被拿掉，浏览器还会再报一次失焦：一次改名只处理一回，Esc 也不能被失焦当成确认
+  const renameDone = useRef(false);
+  const startRename = () => {
+    renameDone.current = false;
+    setRenaming(true);
+  };
+  const rename = async (title: string | null) => {
+    if (renameDone.current) return;
+    renameDone.current = true;
     setRenaming(false);
+    if (title === null) return;
     if (!title.trim() || title === ep.title) return;
     setWork(await act(() => api<WorkDetail>(`/episodes/${ep.id}`, { method: "PATCH", body: { title } })));
   };
@@ -489,8 +577,9 @@ function EpisodeRow({
             data-testid="rename-input"
             onBlur={(e) => rename(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") rename(e.currentTarget.value);
-              if (e.key === "Escape") setRenaming(false);
+              if (isComposing(e)) return;
+              if (e.key === "Enter") void rename(e.currentTarget.value);
+              if (e.key === "Escape") void rename(null);
             }}
             className={cx(inputClass, "h-10 flex-1")}
           />
@@ -524,7 +613,7 @@ function EpisodeRow({
         {!lib && (
           <Menu
             items={[
-              { label: t("重命名"), onSelect: () => setRenaming(true) },
+              { label: t("重命名"), onSelect: startRename },
               { label: t("上移"), onSelect: () => onMove(-1), disabled: index === 0 },
               { label: t("下移"), onSelect: () => onMove(1), disabled: index === work.episodes.length - 1 },
               {
@@ -599,7 +688,7 @@ function AssetRow({ work, asset: a }: { work: WorkDetail; asset: Asset }) {
           placeholder="—"
           onChange={(e) => setGroup(e.target.value)}
           onBlur={() => group.trim() !== (a.timelineGroup ?? "") && patch({ timelineGroup: group.trim() || null })}
-          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+          onKeyDown={(e) => e.key === "Enter" && !isComposing(e) && e.currentTarget.blur()}
           className="h-9 w-16 rounded-lg border border-line bg-surface px-2 text-center font-mono text-[13px] text-ink"
         />
       </label>

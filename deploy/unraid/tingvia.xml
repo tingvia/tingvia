@@ -19,5 +19,7 @@ Tingvia 服务端：把已有的有声书、课程、剧集文件夹变成 Tingv
   <Config Name="Data" Target="/data" Default="/mnt/user/appdata/tingvia" Mode="rw" Description="Database, uploaded files, cache" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/tingvia</Config>
   <Config Name="Media" Target="/media" Default="/mnt/user/media" Mode="ro" Description="Your existing media folder (read-only); each top-level folder is a title" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/media</Config>
   <Config Name="Admin password" Target="TINGVIA_ADMIN_PASSWORD" Default="" Mode="" Description="Only used on first start; leave empty to generate a random one, printed in the log" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User the server runs as (99 = nobody)" Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group the server runs as (100 = users)" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
   <Config Name="Public URL" Target="TINGVIA_PUBLIC_URL" Default="" Mode="" Description="Optional internet address put into invite QR codes, e.g. https://audio.example.com" Type="Variable" Display="always" Required="false" Mask="false"></Config>
 </Container>

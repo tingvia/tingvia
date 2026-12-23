@@ -10,6 +10,8 @@ import { Menu } from "../ui/controls";
 import { useConfirm, useToast } from "../ui/feedback";
 import { IconLaptop, IconPhone, IconTablet, IconTv } from "../ui/icons";
 import { ART } from "../ui/artFiles";
+import { QueryError, StaleNotice } from "../ui/LoadError";
+import { useSubmit } from "../ui/submit";
 import { Badge, Button, Card, cx, Empty, Field, Input, Mono, PageHeader, Segmented } from "../ui/kit";
 
 const INVITE_STATUS: Record<Invite["status"], Key> = { active: "有效", expired: "已过期", used_up: "已用完", revoked: "已撤销" };
@@ -21,12 +23,11 @@ const MODE_TEXT: Record<AccessMode, Key> = {
 const MODE_NAME: Record<AccessMode, Key> = { invite: "邀请模式", private: "私密模式", public: "公开模式" };
 
 export function AccessPage() {
-  const settings = useSettings().data;
-  const invites = useInvites().data;
-  const devices = useDevices().data;
+  const queries = [useSettings(), useInvites(), useDevices()] as const;
+  const [settings, invites, devices] = [queries[0].data, queries[1].data, queries[2].data];
   const act = useAct();
   const [shownId, setShownId] = useState<string | null>(null);
-  if (!settings || !invites || !devices) return null;
+  if (!settings || !invites || !devices) return <QueryError queries={[...queries]} />;
   // 撤销、过期、用完之后不再显示它的码和二维码
   const shown = invites.find((i) => i.id === shownId && i.status === "active");
   const codeOf = new Map(invites.map((i) => [i.id, i.code]));
@@ -35,6 +36,8 @@ export function AccessPage() {
 
   return (
     <>
+      {/* 断网时三个会一起失败，提示一条就够 */}
+      <StaleNotice query={queries.find((q) => q.error) ?? queries[0]} />
       <PageHeader
         ornament="access"
         title={t("设备与邀请")}
@@ -149,6 +152,7 @@ function InviteForm({ private: isPrivate, onCreated }: { private: boolean; onCre
   const [label, setLabel] = useState("");
   const [uses, setUses] = useState("5");
   const [hours, setHours] = useState(isPrivate ? "24" : "168");
+  const [busy, submit] = useSubmit();
   const num = (v: string) => (v === "none" ? null : Number(v));
   return (
     <Card
@@ -160,9 +164,11 @@ function InviteForm({ private: isPrivate, onCreated }: { private: boolean; onCre
         data-testid="invite-form"
         onSubmit={async (e) => {
           e.preventDefault();
-          const inv = await act(() => api<Invite>("/invites", { method: "POST", body: { label: label.trim() || undefined, maxUses: isPrivate ? 1 : num(uses), expiresInHours: num(hours) } }), {
-            invalidate: [keys.invites],
-          });
+          const inv = await submit(() =>
+            act(() => api<Invite>("/invites", { method: "POST", body: { label: label.trim() || undefined, maxUses: isPrivate ? 1 : num(uses), expiresInHours: num(hours) } }), {
+              invalidate: [keys.invites],
+            }),
+          );
           if (inv) {
             setLabel("");
             onCreated(inv);
@@ -185,7 +191,7 @@ function InviteForm({ private: isPrivate, onCreated }: { private: boolean; onCre
           {t("有效期")}
           <Segmented label={t("有效期")} value={hours} onChange={setHours} options={HOURS()} />
         </div>
-        <Button type="submit" variant="primary" className="mt-auto">
+        <Button type="submit" variant="primary" className="mt-auto" disabled={busy}>
           {t("生成邀请")}
         </Button>
       </form>

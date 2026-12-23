@@ -1,6 +1,6 @@
 {
   "name": "tingvia-server",
-  "version": "0.10.6",
+  "version": "0.10.7",
   "type": "module",
   "private": true,
   "license": "AGPL-3.0-only",
@@ -12,9 +12,12 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p admin && tsc --noEmit -p web",
     "db:generate": "drizzle-kit generate"
   },
+  "overrides": {
+    "esbuild": "^0.25.12"
+  },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.13",
+    "hono": "^4.13.28",
     "music-metadata": "^12.2.1",
     "qrcode": "^1.5.4"
   },

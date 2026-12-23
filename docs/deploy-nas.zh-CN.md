@@ -32,6 +32,16 @@ docker compose up -d
 
 镜像里自带 ffmpeg / ffprobe：元数据先用内置的 music-metadata 读取，读不出时长、章节时用 ffprobe 补，视频没有封面时用 ffmpeg 取一帧。
 
+### 以哪个用户运行
+
+容器里的服务端不以 root 运行。容器启动时先把 `/data` 交给一个普通用户，再切换成它：
+
+- 默认用数据目录现在的属主，属主是 root 就用 `1000:1000`；这个用户读不了媒体目录时，改用媒体目录的属主。结果写在日志里：`Running as user 1000:1000`。
+- 想自己指定，就设 `PUID` 和 `PGID`（在主机上运行 `id` 查看），这个用户要能读媒体目录。
+- 找不到合适的用户时仍以 root 运行，并在日志里警告，这样升级不会让作品突然离线；设好 `PUID` 和 `PGID` 就能解决。确实要用 root，设 `PUID=0`。
+- 用 `docker run --user`（compose 里的 `user:`）时什么都不改，数据目录要事先允许这个用户写入。去掉了全部 capability（`cap_drop: ALL`）时用这种方式。
+- 使用 host 网络时，普通用户不能监听 1024 以下的端口。
+
 ### 群晖 Container Manager
 
 「项目」→「新增」→ 选一个放 compose 的文件夹 → 「创建 docker-compose.yml」粘贴上面的文件。媒体目录写 `/volume1/<共享文件夹>`。

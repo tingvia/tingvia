@@ -41,8 +41,9 @@ function App() {
     // 设备被撤销、退出：停掉正在放的（流地址已经没有权限了），清掉缓存的数据，回到加入页
     setUnauthorizedHandler(() => {
       closePlayer();
-      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== keys.info[0] });
+      // me 不能先删再设：删掉后 useMe 还订着旧的那份，收不到变化，页面会停在原地
       qc.setQueryData(keys.me, null);
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== keys.info[0] && q.queryKey[0] !== keys.me[0] });
     });
   }, [qc]);
 

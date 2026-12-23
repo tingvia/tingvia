@@ -30,4 +30,7 @@ cp "$DATA/files/a1.m4a" "$LIBRARY/有声书/第一卷 雨夜/第一章.m4a"
 cp "$DATA/files/b1.m4a" "$LIBRARY/有声书/第一卷 雨夜/第二章.m4a"
 ffmpeg -loglevel error -f lavfi -i color=c=teal:size=300x300 -frames:v 1 "$LIBRARY/有声书/第一卷 雨夜/cover.jpg"
 
+# 符号链接不跟：扫描统计里要看得到跳过了
+ln -s "$DATA/files" "$LIBRARY/有声书/链接"
+
 NODE_PATH="$DEPS/node_modules" node "$ROOT/scripts/admin-ui.js" "$BASE" "$PASSWORD" "$DATA/files" "$SHOTS" "$LIBRARY/有声书"

@@ -10,8 +10,9 @@ import { useWork, useWorks } from "../queries";
 import type { Asset, Episode, WorkDetail, WorkSummary } from "../types";
 import { IconDoc, IconDownload, IconPlay } from "../ui/icons";
 import { useProgress } from "../player/progress";
-import { canPlay, mediaAssets, playEpisode, setExpanded, usePlayer } from "../player/store";
-import { isReadable } from "../reader/DocView";
+import { canPlay, mediaAssets, playEpisode, setExpanded, toggleEpisode, usePlayer } from "../player/store";
+import { isReadable, isViewable } from "../reader/DocView";
+import { LoadError } from "../ui/LoadError";
 import { WorkCard } from "../ui/WorkCard";
 
 const PLAYABLE = new Set(["audio", "video"]);
@@ -20,11 +21,13 @@ export function WorkPage({ id }: { id: string }) {
   const q = useWork(id);
   const works = useWorks().data;
   if (q.isPending) return <WorkSkeleton />;
-  if (q.error) {
+  const gone = q.error instanceof ApiError && q.error.status === 404;
+  // 后台刷新失败（断网）但手里有上次的数据：照常显示。只有服务端明确说没有这部作品，或者一次都没拉到，才换成提示
+  if (gone || !q.data) {
     return (
       <div className="flex flex-col gap-6">
         <BackLink />
-        <Empty art="empty-works">{q.error instanceof ApiError && q.error.status === 404 ? t("这部作品不存在，可能已被移除") : q.error.message}</Empty>
+        {gone || !q.error ? <Empty art="empty-works">{t("这部作品不存在，可能已被移除")}</Empty> : <LoadError error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />}
       </div>
     );
   }
@@ -166,7 +169,7 @@ function EpisodeRow({ work, episode, showKind }: { work: WorkDetail; episode: Ep
   const unsupported = media.length > 0 && !media.some(canPlay);
   // 没有音视频的集（电子书章节）：点标题打开第一份能读的文档
   const readable = media.length === 0 ? docs.find(isReadable) : undefined;
-  const play = () => playEpisode(work, episode.id);
+  const play = () => toggleEpisode(work, episode.id);
   return (
     <li className={cx("flex flex-col gap-2 px-4 py-3.5 transition-colors duration-300 sm:px-5", active ? "bg-amber-wash" : "hover:bg-sunken/50")}>
       <div className="flex items-center gap-4">
@@ -235,7 +238,7 @@ function Equalizer() {
   );
 }
 
-/** 讲义等附件：PDF、Markdown 在阅读页打开，图片新标签页打开，其他的下载 */
+/** 讲义等附件：PDF、Markdown、图片在阅读页打开（桌面版的窗口里也能看，不用另开标签页），其他的下载 */
 function AttachmentLink({ workId, asset }: { workId: string; asset: Asset }) {
   const className = "flex h-8 max-w-full items-center gap-1.5 rounded-lg border border-line px-2.5 text-[13px] text-ink-2 transition hover:border-gilt/50 hover:bg-amber-wash";
   const body = (
@@ -245,15 +248,14 @@ function AttachmentLink({ workId, asset }: { workId: string; asset: Asset }) {
       <span className="shrink-0 text-faint">{fmtSize(asset.fileSize)}</span>
     </>
   );
-  if (isReadable(asset))
+  if (isViewable(asset))
     return (
       <Link href={`/works/${workId}/read/${asset.id}`} className={className}>
         {body}
       </Link>
     );
-  const image = asset.mediaType === "image";
   return (
-    <a href={image ? asset.streamUrl : asset.downloadUrl} target={image ? "_blank" : undefined} rel="noopener" className={className}>
+    <a href={asset.downloadUrl} className={className}>
       {body}
     </a>
   );

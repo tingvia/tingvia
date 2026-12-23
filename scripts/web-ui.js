@@ -27,7 +27,10 @@ function findBrowser() {
   let offline = false;
   page.on("console", (m) => m.type() === "error" && !/status of 40[13]/.test(m.text()) && !(offline && /net::ERR_|status of 503/.test(m.text())) && problems.push(`console: ${m.text()}`));
   page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
+  // 只跑名字匹配的几步（调试用）：ONLY='两个标签页|锁定' scripts/web-ui.sh。前面的步骤共用一个页面，要连着跑；从「选集里再点」起每步自己开浏览器，可以单独跑
+  const only = process.env.ONLY && new RegExp(process.env.ONLY);
   const step = async (name, fn) => {
+    if (only && !only.test(name)) return;
     try { await fn(); console.log(`✔ ${name}`); }
     catch (e) { console.log(`✘ ${name}: ${e.message.split("\n")[0]}`); problems.push(name); await page.screenshot({ path: `${shots}/fail-${name}.png` }); }
   };
@@ -95,7 +98,7 @@ function findBrowser() {
 
   await step("作品列表：筛选、搜索", async () => {
     await nav("作品").click();
-    await page.getByText("共 4 部").waitFor();
+    await page.getByText("共 5 部").waitFor();
     await page.getByRole("radio", { name: "课程" }).click();
     expect((await page.locator("main a[href^='/works/']").count()) === 1, "按类型筛选后不是 1 部");
     await page.getByRole("radio", { name: "全部" }).click();
@@ -204,7 +207,7 @@ function findBrowser() {
     await page.getByRole("alert").getByText("连不上服务器，请检查网络").waitFor();
     await page.unroute("**/api/v1/works?*");
     await page.getByRole("alert").getByRole("button", { name: "重试" }).click();
-    await page.getByText("共 4 部").waitFor();
+    await page.getByText("共 5 部").waitFor();
     await page.route("**/api/v1/auth/me", (r) => r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "unavailable", message: "服务暂时不可用" } }) }));
     await page.goto(base + "/");
     await page.getByRole("alert").getByText("服务暂时不可用").waitFor();
@@ -334,11 +337,236 @@ function findBrowser() {
     await p.close();
   });
 
-  await step("退出：回到加入页，旧 Cookie 失效", async () => {
+  // ───────────── 进度、换集、断网 ─────────────
+  /** 用同一个邀请码另开一个浏览器（自己的 Cookie、自己的进度），跑完关掉 */
+  const inOther = async (options, fn) => {
+    const other = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: "zh-CN", ...options });
+    try {
+      const p = await other.newPage();
+      p.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
+      await p.goto(`${base}/join?code=${code}`);
+      await p.waitForURL(base + "/");
+      await fn(p, other);
+    } finally {
+      await other.close();
+    }
+  };
+  const openWork = async (p, title) => {
+    await p.goto(base + "/works");
+    await p.locator("main").getByRole("link", { name: new RegExp(title) }).first().click();
+    await p.getByRole("heading", { name: title }).waitFor();
+  };
+  /** 作品页里的一集（整行是一个按钮，名字里带集名） */
+  const row = (p, name) => p.locator("main li").getByRole("button", { name }).first();
+  const stored = (p) => p.evaluate(() => new Promise((resolve) => {
+    const req = indexedDB.open("tingvia-web");
+    req.onsuccess = () => {
+      const all = req.result.transaction("progress", "readonly").objectStore("progress").getAll();
+      all.onsuccess = () => resolve(all.result.sort((a, b) => b.updatedAt - a.updatedAt)[0]);
+    };
+  }));
+  const video = (p) => p.evaluate(() => { const v = document.querySelector("video"); return { t: v.currentTime, paused: v.paused, src: v.getAttribute("src") }; });
+  const playingPast = (p, t) => p.waitForFunction((x) => { const v = document.querySelector("video"); return !v.paused && v.currentTime > x; }, t, { timeout: 8000 });
+
+  await step("选集里再点正在放的那集、按空格：暂停和继续，不重新加载", () => inOther({}, async (p) => {
+    await openWork(p, "雨夜的灯塔");
+    await row(p, /第一章/).click();
+    await playingPast(p, 1);
+    await p.evaluate(() => { window.__loads = 0; document.querySelector("video").addEventListener("loadstart", () => window.__loads++); });
+    // 焦点还在这一行上：空格就是点它
+    await p.keyboard.press("Space");
+    await p.waitForFunction(() => document.querySelector("video").paused);
+    const { t } = await video(p);
+    expect(t > 1, `位置回到了 ${t}`);
+    await row(p, /第一章/).click();
+    await playingPast(p, t);
+    expect((await p.evaluate(() => window.__loads)) === 0, "同一集被重新加载了");
+  }));
+
+  await step("展开播放页：焦点进去，背后不能操作；收起后焦点还回去", () => inOther({}, async (p) => {
+    await openWork(p, "雨夜的灯塔");
+    await row(p, /第一章/).click();
+    await playingPast(p, 0.3);
+    const open = p.getByRole("button", { name: "展开播放页" }).first();
+    await open.focus();
+    await p.keyboard.press("Enter");
+    const dialog = p.getByRole("dialog", { name: "播放页" });
+    await dialog.waitFor();
+    await p.waitForFunction(() => document.activeElement?.closest("[role=dialog]"));
+    expect(await p.evaluate(() => ["header", "main", "footer"].every((s) => document.querySelector(s).inert)), "背后的页面没有设成 inert");
+    // 读屏调音频进度：只有 change，没有松手
+    await dialog.getByRole("slider", { name: "播放进度" }).evaluate((el) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "20");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await playingPast(p, 19);
+    await p.keyboard.press("Escape");
+    await p.waitForFunction(() => document.activeElement?.matches("[data-np-expand]") || document.activeElement?.getAttribute("aria-label") === "展开播放页");
+    expect(await p.evaluate(() => !document.querySelector("main").inert), "收起后背后的页面还是 inert");
+  }));
+
+  await step("两个标签页：空闲的那个跟着更新，不会用旧位置盖掉新进度", () => inOther({}, async (p, other) => {
+    await openWork(p, "雨夜的灯塔");
+    await row(p, /第一章/).click();
+    await playingPast(p, 1);
+    await p.evaluate(() => document.querySelector("video").pause());
+    await p.waitForTimeout(300);
+    const before = await stored(p);
+    const q = await other.newPage();
+    await q.goto(base + "/");
+    await q.getByRole("button", { name: "展开播放页" }).first().waitFor();
+    const hide = () => q.evaluate(() => { Object.defineProperty(document, "visibilityState", { get: () => "hidden", configurable: true }); document.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new Event("pagehide")); });
+    await hide();
+    await q.waitForTimeout(300);
+    expect((await stored(p)).updatedAt === before.updatedAt, "只是恢复了播放条就写了进度");
+    await p.evaluate(() => { const v = document.querySelector("video"); v.currentTime = 30; return v.play(); });
+    await playingPast(p, 30.5);
+    await p.evaluate(() => document.querySelector("video").pause());
+    await p.waitForTimeout(400);
+    await hide();
+    await q.waitForTimeout(300);
+    const after = await stored(p);
+    expect(after.position > 30, `新进度被盖成了 ${after.position}`);
+    await q.evaluate(() => document.activeElement?.blur());
+    await q.keyboard.press("Space");
+    await playingPast(q, 30);
+  }));
+
+  await step("听完最后一集再停止播放：「听完」还在", () => inOther({}, async (p) => {
+    await openWork(p, "接着放");
+    await row(p, /尾声/).click();
+    await p.waitForFunction(() => document.querySelector("video").ended, null, { timeout: 12000 });
+    await p.waitForTimeout(300);
+    expect((await stored(p)).finished === true, "没有记作听完");
+    await p.getByRole("button", { name: "停止播放" }).first().click();
+    await p.waitForTimeout(800);
+    const s = await stored(p);
+    expect(s.finished === true, `停止后变成了 ${JSON.stringify(s)}`);
+  }));
+
+  await step("锁定时自动接下一集：保持锁定；接到音频：退出全屏、解锁、页面能滚动", () => inOther({ hasTouch: true, viewport: { width: 1000, height: 600 } }, async (p) => {
+    await openWork(p, "接着放");
+    await row(p, /短片一/).click();
+    await p.waitForSelector("[data-screen=native], [data-screen=theater]", { timeout: 8000 });
+    await p.evaluate(() => document.querySelector('button[aria-label="锁定屏幕"]').click());
+    const first = (await video(p)).src;
+    await p.waitForFunction((src) => { const v = document.querySelector("video"); return v.getAttribute("src") !== src && v.currentTime > 0.5; }, first, { timeout: 12000 });
+    const locked = await p.evaluate(() => document.querySelector("[data-screen]").dataset.locked);
+    expect(locked === "true", `接到第二集后锁定状态是 ${locked}`);
+    const second = (await video(p)).src;
+    await p.waitForFunction((src) => { const v = document.querySelector("video"); return v.getAttribute("src") !== src && v.currentTime > 0.5; }, second, { timeout: 12000 });
+    const s = await p.evaluate(() => ({ mode: document.querySelector("[data-screen]")?.dataset.screen ?? "off", locked: document.querySelector("[data-screen]")?.dataset.locked, full: document.fullscreenElement != null }));
+    expect(s.mode === "off" && s.locked !== "true" && !s.full, `接到音频后还在全屏：${JSON.stringify(s)}`);
+    await p.getByRole("dialog", { name: "播放页" }).getByRole("button", { name: "收起" }).click();
+    await p.waitForFunction(() => getComputedStyle(document.body).overflow !== "hidden" && getComputedStyle(document.documentElement).overflow !== "hidden");
+  }));
+
+  await step("视频进度条能用键盘调", () => inOther({}, async (p) => {
+    await openWork(p, "示例剧集");
+    await row(p, /第一集/).click();
+    await playingPast(p, 0.5);
+    await p.evaluate(() => document.querySelector("video").pause());
+    const bar = p.getByRole("dialog", { name: "播放页" }).getByRole("slider", { name: "播放进度" });
+    await bar.focus();
+    const at = async (key, lo, hi) => {
+      await p.keyboard.press(key);
+      await p.waitForTimeout(200);
+      const { t } = await video(p);
+      expect(t >= lo && t <= hi, `${key} 之后在 ${t}`);
+    };
+    await at("Home", 0, 0.1);
+    await at("ArrowRight", 4.9, 5.1);
+    await at("PageUp", 64.9, 65.1);
+    await at("ArrowLeft", 59.9, 60.1);
+    await at("End", 295, 300);
+  }));
+
+  await step("文件从服务器上没了：说不存在，不说格式不支持", () => inOther({}, async (p) => {
+    await p.route("**/api/v1/assets/*/stream", (r) => r.fulfill({ status: 404, contentType: "application/json", body: '{"error":{"code":"not_found","message":"x"}}' }));
+    await openWork(p, "雨夜的灯塔");
+    await row(p, /第一章/).click();
+    await p.getByText("这个文件不存在，可能已被移除").first().waitFor();
+    expect(!(await p.getByText("浏览器放不了这个格式，请在 App 中播放").count()), "404 被当成了格式不支持");
+  }));
+
+  await step("令牌失效时点播放：回到加入页", () => inOther({}, async (p) => {
+    await openWork(p, "雨夜的灯塔");
+    await p.evaluate(() => fetch("/api/v1/auth/leave", { method: "POST" }));
+    await row(p, /第一章/).click();
+    await p.waitForURL(/\/join/);
+  }));
+
+  await step("作品页刷新失败：选集还在；一次都没拉到才显示原因和重试", () => inOther({}, async (p) => {
+    await openWork(p, "雨夜的灯塔");
+    await p.route("**/api/v1/works/*", (r) => r.abort("connectionrefused"));
+    // 数据 5 秒内算新鲜，切回来不会重新拉
+    await p.waitForTimeout(5200);
+    const failed = p.waitForEvent("requestfailed", { timeout: 5000 });
+    await p.evaluate(() => { window.dispatchEvent(new Event("focus")); document.dispatchEvent(new Event("visibilitychange", { bubbles: true })); });
+    await failed;
+    await p.waitForTimeout(400);
+    expect(await row(p, /第一章/).isVisible(), "刷新失败后选集没了");
+    const url = p.url();
+    await p.goto(url);
+    await p.getByRole("alert").getByText("连不上服务器，请检查网络").waitFor();
+    expect(!(await p.getByText("这部作品不存在").count()), "断网被说成作品不存在");
+    await p.unroute("**/api/v1/works/*");
+    await p.getByRole("alert").getByRole("button", { name: "重试" }).click();
+    await row(p, /第一章/).waitFor();
+    await p.goto(`${base}/works/no-such-work`);
+    await p.getByText("这部作品不存在，可能已被移除").waitFor();
+  }));
+
+  await step("图片附件在页面里打开；文档连不上时说明原因", () => inOther({}, async (p) => {
+    await openWork(p, "示例课程");
+    await p.getByRole("link", { name: /map\.png/ }).click();
+    await p.waitForFunction(() => document.querySelector("main img")?.naturalWidth === 300);
+    await p.goBack();
+    await p.route("**/api/v1/assets/*/stream", (r) => r.abort("connectionrefused"));
+    for (const name of [/notes\.md/, /handout\.pdf/]) {
+      await p.getByRole("link", { name }).click();
+      await p.getByRole("alert").getByText("连不上服务器，请检查网络").waitFor();
+      expect(!(await p.locator("iframe").count()), "连不上时还是放了 iframe");
+      await p.goBack();
+    }
+  }));
+
+  await step("已经登录时打开邀请链接：不再加入一次，不用掉邀请码", () => inOther({}, async (p) => {
+    const joins = [];
+    p.on("request", (r) => r.url().endsWith("/auth/join") && joins.push(r.method()));
+    await p.goto(`${base}/join?code=${code}`);
+    await p.waitForURL(base + "/");
+    await p.getByRole("heading", { name: "最近更新" }).waitFor();
+    expect(joins.length === 0, "又请求了一次加入");
+  }));
+
+  await step("退出时连不上：提示重试，仍然登录着", async () => {
+    offline = true;
+    await page.route("**/api/v1/auth/leave", (r) => r.abort("connectionrefused"));
+    await page.getByRole("button", { name: "退出" }).click();
+    await page.getByRole("alert").getByText(/没能退出/).waitFor();
+    expect(!/\/join/.test(page.url()), "没退出成功却跳到了加入页");
+    expect((await page.evaluate(() => fetch("/api/v1/works").then((r) => r.status))) === 200, "应该还登录着");
+    await page.unroute("**/api/v1/auth/leave");
+    offline = false;
+  });
+
+  await step("退出：回到加入页，旧 Cookie 失效，浏览器缓存里的封面、音频也读不出来", async () => {
+    // 先让浏览器缓存一份
+    const url = await page.evaluate(async () => {
+      const { items } = await fetch("/api/v1/works").then((r) => r.json());
+      for (const w of items) {
+        const d = await fetch(`/api/v1/works/${w.id}`).then((r) => r.json());
+        const a = d.episodes.flatMap((e) => e.assets).find((x) => x.mediaType === "audio");
+        if (a) return (await (await fetch(a.streamUrl)).arrayBuffer(), a.streamUrl);
+      }
+    });
+    expect(url, "没找到音频");
     await page.getByRole("button", { name: "退出" }).click();
     await page.waitForURL(/\/join/);
-    const status = await page.evaluate(() => fetch("/api/v1/works").then((r) => r.status));
+    const [status, cached] = await page.evaluate((u) => Promise.all(["/api/v1/works", u].map((x) => fetch(x).then((r) => r.status))), url);
     expect(status === 401, `退出后 /works 返回 ${status}`);
+    expect(cached === 401, `退出后缓存的音频返回 ${cached}`);
   });
 
   await browser.close();

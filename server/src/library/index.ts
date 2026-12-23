@@ -1,4 +1,5 @@
-import { existsSync, opendirSync, readFileSync, unlinkSync, watch, type FSWatcher } from "node:fs";
+import { existsSync, opendirSync, readFileSync, statSync, unlinkSync, watch, type FSWatcher } from "node:fs";
+import { stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { and, asc, count, eq, inArray, isNull } from "drizzle-orm";
 import type { DB } from "../db";
@@ -9,6 +10,8 @@ import { isIgnored } from "./rules";
 
 /** setInterval / setTimeout 的上限（2^31-1 毫秒），超过会溢出成 1 毫秒 */
 const MAX_TIMER_MS = 2 ** 31 - 1;
+/** 一直有变化（正在下载、拷贝一大批文件）时，最多攒这么久也要扫一次 */
+const WATCH_MAX_WAIT_MS = 5 * 60_000;
 import { directoryReadError, libraryNameFor, Scanner, validateLibraryPath, type ScanOptions, type ScanProgress, type ScanResult } from "./scanner";
 
 export type LibraryRow = typeof libraries.$inferSelect;
@@ -19,10 +22,15 @@ export type LibraryManagerOptions = {
   envPaths: string[];
   /** 文件系统监听：收到变化后等多久再扫描；null = 不监听 */
   watchDebounceMs?: number | null;
+  /** 变化一直不停时最多攒多久（默认 5 分钟） */
+  watchMaxWaitMs?: number;
   /** 定时全量对账（分钟），0 = 关闭 */
   scanIntervalMinutes?: number;
   log?: (msg: string) => void;
 };
+
+/** root 是挂上监听时根目录的 dev:ino；since 是还没扫的变化里最早一个的时间 */
+type Watch = { watcher: FSWatcher; root: string | null; timer?: Timer; since?: number };
 
 /**
  * 媒体库管理：环境变量里的媒体库写进数据库；同一个媒体库的扫描排队串行执行；记录扫描进度给后台看；
@@ -34,7 +42,7 @@ export class LibraryManager {
   /** 排着队、还没开始的普通扫描（合并重复的触发） */
   private readonly queuedPlain = new Map<string, Promise<ScanResult>>();
   private readonly progress = new Map<string, ScanProgress>();
-  private readonly watchers = new Map<string, { watcher: FSWatcher; timer?: Timer }>();
+  private readonly watchers = new Map<string, Watch>();
   private readonly watchErrors = new Map<string, Msg>();
   private interval?: Timer;
   private pendingTimer?: Timer;
@@ -43,7 +51,7 @@ export class LibraryManager {
     private readonly db: DB,
     private readonly opts: LibraryManagerOptions,
   ) {
-    this.scanner = new Scanner(db, opts.cacheDir);
+    this.scanner = new Scanner(db, opts.cacheDir, opts.log);
   }
 
   // ───────────── 配置 ─────────────
@@ -210,18 +218,18 @@ export class LibraryManager {
       const lib = this.get(id);
       if (!lib) throw new Error(`media library ${id} not found`);
       this.progress.set(id, { phase: "walk", done: 0, total: 0 });
+      // 扫描结束之后才到的进度不能再记：没人会清掉它，后台会一直显示「扫描中」、也改不了目录
+      let running = true;
       try {
-        const result = await this.scanner.scan(id, { ...opts, onProgress: (p) => this.progress.set(id, p) });
-        // 目录之前不在（监听没建起来），现在回来了：补上监听
-        // 用扫描后的状态：扫描途中媒体库被删除或停用了，就不能再挂上监听（不然没人会关掉它）
-        const current = this.get(id);
-        if (result.status === "idle" && current?.enabled && !this.watchers.has(id)) this.watch(current);
+        const result = await this.scanner.scan(id, { ...opts, onProgress: (p) => void (running && this.progress.set(id, p)) });
+        await this.refreshWatch(id, result);
         this.opts.log?.(
           `[tingvia] Scanned ${lib.path}: ${result.status}, ${result.works} titles / ${result.files} files, added ${result.added}, moved ${result.moved}, modified ${result.modified}, removed ${result.removed}, ${result.ms} ms` +
             (result.message ? ` (${result.message.render("en")})` : ""),
         );
         return result;
       } finally {
+        running = false;
         this.progress.delete(id);
       }
     });
@@ -265,25 +273,54 @@ export class LibraryManager {
     return this.watchers.has(id) ? { ok: true, error: null } : null;
   }
 
+  /**
+   * 扫描后核对监听：根目录不在了、换了一块盘（掉线后重新挂载），原来的监听不会再收到事件，卸掉；目录在就重新挂上。
+   * 只是某个子目录读不了的离线不动它：修好权限的那一下正要靠监听触发重扫
+   */
+  private async refreshWatch(id: string, result: ScanResult) {
+    if (this.opts.watchDebounceMs == null) return;
+    const path = this.get(id)?.path;
+    if (!path) return;
+    const root = await stat(path).then((st) => `${st.dev}:${st.ino}`, () => null);
+    // 用等完之后的状态：途中媒体库被删除、停用、改了目录，就不能再挂上监听（不然没人会关掉它）
+    const lib = this.get(id);
+    if (!lib?.enabled || lib.path !== path) return;
+    const current = this.watchers.get(id);
+    if (current && current.root !== root) {
+      this.unwatch(id);
+      if (root == null && result.message) this.watchErrors.set(id, result.message);
+    }
+    if (root != null && !this.watchers.has(id) && (result.status === "idle" || result.status === "held")) this.watch(lib);
+  }
+
   private watch(lib: LibraryRow) {
     const debounce = this.opts.watchDebounceMs;
     if (debounce == null || this.watchers.has(lib.id)) return;
     this.watchErrors.delete(lib.id);
     try {
+      const st = statSync(lib.path);
+      const root = `${st.dev}:${st.ino}`;
       const watcher = watch(lib.path, { recursive: true }, (_event, name) => {
         // 隐藏文件、NAS 系统目录（群晖生成缩略图会一直写 @eaDir）的变化不触发扫描
         if (name && isIgnored(String(name))) return;
         const entry = this.watchers.get(lib.id);
         if (!entry) return;
         clearTimeout(entry.timer);
-        entry.timer = setTimeout(() => void this.scan(lib.id).catch(() => {}), debounce);
+        // 每来一个变化就重新等，但从第一个变化算起最多等 maxWait：一直在下载的目录也能隔几分钟看到新文件
+        const now = Date.now();
+        entry.since ??= now;
+        const wait = Math.max(0, Math.min(debounce, entry.since + (this.opts.watchMaxWaitMs ?? WATCH_MAX_WAIT_MS) - now));
+        entry.timer = setTimeout(() => {
+          entry.since = undefined;
+          this.scan(lib.id).catch(() => {});
+        }, wait);
       });
       watcher.on("error", (e) => {
         if (this.watchers.get(lib.id)?.watcher !== watcher) return;
         this.watchErrors.set(lib.id, msg("监听中断：{error}，只靠定时扫描", { error: (e as Error).message }));
         this.unwatch(lib.id, true);
       });
-      this.watchers.set(lib.id, { watcher });
+      this.watchers.set(lib.id, { watcher, root });
     } catch (e) {
       // 目录不在、inotify 句柄不够（ENOSPC）、文件系统不支持
       const code = (e as NodeJS.ErrnoException).code;

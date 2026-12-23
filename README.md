@@ -44,7 +44,7 @@ Tingvia Server reads those folders — **without copying or changing a single fi
 
 ### Listening: pick up anywhere
 
-Playback happens in the Tingvia app, [available on the App Store](https://apps.apple.com/app/id6826154505) (not yet in mainland China; the app's source isn't in this repository):
+Playback happens in the Tingvia app, [available on the App Store](https://apps.apple.com/app/id6826154505) (the app's source isn't in this repository):
 
 - Each title keeps its own place, down to the episode and the second; tap **Continue Listening** on Home to resume.
 - CarPlay, Lock Screen controls, Siri and Shortcuts ("Continue listening in Tingvia").

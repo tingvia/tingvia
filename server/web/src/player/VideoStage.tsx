@@ -9,7 +9,7 @@
 // 长按临时 2×（已经 ≥ 2× 时 3×），松手恢复；全屏双指捏合在铺满 / 完整画面之间切换。
 // 锁定：触摸、拖动、长按、F 键、影院模式的 Esc 都不响应，点画面只露出琥珀色的锁，按住 0.5 秒解锁。
 // 开始播放 2.5 秒后自动全屏（每个视频一次，和 App 一样）；浏览器不让就退回影院模式（页面内铺满）。
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { cx } from "../../../admin/src/ui/kit";
 import { fmtDur } from "../format";
 import { t } from "../i18n";
@@ -52,6 +52,10 @@ const TIER_LINES = [0.3, 0.5, 0.7];
 const TIER_SCALE = [1, 1 / 4, 1 / 16, 1 / 64];
 /** 再精细也不低于这个（秒 / 像素），否则短视频拖半天不动 */
 const MIN_SECONDS_PER_PX = 0.05;
+
+/** 焦点在进度条上时，方向键、翻页键一次走多少秒 */
+const KEY_STEP = 5;
+const KEY_PAGE = 60;
 
 const tierAt = (clientY: number) => {
   const r = (window.innerHeight - clientY) / Math.max(1, window.innerHeight);
@@ -227,23 +231,13 @@ export function VideoStage({ video, work, visible, autoFullscreen }: { video: Re
     navigator.vibrate?.(10);
     poke();
   };
-  // 进画中画、放完且没有下一集：自动解锁（退出全屏时 screen.ts 自己解锁；自动接下一集保持锁定）
-  const assetId = useRef<string | undefined>(undefined);
-  assetId.current = asset?.id;
+  // 进画中画：自动解锁（退出全屏时 screen.ts 自己解锁；放完且没有下一集由 store 的 ended 解锁）
   useEffect(() => {
     const v = video.current;
     if (!v) return;
     const onPip = () => setLocked(false);
-    // store 的 ended 先跑（接下一集会立刻换 asset）：资源没变就是没有下一集了
-    const onEnded = () => {
-      if (getPlayer().asset?.id === assetId.current) setLocked(false);
-    };
     v.addEventListener("enterpictureinpicture", onPip);
-    v.addEventListener("ended", onEnded);
-    return () => {
-      v.removeEventListener("enterpictureinpicture", onPip);
-      v.removeEventListener("ended", onEnded);
-    };
+    return () => v.removeEventListener("enterpictureinpicture", onPip);
   }, [video]);
 
   // ── 长按临时加速 ──
@@ -1093,7 +1087,8 @@ function ScrubHud({ value, start, tier, duration, chapters, big }: { value: numb
 /**
  * 视频的进度条：细线，琥珀填充，章节处断开 2px，浅一层是已缓冲；按住变粗、出圆点。
  * 全屏控制条和播放页面板（视频时）共用；onVideo = false 时用页面上的颜色。
- * 按住、拖动直接定位（绝对位置；画面上拖是相对的）。onDrag：拖动中的位置，松手时 null
+ * 按住、拖动直接定位（绝对位置；画面上拖是相对的）。onDrag：拖动中的位置，松手时 null。
+ * 键盘：← → 5 秒，PageUp / PageDown 1 分钟，Home / End 开头、结尾（全局的 ← → 是 15 / 30 秒，焦点在进度条上时以这里为准）
  */
 export function VideoScrubber({ onVideo, onDrag }: { onVideo: boolean; onDrag?: (value: number | null) => void }) {
   const time = usePlayer((s) => s.time);
@@ -1117,11 +1112,22 @@ export function VideoScrubber({ onVideo, onDrag }: { onVideo: boolean; onDrag?: 
     previewSeek(v);
     onDrag?.(v);
   };
-  const end = () => {
+  /** cancelled：手指被系统收走（来电、手势）——回到拖之前的位置，不当成松手 */
+  const end = (cancelled: boolean) => {
     if (drag == null) return;
-    endScrub(drag);
+    endScrub(cancelled ? null : drag);
     setDrag(null);
     onDrag?.(null);
+  };
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    if (!duration || isLocked() || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    const step: Record<string, number> = { ArrowLeft: -KEY_STEP, ArrowDown: -KEY_STEP, ArrowRight: KEY_STEP, ArrowUp: KEY_STEP, PageDown: -KEY_PAGE, PageUp: KEY_PAGE, Home: -Infinity, End: Infinity };
+    const delta = step[e.key];
+    if (delta === undefined) return;
+    e.preventDefault();
+    if (delta === -Infinity) seek(0);
+    else if (delta === Infinity) seek(duration - 1);
+    else skip(delta);
   };
   const part = (from: number, to: number, upTo: number) => `${Math.max(0, Math.min(1, (upTo - from) / Math.max(1e-6, to - from))) * 100}%`;
   const fraction = Math.min(1, value / total);
@@ -1129,13 +1135,14 @@ export function VideoScrubber({ onVideo, onDrag }: { onVideo: boolean; onDrag?: 
     <div
       ref={bar}
       role="slider"
-      tabIndex={-1}
+      tabIndex={0}
       aria-label={t("播放进度")}
       aria-valuemin={0}
       aria-valuemax={Math.round(duration)}
       aria-valuenow={Math.round(value)}
       aria-valuetext={`${fmtDur(value)} / ${fmtDur(duration)}`}
-      className="group/bar relative flex h-8 cursor-pointer touch-none items-center"
+      className={cx("group/bar relative flex h-8 cursor-pointer touch-none items-center rounded-lg outline-none focus-visible:ring-2", onVideo ? "focus-visible:ring-white/80" : "focus-visible:ring-amber/60")}
+      onKeyDown={onKeyDown}
       onPointerDown={(e) => {
         if (e.button !== 0 || !duration) return;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -1143,8 +1150,8 @@ export function VideoScrubber({ onVideo, onDrag }: { onVideo: boolean; onDrag?: 
         move(at(e.clientX));
       }}
       onPointerMove={(e) => drag != null && move(at(e.clientX))}
-      onPointerUp={end}
-      onPointerCancel={end}
+      onPointerUp={() => end(false)}
+      onPointerCancel={() => end(true)}
     >
       <div className={cx("flex w-full gap-[2px] transition-[height] duration-150", drag != null ? "h-[9px]" : "h-[5px] group-hover/bar:h-[7px]")}>
         {edges.slice(0, -1).map((from, i) => {

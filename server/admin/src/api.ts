@@ -36,9 +36,24 @@ export async function api<T = unknown>(path: string, { method = "GET", body }: {
   return data as T;
 }
 
+// 上传没完就关页面、刷新：浏览器先问一句。计数而不是开关：可能几处同时在传
+let holds = 0;
+const askBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+/** 从现在起关页面要先确认；做完调用返回的函数。放在这里不放在组件里：换到别的页面时上传还在继续 */
+export function holdPage(): () => void {
+  if (holds++ === 0) window.addEventListener("beforeunload", askBeforeUnload);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (--holds === 0) window.removeEventListener("beforeunload", askBeforeUnload);
+  };
+}
+
 /** 带进度的上传：请求体是文件原始字节（fetch 拿不到上传进度，用 XHR） */
 export function upload<T = unknown>(path: string, file: File, onProgress?: (fraction: number) => void): Promise<T> {
-  return new Promise((resolve, reject) => {
+  const release = holdPage();
+  return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", `/admin/api${path}`);
     xhr.setRequestHeader("X-Tingvia-Admin", "1");
@@ -56,7 +71,7 @@ export function upload<T = unknown>(path: string, file: File, onProgress?: (frac
     };
     xhr.onerror = () => reject(new ApiError(t("网络错误，上传没有完成"), 0));
     xhr.send(file);
-  });
+  }).finally(release);
 }
 
 /** 后台看封面走 Cookie 鉴权的入口（客户端接口要设备令牌） */

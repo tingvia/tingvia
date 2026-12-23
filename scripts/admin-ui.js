@@ -26,7 +26,7 @@ const exe = findBrowser();
   const problems = [];
   // 未登录、错误密码产生的 401 / 403 是预期内的，故意让请求失败时的 500 也是，其余控制台错误都算问题
   let failing = false;
-  page.on("console", (m) => m.type() === "error" && !/status of 40[13]/.test(m.text()) && !(failing && /status of 500/.test(m.text())) && problems.push(`console: ${m.text()}`));
+  page.on("console", (m) => m.type() === "error" && !/status of 40[13]/.test(m.text()) && !(failing && /status of 500|net::ERR_/.test(m.text())) && problems.push(`console: ${m.text()}`));
   page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
   // 新后台不再用浏览器自带的 alert / confirm / prompt
   page.on("dialog", async (d) => {
@@ -258,6 +258,128 @@ const exe = findBrowser();
     await page.waitForFunction(() => location.hash === "#/works" && document.querySelectorAll("[data-testid=work-tile]").length === 0);
   });
 
+  // ───────────── 失败、重试、防重复提交（用单独一部作品，做完删掉） ─────────────
+  const adminApi = (p, method, body) =>
+    page.evaluate(([p, method, body]) => fetch(`/admin/api${p}`, { method, headers: { "x-tingvia-admin": "1", "content-type": "application/json" }, body: body && JSON.stringify(body) }).then((r) => (r.status === 204 ? null : r.json())), [p, method, body]);
+  /** 点导航并等换页完成：换页动画里地址是稍后才变的，紧接着刷新会回到原来那页 */
+  const go = async (link, hash) => {
+    await nav(link).click();
+    await page.waitForFunction((h) => location.hash === h, hash);
+  };
+  const refocus = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+  const fail500 = (r) => r.fulfill({ status: 500, contentType: "application/json", body: '{"error":{"code":"internal","message":"模拟失败"}}' });
+  await step("首次加载失败：每页都显示原因，能重试", async () => {
+    failing = true;
+    for (const [link, hash, url] of [["媒体库", "#/libraries", "**/admin/api/libraries"], ["设备与邀请", "#/access", "**/admin/api/devices"], ["首页运营", "#/home", "**/admin/api/featured"], ["设置", "#/settings", "**/admin/api/settings"], ["作品", "#/works", "**/admin/api/works"]]) {
+      await go(link, hash);
+      await page.route(url, fail500);
+      await page.reload();
+      await page.waitForSelector("[data-testid=load-error]:has-text('模拟失败')");
+      await page.unroute(url);
+      await page.click("[data-testid=load-error] button");
+      await page.waitForSelector("[data-testid=load-error]", { state: "detached" });
+    }
+    // 会话确认不了：说明原因，不当成没登录
+    await page.route("**/admin/api/session", fail500);
+    await page.reload();
+    await page.waitForSelector("[data-testid=load-error]:has-text('模拟失败')");
+    if (await page.$("input[name=password]")) throw new Error("服务端出错却显示了登录页");
+    await page.unroute("**/admin/api/session");
+    await page.click("[data-testid=load-error] button");
+    await nav("作品").waitFor();
+    failing = false;
+  });
+  await step("新建作品连点两次只建一部", async () => {
+    await nav("作品").click();
+    await page.getByRole("button", { name: "新建作品" }).click();
+    await page.fill("[data-testid=new-work-form] input[name=title]", "失败演练");
+    await page.$eval("[data-testid=new-work-form]", (f) => {
+      const form = f.closest("form") ?? f.querySelector("form") ?? f;
+      form.requestSubmit();
+      form.requestSubmit();
+    });
+    await page.waitForSelector("[data-testid=work-form]");
+    const list = await adminApi("/works", "GET");
+    const n = (list.items ?? list).filter((w) => w.title === "失败演练").length;
+    if (n !== 1) throw new Error(`建了 ${n} 部`);
+  });
+  await step("刷新失败：没保存的修改还在，有提示", async () => {
+    await page.fill("[data-testid=work-form] input[name=subtitle]", "没保存的草稿");
+    await page.waitForTimeout(5200); // 数据 5 秒内算新鲜，不会重新拉
+    failing = true;
+    await page.route("**/admin/api/works/*", fail500);
+    await refocus();
+    await page.waitForSelector("[data-testid=stale-notice]:has-text('模拟失败')");
+    const v = await page.inputValue("[data-testid=work-form] input[name=subtitle]");
+    if (v !== "没保存的草稿") throw new Error(`草稿变成了「${v}」`);
+    await page.unroute("**/admin/api/works/*");
+    await page.click("[data-testid=stale-notice] button");
+    await page.waitForSelector("[data-testid=stale-notice]", { state: "detached" });
+    if ((await page.inputValue("[data-testid=work-form] input[name=subtitle]")) !== "没保存的草稿") throw new Error("重试后草稿没了");
+    failing = false;
+    await page.click("[data-testid=save-work]");
+    await toast("已保存");
+  });
+  await step("批量上传有一个失败：不留空集，重试后插回原来的位置；上传中关页面会先问", async () => {
+    failing = true;
+    let asked = false;
+    await page.route("**/assets?fileName=b1.m4a", async (r) => {
+      // 上传还没完：beforeunload 会拦
+      asked = await page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+      await r.abort("connectionreset");
+    });
+    await page.setInputFiles("[data-testid=bulk-file]", [`${dir}/b2.m4a`, `${dir}/a1.m4a`, `${dir}/b1.m4a`]);
+    await page.waitForSelector("[data-testid=upload-failed]:has-text('b1.m4a')");
+    await page.waitForSelector("[data-testid=bulk-progress]", { state: "detached" });
+    await waitTitles("a1,b2");
+    if (!asked) throw new Error("上传中关页面没有拦");
+    await page.unroute("**/assets?fileName=b1.m4a");
+    failing = false;
+    await shot("7b-upload-failed");
+    await page.click("[data-testid=retry-uploads]");
+    await waitTitles("a1,b1,b2");
+    await page.waitForSelector("[data-testid=upload-failed]", { state: "detached" });
+    if (await page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })))) throw new Error("传完了还在拦");
+    const id = await page.evaluate(() => location.hash.split("/").pop());
+    const w = await adminApi(`/works/${id}`, "GET");
+    if (w.episodes.some((e) => e.assets.length !== 1)) throw new Error("有空集或重复上传");
+  });
+  await step("改名：输入法组词时的回车不提交，Esc 不保存，回车只提交一次", async () => {
+    const patches = [];
+    const onRequest = (r) => r.method() === "PATCH" && patches.push(r.url());
+    page.on("request", onRequest);
+    const input = page.locator("[data-testid=rename-input]");
+    await menu(episodes.first(), "重命名");
+    await input.fill("zuci");
+    await input.evaluate((el) => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true })));
+    if (!(await input.isVisible())) throw new Error("组词时的回车把名字提交了");
+    await input.press("Escape");
+    await input.waitFor({ state: "detached" });
+    await page.waitForTimeout(300);
+    if (patches.length) throw new Error("按 Esc 也保存了");
+    await menu(episodes.first(), "重命名");
+    await input.fill("新名字");
+    await input.press("Enter");
+    await waitTitles("新名字,b1,b2");
+    await page.waitForTimeout(300);
+    page.off("request", onRequest);
+    if (patches.length !== 1) throw new Error(`提交了 ${patches.length} 次`);
+  });
+  await step("退出登录失败：说明原因，仍然登录着", async () => {
+    failing = true;
+    await page.route("**/admin/api/logout", (r) => r.abort("connectionrefused"));
+    await page.getByRole("button", { name: "退出登录" }).first().click();
+    await toast("没能退出", "error");
+    if (await page.$("input[name=password]")) throw new Error("没退出成功却回到了登录页");
+    await page.unroute("**/admin/api/logout");
+    failing = false;
+    const id = await page.evaluate(() => location.hash.split("/").pop());
+    await go("作品", "#/works");
+    await adminApi(`/works/${id}`, "DELETE");
+    await page.reload();
+    await page.getByRole("button", { name: "新建作品" }).waitFor();
+  });
+
   const libraryCard = page.locator("[data-testid=library]");
   const libraryIdle = (re) =>
     page.waitForFunction(
@@ -277,6 +399,8 @@ const exe = findBrowser();
     await page.waitForFunction((p) => document.querySelector("[data-testid=add-library] input[name=path]").value === p, library);
     await page.click("[data-testid=add-library] button[type=submit]");
     await libraryIdle(/作品1文件2/);
+    await page.waitForSelector("[data-testid=skipped-links]:has-text('跳过了 1 个符号链接')");
+    if (await page.$("[data-testid=skipped-files]")) throw new Error("没有认不出的文件却显示了");
   });
   await shot("8-libraries");
   await step("媒体库作品：列表有标记，详情只读，改标题后可恢复成扫描结果", async () => {
@@ -390,7 +514,7 @@ const exe = findBrowser();
   // ───────────── 英文 ─────────────
   // 上面都在中文下跑（locale: zh-CN → navigator.languages 是 zh-CN，后台默认跟随浏览器）。
   // 这里在设置里切到 English，检查界面文字都换了、请求头跟着变；用户自己的内容（书名、推荐语、公告等）不算残留中文。
-  const userContent = ["浏览器测试服", "我的有声书", "第一卷 雨夜", "第一章", "第二章", "改过的推荐语", "从第一章听起", "第二条推荐", "周末维护", "上新了", "周六晚上停机一小时。", "已下载的内容不受影响。", "家人", library];
+  const userContent = ["失败演练", "浏览器测试服", "我的有声书", "第一卷 雨夜", "第一章", "第二章", "改过的推荐语", "从第一章听起", "第二条推荐", "周末维护", "上新了", "周六晚上停机一小时。", "已下载的内容不受影响。", "家人", library];
   const enNav = (name) => page.getByRole("navigation", { name: "Main" }).getByRole("link", { name });
   /** 页面上（文字、aria-label、title、placeholder、alt）去掉用户内容后还剩中文的地方 */
   const leftoverChinese = () =>

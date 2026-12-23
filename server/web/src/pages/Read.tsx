@@ -1,10 +1,12 @@
-// 阅读页：作品里的 PDF、Markdown（讲义、电子书章节）
+// 阅读页：作品里的 PDF、Markdown（讲义、电子书章节）、图片
 import { Link } from "wouter";
 import { IconBack } from "../../../admin/src/ui/icons";
 import { Empty } from "../../../admin/src/ui/kit";
+import { ApiError } from "../api";
 import { t } from "../i18n";
 import { useWork } from "../queries";
 import { DocView } from "../reader/DocView";
+import { LoadError } from "../ui/LoadError";
 import { IconDownload } from "../ui/icons";
 
 export function ReadPage({ workId, assetId }: { workId: string; assetId: string }) {
@@ -12,6 +14,8 @@ export function ReadPage({ workId, assetId }: { workId: string; assetId: string 
   const episode = q.data?.episodes.find((e) => e.assets.some((a) => a.id === assetId));
   const asset = episode?.assets.find((a) => a.id === assetId);
   if (q.isPending) return <div className="h-[60vh]" aria-busy />;
+  // 没拉到数据（断网、服务端出错）不等于文件不存在：说明原因、给重试。有上次的数据就照常打开
+  const failed = !q.data && q.error && !(q.error instanceof ApiError && q.error.status === 404) ? q.error : null;
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -36,7 +40,13 @@ export function ReadPage({ workId, assetId }: { workId: string; assetId: string 
           </>
         )}
       </div>
-      {asset ? <DocView asset={asset} className="h-[calc(100vh-170px)] min-h-[420px]" /> : <Empty>{t("这个文件不存在，可能已被移除")}</Empty>}
+      {failed ? (
+        <LoadError error={failed} onRetry={() => void q.refetch()} retrying={q.isFetching} />
+      ) : asset ? (
+        <DocView asset={asset} className="h-[calc(100vh-170px)] min-h-[420px]" />
+      ) : (
+        <Empty>{t("这个文件不存在，可能已被移除")}</Empty>
+      )}
     </div>
   );
 }

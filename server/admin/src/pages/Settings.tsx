@@ -8,6 +8,8 @@ import type { AccessMode, Settings } from "../types";
 import { Switch } from "../ui/controls";
 import { useConfirm, useToast } from "../ui/feedback";
 import { IconLock } from "../ui/icons";
+import { QueryError, StaleNotice } from "../ui/LoadError";
+import { isComposing, useSubmit } from "../ui/submit";
 import { Button, Card, cx, Field, Input, Mono, PageHeader, Segmented, Textarea } from "../ui/kit";
 
 const MODES: { value: AccessMode; title: Key; desc: Key }[] = [
@@ -22,9 +24,14 @@ const draftOf = (s: Settings): Draft => ({ name: s.name, publicUrl: s.publicUrlS
 const lines = (v: string) => v.split("\n").map((l) => l.trim()).filter(Boolean);
 
 export function SettingsPage() {
-  const settings = useSettings().data;
-  if (!settings) return null;
-  return <SettingsForm settings={settings} />;
+  const query = useSettings();
+  if (!query.data) return <QueryError queries={[query]} />;
+  return (
+    <>
+      <StaleNotice query={query} />
+      <SettingsForm settings={query.data} />
+    </>
+  );
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -48,6 +55,8 @@ function SettingsForm({ settings: s }: { settings: Settings }) {
   const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
   useEffect(() => applyTheme(theme), [theme]);
   const [langChoice, setLang] = useState<LangChoice>(getLangChoice);
+
+  const [busy, submit] = useSubmit();
 
   const save = async () => {
     if (draft.accessMode === "public" && s.accessMode !== "public") {
@@ -77,7 +86,7 @@ function SettingsForm({ settings: s }: { settings: Settings }) {
       data-testid="settings-form"
       onSubmit={(e) => {
         e.preventDefault();
-        save();
+        void submit(save);
       }}
     >
       <PageHeader title={t("设置")} ornament="settings" />
@@ -237,7 +246,7 @@ function SettingsForm({ settings: s }: { settings: Settings }) {
             <Button size="sm" className="border-on-invert/25 text-on-invert hover:bg-on-invert/10" onClick={() => setDraft(base)}>
               {t("还原")}
             </Button>
-            <Button type="submit" size="sm" variant="primary" data-testid="save-settings">
+            <Button type="submit" size="sm" variant="primary" disabled={busy} data-testid="save-settings">
               {t("保存")}
             </Button>
           </div>
@@ -253,7 +262,8 @@ function PasswordForm() {
   const toast = useToast();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
-  const submit = async () => {
+  const [busy, run] = useSubmit();
+  const change = async () => {
     if (next.length < 8) return toast.error(new Error(t("新密码至少 8 位")));
     const ok = await act(() => api("/password", { method: "POST", body: { current, next } }), { ok: t("密码已修改，其他浏览器里的登录已退出") });
     if (ok) {
@@ -266,9 +276,9 @@ function PasswordForm() {
       className="flex flex-wrap items-end gap-3.5 p-6"
       data-testid="password-form"
       onKeyDown={(e) => {
-        if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
+        if (e.key === "Enter" && e.target instanceof HTMLInputElement && !isComposing(e)) {
           e.preventDefault();
-          if (current && next) submit();
+          if (current && next) void run(change);
         }
       }}
     >
@@ -284,7 +294,7 @@ function PasswordForm() {
           onChange={(e) => setNext(e.target.value)}
         />
       </Field>
-      <Button variant="dark" disabled={!current || !next} onClick={submit} data-testid="change-password">
+      <Button variant="dark" disabled={busy || !current || !next} onClick={() => void run(change)} data-testid="change-password">
         {t("修改密码")}
       </Button>
       <p className="basis-full text-xs text-muted">{t("改完后，其他浏览器里的登录会被退出。")}</p>

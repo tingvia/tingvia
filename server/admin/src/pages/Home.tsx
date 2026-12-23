@@ -12,6 +12,8 @@ import { Cover } from "../ui/Cover";
 import { Modal, useConfirm } from "../ui/feedback";
 import { IconMegaphone, IconPlus } from "../ui/icons";
 import { Badge, Button, cx, Empty, Field, Input, PageHeader, Textarea, type Tone } from "../ui/kit";
+import { QueryError, StaleNotice } from "../ui/LoadError";
+import { useSubmit } from "../ui/submit";
 import { WorkPicker } from "../ui/WorkPicker";
 
 const STATUS: Record<HomeStatus, [Key, Tone]> = {
@@ -24,8 +26,11 @@ const STATUS: Record<HomeStatus, [Key, Tone]> = {
 const StatusBadge = ({ s }: { s: HomeStatus }) => <Badge tone={STATUS[s][1]}>{t(STATUS[s][0])}</Badge>;
 
 export function HomePage({ tab }: { tab: "featured" | "notices" }) {
-  const featured = useFeatured().data;
-  const notices = useNotices().data;
+  const featuredQuery = useFeatured();
+  const noticesQuery = useNotices();
+  const featured = featuredQuery.data;
+  const notices = noticesQuery.data;
+  const current = tab === "featured" ? featuredQuery : noticesQuery;
   const [editing, setEditing] = useState<{ kind: "featured"; item: Featured | null } | { kind: "notices"; item: Notice | null } | null>(null);
 
   return (
@@ -62,6 +67,8 @@ export function HomePage({ tab }: { tab: "featured" | "notices" }) {
 
       <div className="flex flex-wrap items-start gap-8">
         <div className="flex min-w-0 flex-[999_1_480px] flex-col gap-4">
+          <QueryError queries={[current]} />
+          <StaleNotice query={current} />
           {tab === "featured" ? (
             <FeaturedList items={featured} onEdit={(item) => setEditing({ kind: "featured", item })} />
           ) : (
@@ -143,6 +150,7 @@ function FeaturedDialog({ open, item, onClose }: { open: boolean; item: Featured
   const act = useAct();
   const [workId, setWorkId] = useState<string | null>(null);
   const [lastItem, setLastItem] = useState<Featured | null | undefined>(undefined);
+  const [busy, submit] = useSubmit();
   // 打开时按要编辑的那条重置
   if (open && lastItem !== item) {
     setLastItem(item);
@@ -167,10 +175,12 @@ function FeaturedDialog({ open, item, onClose }: { open: boolean; item: Featured
             startsAt: fromLocalInput(String(f.get("startsAt"))),
             endsAt: fromLocalInput(String(f.get("endsAt"))),
           };
-          const ok = await act(() => api(item ? `/featured/${item.id}` : "/featured", { method: item ? "PATCH" : "POST", body }), {
-            ok: item ? t("已保存") : t("已添加"),
-            invalidate: [keys.featured],
-          });
+          const ok = await submit(() =>
+            act(() => api(item ? `/featured/${item.id}` : "/featured", { method: item ? "PATCH" : "POST", body }), {
+              ok: item ? t("已保存") : t("已添加"),
+              invalidate: [keys.featured],
+            }),
+          );
           if (ok) close();
         }}
       >
@@ -188,7 +198,7 @@ function FeaturedDialog({ open, item, onClose }: { open: boolean; item: Featured
         </div>
         <div className="flex justify-end gap-2.5">
           <Button onClick={close}>{t("取消")}</Button>
-          <Button type="submit" variant="primary" disabled={!workId}>
+          <Button type="submit" variant="primary" disabled={busy || !workId}>
             {item ? t("保存") : t("添加")}
           </Button>
         </div>
@@ -270,6 +280,7 @@ function NoticeDialog({ open, item, onClose }: { open: boolean; item: Notice | n
   const act = useAct();
   const [workId, setWorkId] = useState<string | null>(null);
   const [lastItem, setLastItem] = useState<Notice | null | undefined>(undefined);
+  const [busy, submit] = useSubmit();
   if (open && lastItem !== item) {
     setLastItem(item);
     setWorkId(item?.work && !item.work.deleted ? item.work.id : null);
@@ -293,10 +304,12 @@ function NoticeDialog({ open, item, onClose }: { open: boolean; item: Notice | n
             startsAt: fromLocalInput(String(f.get("startsAt"))),
             endsAt: fromLocalInput(String(f.get("endsAt"))),
           };
-          const ok = await act(() => api(item ? `/notices/${item.id}` : "/notices", { method: item ? "PATCH" : "POST", body }), {
-            ok: item ? t("已保存") : t("已发布"),
-            invalidate: [keys.notices],
-          });
+          const ok = await submit(() =>
+            act(() => api(item ? `/notices/${item.id}` : "/notices", { method: item ? "PATCH" : "POST", body }), {
+              ok: item ? t("已保存") : t("已发布"),
+              invalidate: [keys.notices],
+            }),
+          );
           if (ok) close();
         }}
       >
@@ -317,7 +330,7 @@ function NoticeDialog({ open, item, onClose }: { open: boolean; item: Notice | n
         </div>
         <div className="flex justify-end gap-2.5">
           <Button onClick={close}>{t("取消")}</Button>
-          <Button type="submit" variant="primary">
+          <Button type="submit" variant="primary" disabled={busy}>
             {item ? t("保存") : t("发布")}
           </Button>
         </div>

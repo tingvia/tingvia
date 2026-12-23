@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Redirect, Route, Router, Switch } from "wouter";
 import { useHashLocation } from "wouter/use-hash-location";
-import { api, setUnauthorizedHandler } from "./api";
+import { api, ApiError, setUnauthorizedHandler } from "./api";
 import { Layout } from "./Layout";
 import { LoginPage } from "./pages/Login";
 import { WorksPage } from "./pages/Works";
@@ -12,9 +12,10 @@ import { HomePage } from "./pages/Home";
 import { LibrariesPage } from "./pages/Libraries";
 import { AccessPage } from "./pages/Access";
 import { SettingsPage } from "./pages/Settings";
-import { useLang } from "./i18n";
+import { t, useLang } from "./i18n";
 import { applyTheme, loadTheme } from "./theme";
-import { FeedbackProvider } from "./ui/feedback";
+import { FeedbackProvider, useToast } from "./ui/feedback";
+import { LoadError } from "./ui/LoadError";
 import { bookShared, routeMotion } from "./ui/motion";
 import { keys } from "./queries";
 import type { WorkDetail } from "./types";
@@ -39,24 +40,52 @@ function App() {
   const qc = useQueryClient();
   // null = 还在确认会话
   const [authed, setAuthed] = useState<boolean | null>(null);
+  // 会话没确认成（连不上、服务端出错）：不是没登录，别把人送去登录页
+  const [error, setError] = useState<Error | null>(null);
+  const [checking, setChecking] = useState(true);
+  const toast = useToast();
+  const check = async () => {
+    setChecking(true);
+    try {
+      await api("/session");
+      setAuthed(true);
+      setError(null);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) setAuthed(false);
+      else setError(err as Error);
+    } finally {
+      setChecking(false);
+    }
+  };
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setAuthed(false);
       qc.clear();
     });
-    api("/session").then(
-      () => setAuthed(true),
-      () => setAuthed(false),
-    );
+    void check();
   }, [qc]);
 
-  if (authed === null) return null;
+  if (authed === null) {
+    if (!error) return null;
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6">
+        <LoadError error={error} onRetry={() => void check()} retrying={checking} />
+      </main>
+    );
+  }
   if (!authed) return <LoginPage onLogin={() => setAuthed(true)} />;
   return (
     <Router hook={useHashLocation} aroundNav={aroundNav}>
       <Layout
         onLogout={async () => {
-          await api("/logout", { method: "POST" }).catch(() => {});
+          try {
+            await api("/logout", { method: "POST" });
+          } catch (err) {
+            // 401：会话早就失效了，和退出成功一样。其他：会话还在，不能装作已经退出
+            if (!(err instanceof ApiError && err.status === 401)) {
+              return toast.error(new Error(t("没能退出，这个浏览器还登录着，请重试：{error}", { error: (err as Error).message })));
+            }
+          }
           qc.clear();
           setAuthed(false);
         }}

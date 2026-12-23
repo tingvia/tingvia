@@ -5,6 +5,39 @@
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, a minor version bump (0.x) may include changes that need your attention; they are called out here.
 The client protocol has its own version (`protocolVersion`, see "Compatibility and versioning" in `spec/openapi.yaml`), independent of the server version.
 
+## 0.10.7 (beta update)
+
+Protocol is still 1.2.
+
+**Needs your attention**
+- Docker: the server no longer runs as root. At startup the container hands `/data` to an ordinary user (the owner of the data or media folder, otherwise 1000) and switches to it. Existing installs need no changes; set `PUID` and `PGID` to choose the user. Details: "Which user it runs as" in `docs/deploy-nas.md`.
+
+**Changes**
+- Cover art, streams and downloads now carry an `ETag` and are revalidated before each use (304 when unchanged), so a browser that has signed out can no longer read them from its cache. `If-Range` is supported: resuming a download of a file that has since changed returns the whole new file instead of joining two versions.
+- Web player: image attachments open inside the player. The video progress bar works with the keyboard and the audio one with screen readers.
+- Admin console: when a page can't load, it shows why and offers a retry. A failed refresh keeps what you were editing.
+- Admin console: files that fail in a bulk upload are listed and can be retried in their original position, with no empty episodes left behind. Closing the page during an upload asks first.
+- "Re-read metadata" keeps current details until new ones are read.
+- Library scan statistics include skipped symbolic links and files.
+- Large libraries block the server far less while scanning. Folder watching scans at least every 5 minutes while files keep changing.
+- Dependencies updated (Hono, and esbuild in the development tools) to fix published security advisories.
+
+**Fixes**
+- Web player: an old tab no longer overwrites newer progress, and idle tabs follow the one that is playing. Stopping after the last episode no longer clears "finished".
+- Web player: choosing the episode that is already playing pauses or resumes it instead of reloading. Opening the full player moves keyboard focus into it.
+- Web player: full screen is left when audio follows a video, and the screen lock stays on when the next video starts by itself.
+- Web player: a missing file, an expired sign-in and a lost connection are no longer reported as an unsupported format or a missing title. When the server doesn't respond, the installed app opens after a few seconds instead of waiting.
+- Signing out while the server can't be reached now says so instead of looking signed out (web player and admin console).
+- Admin console: double-clicking no longer submits a form twice, and Enter while composing with an input method no longer submits.
+- Uploading two covers for the same title at once no longer fails or leaves stray files.
+- Progress now follows the file when episodes are renumbered (e.g. inserting a new 01) or two files swap names.
+- Files that can't be read (disk offline, no permission) are no longer treated as having no metadata: existing details are kept, the library shows how many failed, and they are retried on the next scan.
+- If a disk disconnects during a scan, the library is marked offline and its titles are kept. Folder watching is restored by the next scan after the disk is remounted.
+- Moving only part of a title to another library no longer makes the two libraries take episodes from each other. A file moved while metadata is being read is no longer pulled back.
+- Titles with more than 65,535 files no longer fail to scan.
+- A full disk or unwritable cache no longer aborts a scan because of covers. Replaced embedded covers update, and unused cached covers are cleaned up.
+- Pre-upgrade database backups are written atomically and never overwrite an earlier backup.
+
 ## 0.10.6 (beta update)
 
 Protocol is still 1.2.

@@ -8,10 +8,13 @@ import type { WorkDetail, WorkKind } from "../types";
 import { Cover } from "../ui/Cover";
 import { Modal } from "../ui/feedback";
 import { IconFolder, IconPlus, IconSearch } from "../ui/icons";
+import { QueryError, StaleNotice } from "../ui/LoadError";
+import { useSubmit } from "../ui/submit";
 import { Button, cx, Empty, Field, Input, PageHeader, Progress, Select } from "../ui/kit";
 
 export function WorksPage() {
-  const { data: works } = useWorks();
+  const worksQuery = useWorks();
+  const works = worksQuery.data;
   const scanning = useLibraries().data?.find((l) => l.status === "scanning");
   const [filter, setFilter] = useState<WorkKind | "all">("all");
   const [query, setQuery] = useState("");
@@ -32,12 +35,13 @@ export function WorksPage() {
     );
   }, [works, filter, query]);
 
-  if (!works) return null;
+  if (!works) return <QueryError queries={[worksQuery]} />;
   const episodes = works.reduce((n, w) => n + w.episodeCount, 0);
   const fromLibrary = works.filter((w) => w.origin === "library").length;
 
   return (
     <>
+      <StaleNotice query={worksQuery} />
       {scanning && (
         <Link href="/libraries" className="flex flex-wrap items-center gap-3.5 rounded-xl border border-line bg-surface px-4 py-3 text-sm text-ink">
           <span aria-hidden className="size-2 rounded-full bg-scan" />
@@ -143,6 +147,7 @@ export function WorksPage() {
 function NewWorkDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   const act = useAct();
   const [, navigate] = useLocation();
+  const [busy, submit] = useSubmit();
   return (
     <Modal open={open} onOpenChange={onOpenChange} title={t("新建作品")} description={t("建好之后在作品页上传文件，每个文件可以是一集。")}>
       <form
@@ -151,9 +156,10 @@ function NewWorkDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v
         onSubmit={async (e) => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
-          const w = await act(
-            () => api<WorkDetail>("/works", { method: "POST", body: { title: String(f.get("title")), author: String(f.get("author")).trim() || null, kind: f.get("kind") } }),
-            { invalidate: [keys.works] },
+          const w = await submit(() =>
+            act(() => api<WorkDetail>("/works", { method: "POST", body: { title: String(f.get("title")), author: String(f.get("author")).trim() || null, kind: f.get("kind") } }), {
+              invalidate: [keys.works],
+            }),
           );
           if (w) {
             onOpenChange(false);
@@ -180,7 +186,7 @@ function NewWorkDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v
         </div>
         <div className="flex justify-end gap-2.5">
           <Button onClick={() => onOpenChange(false)}>{t("取消")}</Button>
-          <Button type="submit" variant="primary">
+          <Button type="submit" variant="primary" disabled={busy}>
             {t("创建")}
           </Button>
         </div>

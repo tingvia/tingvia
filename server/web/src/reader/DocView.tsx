@@ -1,14 +1,18 @@
-// 文档阅读：PDF 用浏览器自带的阅读器（同源 iframe），Markdown 在页面里排版。
+// 文档阅读：PDF 用浏览器自带的阅读器（同源 iframe），Markdown 在页面里排版，图片直接显示。
 // 第一版不记阅读位置；EPUB 以后再做
 import { useQuery } from "@tanstack/react-query";
 import { Marked } from "marked";
-import { cx } from "../../../admin/src/ui/kit";
+import { cx, Empty } from "../../../admin/src/ui/kit";
+import { ApiError, notifyUnauthorized } from "../api";
 import { t } from "../i18n";
 import type { Asset } from "../types";
+import { LoadError } from "../ui/LoadError";
 import { safeHref } from "./safeHref";
 
 /** 能在网页里打开的文档 */
 export const isReadable = (a: Asset) => a.mediaType === "pdf" || a.mediaType === "markdown";
+/** 能在阅读页里看的附件：文档，加上图片（图片不当讲义并排、也不当电子书章节） */
+export const isViewable = (a: Asset) => isReadable(a) || a.mediaType === "image";
 
 // 引号写成 \u 转义：词条检查的源码扫描不认正则字面量，裸引号会被当成字符串开头
 const escapeHtml = (s: string) => s.replace(/[&<>\u0022\u0027]/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -26,31 +30,60 @@ const marked = new Marked({
 });
 
 export function DocView({ asset, className }: { asset: Asset; className?: string }) {
-  if (asset.mediaType === "pdf") {
-    return <iframe title={asset.title ?? asset.fileName} src={asset.streamUrl} className={cx("w-full rounded-[14px] border border-line bg-surface", className)} />;
+  if (asset.mediaType === "markdown") return <MarkdownView asset={asset} className={className} />;
+  return <FileView asset={asset} className={className} />;
+}
+
+/** 读文档失败时的说法：没登录回加入页，文件没了、连不上分开说 */
+async function openDoc(asset: Asset, method: "GET" | "HEAD"): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(asset.streamUrl, { method, credentials: "same-origin" });
+  } catch {
+    throw new ApiError(t("连不上服务器，请检查网络"), 0);
   }
-  return <MarkdownView asset={asset} className={className} />;
+  if (res.status === 401) notifyUnauthorized();
+  if (res.status === 404) throw new ApiError(t("这个文件不存在，可能已被移除"), 404);
+  if (!res.ok) throw new ApiError(t("请求失败（{status}）", { status: res.status }), res.status);
+  return res;
+}
+
+const frame = "rounded-[14px] border border-line bg-surface";
+
+/** PDF、图片：交给浏览器显示。先问一下服务端，免得打不开时框里是一段 JSON 或浏览器的错误页 */
+function FileView({ asset, className }: { asset: Asset; className?: string }) {
+  const q = useQuery({ queryKey: ["doc", asset.id, asset.fileSize], queryFn: () => openDoc(asset, "HEAD").then(() => true) });
+  const name = asset.title ?? asset.fileName;
+  if (!q.data) return <div className={cx(frame, "p-6", className)}>{q.error ? <DocError q={q} /> : <p className="text-sm text-muted">{t("正在打开…")}</p>}</div>;
+  if (asset.mediaType === "image")
+    return (
+      <div className={cx(frame, "grid place-items-center overflow-auto p-3", className)}>
+        <img src={asset.streamUrl} alt={name} className="max-h-full max-w-full object-contain" />
+      </div>
+    );
+  return <iframe title={name} src={asset.streamUrl} className={cx("w-full", frame, className)} />;
+}
+
+function DocError({ q }: { q: { error: Error | null; isFetching: boolean; refetch: () => unknown } }) {
+  if (q.error instanceof ApiError && q.error.status === 404) return <Empty>{q.error.message}</Empty>;
+  return <LoadError error={q.error!} onRetry={() => void q.refetch()} retrying={q.isFetching} />;
 }
 
 function MarkdownView({ asset, className }: { asset: Asset; className?: string }) {
   const q = useQuery({
     queryKey: ["markdown", asset.id, asset.fileSize],
-    queryFn: async () => {
-      const res = await fetch(asset.streamUrl, { credentials: "same-origin" });
-      if (!res.ok) throw new Error(t("请求失败（{status}）", { status: res.status }));
-      return marked.parse(await res.text()) as string;
-    },
+    queryFn: async () => marked.parse(await (await openDoc(asset, "GET")).text()) as string,
     staleTime: Infinity,
   });
   return (
-    <div className={cx("overflow-y-auto rounded-[14px] border border-line bg-surface px-6 py-8 sm:px-10", className)}>
-      {q.isPending ? (
-        <p className="text-sm text-muted">{t("正在打开…")}</p>
-      ) : q.error ? (
-        <p className="text-sm text-danger">{q.error.message}</p>
-      ) : (
+    <div className={cx("overflow-y-auto px-6 py-8 sm:px-10", frame, className)}>
+      {q.data !== undefined ? (
         // 已经转义过原始 HTML，只剩 marked 生成的标签
         <article className="md-doc mx-auto max-w-[68ch]" dangerouslySetInnerHTML={{ __html: q.data }} />
+      ) : q.error ? (
+        <DocError q={q} />
+      ) : (
+        <p className="text-sm text-muted">{t("正在打开…")}</p>
       )}
     </div>
   );

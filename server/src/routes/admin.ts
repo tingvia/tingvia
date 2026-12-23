@@ -84,6 +84,8 @@ export function adminRoutes(ctx: AppContext) {
     const abs = resolve(storedToAbsolute(ctx.config.mediaDir, path));
     if (abs.startsWith(resolve(ctx.config.mediaDir) + sep)) await rm(abs, { recursive: true, force: true });
   };
+  /** 换封面：同一部作品排队 */
+  const coverQueue = keyedQueue();
   const isLibrary = (workId: string) => db.select({ origin: works.origin }).from(works).where(eq(works.id, workId)).get()?.origin === "library";
   const libraryLocked = (c: Context) =>
     apiError(c, 409, "library_work", "媒体库作品的集和资源由文件夹决定，请直接修改媒体目录里的文件");
@@ -387,13 +389,23 @@ export function adminRoutes(ctx: AppContext) {
     const dir = join(ctx.config.mediaDir, w.id);
     await mkdir(dir, { recursive: true });
     const path = join(dir, `cover${ext}`);
-    await writeBody(c, path);
-    if (w.coverPath && storedToAbsolute(ctx.config.mediaDir, w.coverPath) !== path) await removeManaged(w.coverPath);
-    const overrides = w.origin === "library" ? [...new Set([...w.overrides, "cover"])] : w.overrides;
-    // 存相对 media 的路径（见 lib/managed-path.ts）
-    const coverPath = managedRelative(ctx.config.mediaDir, path);
-    db.update(works).set({ coverPath, coverMime: mime, overrides, updatedAt: Date.now() }).where(eq(works.id, w.id)).run();
-    return c.json(adminDetail(liveWork(w.id)!));
+    // 上传可以同时进行（各写各的临时文件）；换上去、改数据库、删旧封面这几步同一部作品排队做，
+    // 不然两次上传交错时会删掉对方刚换上的封面，或者留下没人用的文件
+    const tmp = await writeTemp(c, path);
+    const saved = await coverQueue(w.id, async () => {
+      const now = liveWork(w.id);
+      // 上传期间作品被删了
+      if (!now) return null;
+      await rename(tmp, path);
+      if (now.coverPath && storedToAbsolute(ctx.config.mediaDir, now.coverPath) !== path) await removeManaged(now.coverPath);
+      const overrides = now.origin === "library" ? [...new Set([...now.overrides, "cover"])] : now.overrides;
+      // 存相对 media 的路径（见 lib/managed-path.ts）
+      const coverPath = managedRelative(ctx.config.mediaDir, path);
+      db.update(works).set({ coverPath, coverMime: mime, overrides, updatedAt: Date.now() }).where(eq(works.id, w.id)).run();
+      return liveWork(w.id) ?? null;
+    }).finally(() => rm(tmp, { force: true }).catch(() => {}));
+    if (!saved) return apiError(c, 404, "not_found", "作品不存在");
+    return c.json(adminDetail(saved));
   });
 
   // ───────────── 集 ─────────────
@@ -814,18 +826,48 @@ function validateWork(body: WorkInput, creating: boolean): Msg | null {
   return null;
 }
 
-/** 先写临时文件再原子改名，避免中断的上传留下半个文件被当成资源 */
-async function writeBody(c: Context, path: string): Promise<number> {
-  const tmp = `${path}.uploading`;
+/**
+ * 请求体写进临时文件，返回它的路径。名字每次都不同：同一个目标（比如封面）同时上传两次时不能写进同一个文件。
+ * 后缀固定是 .uploading：服务启动时靠它清掉上次没写完的（src/index.ts removeStaleUploads）
+ */
+async function writeTemp(c: Context, path: string): Promise<string> {
+  const tmp = `${path}.${newId()}.uploading`;
   try {
-    const size = await Bun.write(tmp, new Response(c.req.raw.body));
-    await rename(tmp, path);
-    return size;
+    await Bun.write(tmp, new Response(c.req.raw.body));
+    return tmp;
   } catch (err) {
     // 中断、磁盘写满：别留下半个临时文件
     await rm(tmp, { force: true }).catch(() => {});
     throw err;
   }
+}
+
+/** 先写临时文件再原子改名，避免中断的上传留下半个文件被当成资源 */
+async function writeBody(c: Context, path: string): Promise<number> {
+  const tmp = await writeTemp(c, path);
+  try {
+    const size = Bun.file(tmp).size;
+    await rename(tmp, path);
+    return size;
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+/** 同一个 key 的任务一个接一个做，不同 key 互不影响 */
+function keyedQueue() {
+  const tails = new Map<string, Promise<unknown>>();
+  return async <T>(key: string, task: () => Promise<T>): Promise<T> => {
+    const run = (tails.get(key) ?? Promise.resolve()).then(task, task);
+    const tail = run.catch(() => {});
+    tails.set(key, tail);
+    try {
+      return await run;
+    } finally {
+      if (tails.get(key) === tail) tails.delete(key);
+    }
+  };
 }
 
 /** 加入参数：每个地址一个 url 参数，外网在前（老客户端只用第一个） */

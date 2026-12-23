@@ -91,7 +91,8 @@ export type Library = {
   progress: { phase: "walk" | "metadata"; done: number; total: number } | null;
   watch: { ok: boolean; error: string | null } | null;
   lastScanAt: string | null;
-  lastScan: { added: number; moved: number; modified: number; removed: number; ms: number } | null;
+  /** 最后三个是后来加的，之前扫描留下的记录里没有。unreadable（读不了的文件）已经写进 statusMessage */
+  lastScan: { added: number; moved: number; modified: number; removed: number; ms: number; unreadable?: number; skippedLinks?: number; skippedFiles?: number } | null;
   works: number;
   files: number;
 };

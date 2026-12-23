@@ -861,8 +861,8 @@ describe("遍历途中文件消失", () => {
         const items = await readdir(path, options);
         // 根目录列完以后：删掉「乙」整个目录、「甲/02.mp3」
         if (path === dir) {
-          rmSync(join(dir, "乙"), { recursive: true });
-          rmSync(join(dir, "甲", "02.mp3"));
+          rmSync(join(dir, "乙"), { recursive: true, force: true });
+          rmSync(join(dir, "甲", "02.mp3"), { force: true });
         }
         return items;
       }) as never,

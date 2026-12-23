@@ -17,6 +17,7 @@ import {
   attach,
   chapterIndex,
   close,
+  focusBeforeExpand,
   getPlayer,
   installMediaSession,
   mediaAssets,
@@ -36,6 +37,7 @@ import {
   switchAsset,
   timelineSiblings,
   toggle,
+  toggleEpisode,
   togglePictureInPicture,
   usePlayer,
   videoIsLandscape,
@@ -89,6 +91,29 @@ export function Player() {
   useRestoreLast();
   useShortcuts();
 
+  // 展开：焦点移进播放页（背后的页面由 Layout 设成 inert，读屏和 Tab 都进不去）。焦点放在播放页本身、不放在按钮上，
+  // 这样空格仍是播放 / 暂停，不会变成点「收起」。收起：焦点还给展开前的地方；那个元素没了（比如迷你条是新画出来的）就给迷你条
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (expanded) {
+      wasOpen.current = true;
+      const focus = () => sheet.current?.focus({ preventScroll: true });
+      focus();
+      // 不支持视图过渡的浏览器用 CSS 淡入，第一帧还算「不可见」、不能聚焦：下一帧再试
+      if (document.activeElement === sheet.current) return;
+      const id = setTimeout(focus, 50);
+      return () => clearTimeout(id);
+    } else if (wasOpen.current) {
+      wasOpen.current = false;
+      const active = document.activeElement;
+      // 用户已经把焦点放到别处了（收起后马上换页）就不抢
+      if (active && active !== document.body && !sheet.current?.contains(active)) return;
+      const before = focusBeforeExpand();
+      const target = before?.isConnected && !sheet.current?.contains(before) && before !== document.body ? before : document.querySelector<HTMLElement>("[data-np-expand]");
+      target?.focus({ preventScroll: true });
+    }
+  }, [expanded]);
+
   // 展开时 Esc 收起；锁住背后页面的滚动
   useEffect(() => {
     if (!expanded) return;
@@ -108,13 +133,14 @@ export function Player() {
       <div
         ref={sheet}
         role="dialog"
+        tabIndex={-1}
         aria-modal={expanded}
         aria-label={t("播放页")}
         aria-hidden={!expanded}
         // 支持视图过渡的浏览器里，升起、落下由 store 的 setExpanded 做（书封同时飞过去）；不支持的退回 CSS 淡入上移
         style={expanded && work ? { viewTransitionName: "player-sheet" } : undefined}
         className={cx(
-          "fixed inset-0 isolate z-50 flex flex-col bg-bg",
+          "fixed inset-0 isolate z-50 flex flex-col bg-bg outline-none",
           screenMode === "theater" ? "overflow-hidden" : "overflow-y-auto",
           !supportsViewTransition() && "transition duration-300",
           expanded && work ? "visible translate-y-0 opacity-100" : "pointer-events-none invisible translate-y-6 opacity-0",
@@ -185,20 +211,20 @@ function MiniBar({ work, fresh }: { work: WorkDetail; fresh: boolean }) {
         <div className="h-full bg-amber transition-[width] duration-300" style={{ width: `${pct}%` }} />
       </div>
       <div className="mx-auto flex h-[72px] max-w-[1180px] items-center gap-3 px-3 sm:px-8">
-        <button type="button" onClick={() => void setExpanded(true)} className="group flex min-w-0 flex-1 items-center gap-3 text-left" aria-label={t("展开播放页")}>
+        <button type="button" data-np-expand onClick={() => void setExpanded(true)} className="group flex min-w-0 flex-1 items-center gap-3 text-left" aria-label={t("展开播放页")}>
           <span data-np-cover="mini" className="w-10 shrink-0">
             <Cover work={work} src={work.coverUrl} size="sm" shape="book" />
           </span>
           <span className="flex min-w-0 flex-col">
             <span className="truncate text-[15px] text-ink">{episode?.title}</span>
             <span className="truncate text-[13px] text-muted">
-              {failed === "network" ? t("连不上服务器，请检查网络") : failed ? t("浏览器放不了这个格式，请在 App 中播放") : `${work.title}${duration ? ` · ${fmtDur(time)} / ${fmtDur(duration)}` : ""}`}
+              {failed === "network" ? t("连不上服务器，请检查网络") : failed === "missing" ? t("这个文件不存在，可能已被移除") : failed ? t("浏览器放不了这个格式，请在 App 中播放") : `${work.title}${duration ? ` · ${fmtDur(time)} / ${fmtDur(duration)}` : ""}`}
             </span>
           </span>
         </button>
         {failed === "network" ? (
           <RetryButton />
-        ) : failed ? (
+        ) : failed === "missing" ? null : failed ? (
           episode && <DownloadLink asset={asset ?? mediaAssets(episode)[0]} />
         ) : (
           <div className="flex shrink-0 items-center gap-1">
@@ -261,6 +287,10 @@ function Controls({ work, doc }: { work: WorkDetail; doc?: { on: boolean; toggle
         <div role="alert" className="flex flex-col items-center gap-3 rounded-[14px] border border-dashed border-line-strong px-5 py-6 text-center text-sm text-muted">
           <p>{t("连不上服务器，检查网络后重试，会从刚才的位置接着放。")}</p>
           <RetryButton />
+        </div>
+      ) : failed === "missing" ? (
+        <div role="alert" className="flex flex-col items-center gap-3 rounded-[14px] border border-dashed border-line-strong px-5 py-6 text-center text-sm text-muted">
+          <p>{t("这个文件不存在，可能已被移除")}</p>
         </div>
       ) : failed ? (
         <div className="flex flex-col items-center gap-3 rounded-[14px] border border-dashed border-line-strong px-5 py-6 text-center text-sm text-muted">
@@ -345,8 +375,18 @@ function Controls({ work, doc }: { work: WorkDetail; doc?: { on: boolean; toggle
 }
 
 function Scrubber({ time, duration, chapters }: { time: number; duration: number; chapters: { title: string; start: number }[] | null }) {
-  // 拖动时先只动滑块，松手再跳过去（边拖边跳会不停地重新请求分段）
+  // 拖动时先只动滑块，松手再跳过去（边拖边跳会不停地重新请求分段）。
+  // 读屏调节、方向键没有「松手」：停下一小会儿就跳（以前只等 pointerup / keyup，读屏一个都不发，滑块就卡在那里不跳）
   const [drag, setDrag] = useState<number | null>(null);
+  const pressed = useRef(false);
+  const settle = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(settle.current), []);
+  const commit = (v: number | null) => {
+    clearTimeout(settle.current);
+    pressed.current = false;
+    if (v != null) seek(v);
+    setDrag(null);
+  };
   const value = drag ?? time;
   const max = duration || 1;
   return (
@@ -360,15 +400,16 @@ function Scrubber({ time, duration, chapters }: { time: number; duration: number
           value={Math.min(value, max)}
           aria-label={t("播放进度")}
           aria-valuetext={`${fmtDur(value)} / ${fmtDur(duration)}`}
-          onChange={(e) => setDrag(Number(e.target.value))}
-          onPointerUp={() => {
-            if (drag != null) seek(drag);
-            setDrag(null);
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            setDrag(v);
+            clearTimeout(settle.current);
+            if (!pressed.current) settle.current = setTimeout(() => commit(v), 250);
           }}
-          onKeyUp={() => {
-            if (drag != null) seek(drag);
-            setDrag(null);
-          }}
+          onPointerDown={() => (pressed.current = true)}
+          onPointerUp={() => commit(drag)}
+          // 手指被系统收走（变成滚动、来电）：不跳，滑块回到正在放的位置
+          onPointerCancel={() => commit(null)}
           className="scrubber w-full"
           style={{ "--pct": `${(Math.min(value, max) / max) * 100}%` } as React.CSSProperties}
         />
@@ -569,7 +610,7 @@ function SidePanel({ work }: { work: WorkDetail }) {
                   key={e.id}
                   active={e.id === episode?.id}
                   disabled={!playable}
-                  onClick={() => playEpisode(work, e.id)}
+                  onClick={() => toggleEpisode(work, e.id)}
                   index={e.index}
                   title={e.title}
                   meta={playable ? fmtDur(e.duration) : t("文档")}

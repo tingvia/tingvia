@@ -57,15 +57,23 @@ export function registerStage(el: HTMLElement) {
   };
 }
 
+/** 每次进、退全屏加一：进全屏要等浏览器答复，等的时候又退出了（接下来是音频、停止播放），答复回来就作废 */
+let request = 0;
+
 /** landscape：视频是横的，手机上顺带锁横屏 */
 export async function enterFullscreen(opts: { landscape?: boolean } = {}) {
   if (!stage || mode !== "off") return;
+  const mine = ++request;
   let native = false;
   if (typeof stage.requestFullscreen === "function" && document.fullscreenEnabled !== false) {
     try {
       await stage.requestFullscreen({ navigationUI: "hide" });
       native = true;
     } catch {}
+  }
+  if (mine !== request) {
+    if (native && document.fullscreenElement === stage) await document.exitFullscreen().catch(() => {});
+    return;
   }
   if (!native) setMode("theater");
   if (opts.landscape && matchMedia("(pointer: coarse)").matches) {
@@ -78,6 +86,7 @@ export async function enterFullscreen(opts: { landscape?: boolean } = {}) {
 }
 
 export async function exitFullscreen() {
+  request++;
   if (mode === "off") return;
   setLocked(false);
   unlockOrientation();

@@ -24,10 +24,13 @@ COPY --from=admin /app/src/embedded-admin.js ./src/embedded-admin.js
 COPY --from=admin /app/src/embedded-web.js ./src/embedded-web.js
 
 # 媒体库默认是 /media：把 NAS 上的媒体目录只读挂到这里（-v /volume1/有声书:/media:ro）就会被扫描。
-RUN apk add --no-cache ffmpeg
+# su-exec：入口脚本把 /data 交给普通用户后切过去运行（docker-entrypoint.sh）
+RUN apk add --no-cache ffmpeg su-exec
+COPY docker-entrypoint.sh /usr/local/bin/tingvia-entrypoint
 RUN mkdir -p /media
 ENV TINGVIA_DATA_DIR=/data TINGVIA_LIBRARIES=/media PORT=8080
 VOLUME /data
 EXPOSE 8080
 HEALTHCHECK --interval=60s --timeout=5s CMD wget -qO- "http://127.0.0.1:${PORT}/api/v1/server/info" >/dev/null || exit 1
+ENTRYPOINT ["tingvia-entrypoint"]
 CMD ["bun", "src/index.ts"]

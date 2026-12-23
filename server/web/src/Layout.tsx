@@ -1,12 +1,12 @@
 // 外壳：顶栏（品牌、导航、搜索）+ 内容 + 页脚（语言、本设备、退出）。顶栏是半透明的琥珀纸面，滚动时内容从下面透过去
 import { useQueryClient } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { IconBooks, IconLogout, IconSearch } from "../../admin/src/ui/icons";
 import { cx } from "../../admin/src/ui/kit";
 import { Pill } from "../../admin/src/ui/Pill";
 import { Seal } from "../../admin/src/ui/Cover";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { getLangChoice, setLangChoice, t, useLang } from "./i18n";
 import { keys } from "./queries";
 import { IconHome } from "./ui/icons";
@@ -23,16 +23,31 @@ export function Layout({ children, serverName, device }: { children: ReactNode; 
   const qc = useQueryClient();
   useLang();
   const playing = usePlayer((s) => s.work != null);
+  const expanded = usePlayer((s) => s.expanded);
+  const [leaving, setLeaving] = useState(false);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
   const leave = async () => {
+    setLeaving(true);
+    setLeaveError(null);
+    try {
+      await api("/auth/leave", { method: "POST" });
+    } catch (err) {
+      // 401：令牌早就失效了，和退出成功一样。其他（断网、服务端出错）：Cookie 还在、设备还有效，
+      // 不能装作已经退出——在公用电脑上，下一个人打开就又进来了
+      if (!(err instanceof ApiError && err.status === 401)) {
+        setLeaving(false);
+        return setLeaveError((err as Error).message);
+      }
+    }
     closePlayer();
-    await api("/auth/leave", { method: "POST" }).catch(() => {});
     qc.clear();
     qc.setQueryData(keys.me, null);
     navigate("/join", { replace: true });
   };
   return (
     <div className={cx("flex min-h-screen flex-col", playing && "pb-[72px]")}>
-      <header style={{ viewTransitionName: "site-chrome" }} className="sticky top-0 z-30 border-b border-line/80 bg-bg/80 backdrop-blur-xl backdrop-saturate-150">
+      {/* 播放页盖在上面时，背后这些都不能聚焦、读屏也读不到 */}
+      <header inert={expanded} style={{ viewTransitionName: "site-chrome" }} className="sticky top-0 z-30 border-b border-line/80 bg-bg/80 backdrop-blur-xl backdrop-saturate-150">
         <div className="mx-auto flex h-16 max-w-[1180px] items-center gap-4 px-4 sm:px-8">
           <Link href="/" className="flex min-w-0 items-center gap-3">
             <Seal className="size-8 text-[17px]" />
@@ -66,8 +81,8 @@ export function Layout({ children, serverName, device }: { children: ReactNode; 
           </Link>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-[1180px] flex-1 px-4 pt-8 pb-16 sm:px-8">{children}</main>
-      <footer className="border-t border-line/70">
+      <main inert={expanded} className="mx-auto w-full max-w-[1180px] flex-1 px-4 pt-8 pb-16 sm:px-8">{children}</main>
+      <footer inert={expanded} className="border-t border-line/70">
         <div className="mx-auto flex max-w-[1180px] flex-wrap items-center gap-x-5 gap-y-2 px-4 py-6 text-[13px] text-muted sm:px-8">
           <div role="radiogroup" aria-label={t("界面语言")} className="flex gap-1">
             {(
@@ -93,11 +108,16 @@ export function Layout({ children, serverName, device }: { children: ReactNode; 
           {device && (
             <span className="ml-auto flex items-center gap-3">
               <span className="truncate">{t("本设备：{name}", { name: device.name })}</span>
-              <button type="button" onClick={leave} className="flex h-8 items-center gap-1.5 rounded-lg px-2 transition hover:bg-sunken hover:text-ink">
+              <button type="button" onClick={leave} disabled={leaving} className="flex h-8 items-center gap-1.5 rounded-lg px-2 transition hover:bg-sunken hover:text-ink disabled:opacity-50">
                 <IconLogout size={16} />
                 {t("退出")}
               </button>
             </span>
+          )}
+          {leaveError && (
+            <p role="alert" className="w-full text-right text-danger">
+              {t("没能退出，这个浏览器还登录着，请重试：{error}", { error: leaveError })}
+            </p>
           )}
         </div>
       </footer>

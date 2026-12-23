@@ -13,7 +13,7 @@ import type { MediaType } from "../media/probe";
  * - 隐藏文件、NAS 系统目录、不认识的格式忽略
  * - 子文件夹都带卷号和书名（1. 三体、第二部 黑暗森林）的文件夹是系列，每个子文件夹一部作品
  *
- * id 不在这里：服务端扫描用映射表保持 id 稳定（认领顺序：inode + 大小 → 大小 + mtime → 大小 + 文件名，见 scanner.ts）。
+ * id 不在这里：服务端扫描用映射表保持 id 稳定，认领规则见 claim.ts。
  */
 
 export const AUDIO_EXTENSIONS = new Set(["mp3", "m4a", "m4b", "aac", "wav", "aif", "aiff", "aifc", "caf", "flac"]);
@@ -318,7 +318,8 @@ const playableOf = (e: PlanEpisode) => e.assets.filter((a) => isPlayable(a.media
  * - 作者：按集顺序第一个有作者的文件
  */
 export function applying(metadata: Record<string, MediaMetadata>, input: ImportPlan, isFolder: boolean): ImportPlan {
-  const p: ImportPlan = structuredClone(input);
+  // 只改这几层，逐层浅拷贝就够；structuredClone 在几千部作品时要好几百毫秒
+  const p: ImportPlan = { ...input, episodes: input.episodes.map((e) => ({ ...e, assets: e.assets.map((a) => ({ ...a })) })) };
   for (const e of p.episodes) {
     for (const a of e.assets) {
       const m = metadata[a.path];

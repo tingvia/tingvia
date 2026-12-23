@@ -15,6 +15,8 @@ let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn: () => void) => {
   onUnauthorized = fn;
 };
+/** 不经过 api() 的请求（音视频、文档）发现令牌失效时用 */
+export const notifyUnauthorized = () => onUnauthorized();
 
 export async function api<T = unknown>(path: string, { method = "GET", body }: { method?: string; body?: unknown } = {}): Promise<T> {
   const headers: Record<string, string> = { "Accept-Language": langTag() };

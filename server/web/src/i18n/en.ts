@@ -16,6 +16,7 @@ export const en = {
   "进度只保存在这个浏览器里，和 App 不互通": "Progress is saved in this browser only and doesn't sync with the app",
   "本设备：{name}": "This device: {name}",
   "退出": "Sign out",
+  "没能退出，这个浏览器还登录着，请重试：{error}": "Couldn't sign out. This browser is still signed in, so try again: {error}",
   "连不上服务器，请检查网络": "Can't reach the server. Check your connection.",
   "请求失败（{status}）": "Request failed ({status})",
 

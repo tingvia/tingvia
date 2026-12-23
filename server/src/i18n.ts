@@ -131,6 +131,8 @@ const EN = {
   "无法读取 {paths}（检查权限），这次不做改动": "Can't read {paths} (check permissions). Nothing was changed this time.",
   "无法读取 {paths} 等 {count} 处（检查权限），这次不做改动":
     "Can't read some locations, including {paths} ({count} in total). Check permissions. Nothing was changed this time.",
+  "{path} 在扫描途中断开了，没扫完的下次再继续": "{path} was disconnected during the scan. The rest will be picked up next time.",
+  "有 {count} 个文件读不了（检查权限和磁盘），下次扫描会再试": "Files that couldn't be read: {count}. Check permissions and the disk. They'll be tried again on the next scan.",
   // 监听状态
   "监听中断：{error}，只靠定时扫描": "Watching stopped: {error}. Relying on scheduled scans only.",
   "监听不可用：{error}，只靠定时扫描": "Watching isn't available: {error}. Relying on scheduled scans only.",

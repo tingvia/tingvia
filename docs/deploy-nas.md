@@ -32,6 +32,16 @@ The image defaults to `TINGVIA_LIBRARIES=/media`, so just mount your media folde
 
 The image includes ffmpeg / ffprobe: metadata is read first with the built-in music-metadata, ffprobe fills in duration and chapters when that fails, and ffmpeg grabs a frame when a video has no cover.
 
+### Which user it runs as
+
+The server in the container doesn't run as root. At startup the container hands `/data` over to an ordinary user and switches to it:
+
+- By default that's the owner of the data folder, or `1000:1000` if root owns it. If that user can't read your media folders, the owner of a media folder is used instead. The log shows the result: `Running as user 1000:1000`.
+- To choose the user yourself, set `PUID` and `PGID` (run `id` on the host to find them). That user needs read access to the media folders.
+- If no suitable user is found, the server keeps running as root and logs a warning, so upgrading doesn't take titles offline. Set `PUID` and `PGID` to fix it. `PUID=0` runs as root on purpose.
+- With `docker run --user` (or `user:` in compose) nothing is changed; the data folder must already be writable by that user. Use this if you drop all capabilities (`cap_drop: ALL`).
+- With host networking, an ordinary user can't use ports below 1024.
+
 ### Synology Container Manager
 
 Project → Create → choose a folder for the compose file → "Create docker-compose.yml" and paste the file above. Use `/volume1/<shared folder>` for the media folder.

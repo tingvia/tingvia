@@ -7,6 +7,8 @@ import type { DirEntry, DirListing, FsPlaces, Library } from "../types";
 import { Switch } from "../ui/controls";
 import { Modal, useConfirm, useToast } from "../ui/feedback";
 import { IconAlert, IconFolder, IconLock, IconPlus, IconRefresh } from "../ui/icons";
+import { QueryError, StaleNotice } from "../ui/LoadError";
+import { useSubmit } from "../ui/submit";
 import { useFnosHost } from "../fnos";
 import { Badge, Button, Card, cx, Empty, Field, Input, Mono, PageHeader, Progress, Select, type Tone } from "../ui/kit";
 
@@ -25,13 +27,15 @@ const STATUS: Record<Library["status"], [Key, Tone]> = {
 };
 
 export function LibrariesPage() {
-  const libraries = useLibraries().data;
+  const query = useLibraries();
+  const libraries = query.data;
   const hidden = useHiddenWorks().data;
   const act = useAct();
   const [adding, setAdding] = useState(false);
-  if (!libraries) return null;
+  if (!libraries) return <QueryError queries={[query]} />;
   return (
     <>
+      <StaleNotice query={query} />
       <PageHeader
         ornament="libraries"
         title={t("媒体库")}
@@ -184,6 +188,9 @@ function LibraryCard({ lib: l }: { lib: Library }) {
               <Chip>{t("删除 {n}", { n: s.removed })}</Chip>
             </>
           )}
+          {/* 少了作品时能看出原因：这些没有扫进来 */}
+          {(s?.skippedLinks ?? 0) > 0 && <span data-testid="skipped-links">{t("跳过了 {n} 个符号链接", { n: s!.skippedLinks! })}</span>}
+          {(s?.skippedFiles ?? 0) > 0 && <span data-testid="skipped-files">{t("跳过了 {n} 个认不出的文件", { n: s!.skippedFiles! })}</span>}
           {l.fromEnv && <span>· {t("来自环境变量 {env}", { env: "TINGVIA_LIBRARIES" })}</span>}
         </p>
       )}
@@ -216,13 +223,16 @@ function LibrarySettings({ lib: l, onDone, rescan }: { lib: Library; onDone: () 
   const [name, setName] = useState(l.name);
   const [depth, setDepth] = useState(l.depth);
   const [enabled, setEnabled] = useState(l.enabled);
+  const [busy, submit] = useSubmit();
   return (
     <form
       className="flex flex-col gap-4 border-t border-line-soft pt-4"
       data-testid="library-settings"
       onSubmit={async (e) => {
         e.preventDefault();
-        const ok = await act(() => api(`/libraries/${l.id}`, { method: "PATCH", body: { ...(!l.fromEnv && { path }), name, depth, enabled } }), { ok: t("已保存"), invalidate: [keys.libraries, keys.works] });
+        const ok = await submit(() =>
+          act(() => api(`/libraries/${l.id}`, { method: "PATCH", body: { ...(!l.fromEnv && { path }), name, depth, enabled } }), { ok: t("已保存"), invalidate: [keys.libraries, keys.works] }),
+        );
         if (ok) onDone();
       }}
     >
@@ -250,7 +260,7 @@ function LibrarySettings({ lib: l, onDone, rescan }: { lib: Library; onDone: () 
       </div>
       <div className="flex flex-wrap justify-between gap-3">
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" size="sm" variant="primary">
+          <Button type="submit" size="sm" variant="primary" disabled={busy}>
             {t("保存")}
           </Button>
           <Button size="sm" onClick={rescan}>
@@ -287,6 +297,7 @@ function AddLibraryDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
   const [depth, setDepth] = useState(1);
+  const [busy, submit] = useSubmit();
   const reset = () => {
     setPath("");
     setName("");
@@ -309,7 +320,9 @@ function AddLibraryDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
         data-testid="add-library"
         onSubmit={async (e) => {
           e.preventDefault();
-          const ok = await act(() => api("/libraries", { method: "POST", body: { path, name: name.trim() || undefined, depth } }), { ok: t("已添加，正在扫描"), invalidate: [keys.libraries] });
+          const ok = await submit(() =>
+            act(() => api("/libraries", { method: "POST", body: { path, name: name.trim() || undefined, depth } }), { ok: t("已添加，正在扫描"), invalidate: [keys.libraries] }),
+          );
           if (ok) {
             onOpenChange(false);
             reset();
@@ -360,7 +373,7 @@ function AddLibraryDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
         </fieldset>
         <div className="flex justify-end gap-2.5">
           <Button onClick={() => onOpenChange(false)}>{t("取消")}</Button>
-          <Button type="submit" variant="primary">
+          <Button type="submit" variant="primary" disabled={busy}>
             {t("添加并扫描")}
           </Button>
         </div>

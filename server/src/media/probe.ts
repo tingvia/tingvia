@@ -1,3 +1,4 @@
+import { open } from "node:fs/promises";
 import { extname } from "node:path";
 import { parseFile } from "music-metadata";
 import type { Chapter } from "../db/schema";
@@ -50,12 +51,45 @@ const EMPTY: MediaInfo = { duration: null, chapters: null, title: null, author: 
 const clean = (s: string | undefined | null) => s?.trim() || null;
 const finite = (n: number | undefined | null) => (n != null && Number.isFinite(n) && n > 0 ? n : null);
 
+/** 文件本身读不了（磁盘掉线、没权限、文件刚被移走），和「格式不认识」是两回事：前者以后要再试，不能当成读过了 */
+export class MediaReadError extends Error {
+  constructor(
+    readonly path: string,
+    readonly code: string,
+    cause: unknown,
+  ) {
+    super(`${code}: can't read ${path}`, { cause });
+  }
+}
+
+/** 从错误（含被包装的 cause）里找系统调用的错误码（ENOENT、EACCES、EIO、ESTALE…）；ERR_ 开头的是 JS 层的错误，不算 */
+function systemCode(error: unknown): string | null {
+  for (let e = error as { code?: unknown; cause?: unknown } | undefined, i = 0; e && i < 5; e = e.cause as typeof e, i++) {
+    if (typeof e.code === "string" && /^E[A-Z0-9]+$/.test(e.code)) return e.code;
+  }
+  return null;
+}
+
+/** 解析失败时自己把头、中、尾各读一段：解析库可能吞掉或包装了 IO 错误，只看它抛什么不可靠 */
+async function assertReadable(path: string): Promise<void> {
+  const chunk = new Uint8Array(64 * 1024);
+  const file = await open(path, "r");
+  try {
+    const { size } = await file.stat();
+    for (const at of new Set([0, Math.floor(size / 2), Math.max(0, size - chunk.length)])) await file.read(chunk, 0, chunk.length, at);
+  } finally {
+    await file.close();
+  }
+}
+
 /**
  * 读音视频的时长、标题、作者、专辑、章节、内嵌封面。
- * 默认用 music-metadata（纯 JS，单文件二进制也能用）；读不出时长时，如果有 ffprobe 就用它补。读不了不报错。
+ * 默认用 music-metadata（纯 JS，单文件二进制也能用）；读不出时长时，如果有 ffprobe 就用它补。
+ * 格式不认识、文件损坏不报错（字段为空）；文件读不了抛 MediaReadError。
  */
 export async function readMediaInfo(path: string, opts: { artwork?: boolean } = {}): Promise<MediaInfo> {
   let info: MediaInfo = { ...EMPTY };
+  let failure: unknown;
   try {
     const m = await parseFile(path, { includeChapters: true, skipCovers: false });
     const duration = finite(m.format.duration);
@@ -76,8 +110,16 @@ export async function readMediaInfo(path: string, opts: { artwork?: boolean } = 
       artwork: opts.artwork && picture ? { data: picture.data, mime: picture.format } : null,
       hasArtwork: picture != null,
     };
-  } catch {
+  } catch (error) {
     // 不认识的格式 / 损坏的文件：交给 ffprobe 试试
+    failure = error;
+  }
+  if (info.duration == null) {
+    const code = systemCode(failure);
+    if (code) throw new MediaReadError(path, code, failure);
+    await assertReadable(path).catch((error) => {
+      throw new MediaReadError(path, systemCode(error) ?? "EIO", error);
+    });
   }
   // 没读到章节时只有可能带章节的容器才问 ffprobe：大多数 mp3 本来就没有章节，不能每个文件都多起一个进程
   if (info.duration == null || (info.chapters == null && CHAPTER_CONTAINERS.has(extname(path).slice(1).toLowerCase()))) {
@@ -111,10 +153,14 @@ export async function readVideoCover(bin: string, path: string, duration: number
   }
 }
 
-/** 后台上传用：时长与内嵌章节 */
+/** 后台上传用：时长与内嵌章节。读不了也不报错：文件已经收下了，只是没有时长 */
 export async function probeMedia(path: string): Promise<ProbeResult> {
-  const { duration, chapters } = await readMediaInfo(path);
-  return { duration, chapters };
+  try {
+    const { duration, chapters } = await readMediaInfo(path);
+    return { duration, chapters };
+  } catch {
+    return { duration: null, chapters: null };
+  }
 }
 
 /** 可能带章节、而 music-metadata 不一定读得出的容器 */

@@ -336,7 +336,8 @@ paths:
       security: [{ bearer: [] }, { queryToken: [] }]
       parameters: [{ $ref: "#/components/parameters/Id" }]
       responses:
-        "200": { description: Image, content: { image/*: {} } }
+        "200": { description: "Image, with `ETag` and `Last-Modified`. `Cache-Control: private, no-cache`: a stored copy must be revalidated before each use.", content: { image/*: {} } }
+        "304": { description: Not modified (`If-None-Match` / `If-Modified-Since`) }
         "404": { $ref: "#/components/responses/Error" }
 
   /home:
@@ -381,24 +382,32 @@ paths:
   /assets/{id}/stream:
     get:
       summary: Stream an asset (supports Range)
-      description: "Supports a single range: `Range: bytes=a-b`, `bytes=a-`, `bytes=-n`. HEAD is also supported."
+      description: |
+        Supports a single range: `Range: bytes=a-b`, `bytes=a-`, `bytes=-n`. HEAD is also supported.
+
+        Responses carry a strong `ETag` and `Last-Modified`. To resume a partial download, send the `ETag` (or the `Last-Modified` date) back in `If-Range`: if the file has changed since, the whole file is returned with 200 instead of a 206. Weak ETags (`W/…`) never match in `If-Range`.
+        `Cache-Control: private, no-cache`: a stored copy must be revalidated before each use (`If-None-Match`, `If-Modified-Since`), so that it is no longer readable once the device has left or been revoked.
       security: [{ bearer: [] }, { queryToken: [] }]
       parameters:
         - { $ref: "#/components/parameters/Id" }
         - { name: Range, in: header, schema: { type: string, example: bytes=0-1023 } }
+        - { name: If-Range, in: header, schema: { type: string }, description: Strong ETag or Last-Modified date of the part already downloaded }
+        - { name: If-None-Match, in: header, schema: { type: string } }
       responses:
-        "200": { description: Entire file }
+        "200": { description: "Entire file (no `Range`, or `If-Range` did not match)" }
         "206": { description: Partial content }
+        "304": { description: Not modified }
         "416": { description: Invalid range }
 
   /assets/{id}/download:
     get:
-      summary: Download an asset (with Content-Disposition; also supports Range for resuming)
+      summary: Download an asset (with Content-Disposition; also supports Range and If-Range for resuming, like `stream`)
       security: [{ bearer: [] }, { queryToken: [] }]
       parameters: [{ $ref: "#/components/parameters/Id" }]
       responses:
         "200": { description: File }
         "206": { description: Partial content }
+        "304": { description: Not modified }
 
 components:
   securitySchemes:

@@ -10,5 +10,5 @@
       - /mnt/tank/media:/media:ro
 ```
 
-- 数据目录的数据集要允许容器用户写入（默认 root 运行）。
+- 数据目录的数据集会交给运行服务端的用户：沿用它现在的属主，属主是 root 就用 1000。想用系统自带的 `apps` 用户，就设 `PUID: "568"`、`PGID: "568"`，并给它媒体数据集的读取权限。
 - 进 TrueNAS 官方目录需要向 `truenas/apps` 仓库提 PR（`app.yaml` + `questions.yaml` + 模板），以后再做。

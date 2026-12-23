@@ -97,7 +97,7 @@ export function createApp(ctx: AppContext) {
   // 客户端 API 允许跨域，给第三方客户端用；跨域请求只能用 Bearer。
   // 网页收听和服务端同源，用 Cookie；Access-Control-Allow-Origin: * 不允许带 Cookie 的跨域请求读响应，写请求另有同源校验
   // 放在请求体上限前面，413 也带上跨域头，浏览器才能读到错误
-  app.use("/api/*", cors({ origin: "*", allowHeaders: ["Authorization", "Content-Type", "Range"], exposeHeaders: ["Content-Range", "Content-Length", "Accept-Ranges"] }));
+  app.use("/api/*", cors({ origin: "*", allowHeaders: ["Authorization", "Content-Type", "Range", "If-Range", "If-None-Match"], exposeHeaders: ["Content-Range", "Content-Length", "Accept-Ranges", "ETag"] }));
 
   const tooLarge = (c: Context) => apiError(c, 413, "payload_too_large", "请求体太大");
   const jsonLimit = bodyLimit({ maxSize: JSON_LIMIT, onError: tooLarge });

@@ -28,6 +28,13 @@ ffmpeg -loglevel error -f lavfi -i "sine=frequency=550:duration=5" -c:a pcm_s16b
 # 视频：MP4 封装的 VP9 + Opus（无头 Chromium 不带 H.264，但能解 VP9；服务端认 .mp4），5 分钟长，拖进度的各档灵敏度才拉得开
 ffmpeg -loglevel error -f lavfi -i "testsrc2=size=320x180:rate=5:duration=300" -f lavfi -i "sine=frequency=660:duration=300" \
   -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 80k -g 10 -c:a libopus -b:a 24k -shortest "$F/clip.mp4"
+# 三段 6 秒的：看自动接下一集（锁定、全屏）用
+for i in 1 2; do
+  ffmpeg -loglevel error -f lavfi -i "testsrc2=size=320x180:rate=5:duration=6" -f lavfi -i "sine=frequency=$((i * 200)):duration=6" \
+    -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 80k -c:a libopus -b:a 24k -shortest "$F/short$i.mp4"
+done
+ffmpeg -loglevel error -f lavfi -i "sine=frequency=500:duration=6" -c:a libopus "$F/short3.ogg"
+ffmpeg -loglevel error -f lavfi -i color=c=teal:size=300x200 -frames:v 1 "$F/map.png"
 cat >"$F/notes.md" <<'MD'
 # 第一课讲义
 
@@ -51,11 +58,15 @@ W=$(work '{"title":"雨夜的灯塔","author":"林岚","narrator":"周默","kind
 E=$(episode "$W" "第一章 雨夜"); upload "$E" "$F/ch1.ogg"
 E=$(episode "$W" "第二章 守夜人"); upload "$E" "$F/ch2.ogg"
 W=$(work '{"title":"示例课程","author":"Tingvia 学院","kind":"course"}')
-E=$(episode "$W" "第一课"); upload "$E" "$F/lesson.caf"; upload "$E" "$F/notes.md"; upload "$E" "$F/handout.pdf"
+E=$(episode "$W" "第一课"); upload "$E" "$F/lesson.caf"; upload "$E" "$F/notes.md"; upload "$E" "$F/handout.pdf"; upload "$E" "$F/map.png"
 W=$(work '{"title":"示例剧集","author":"Tingvia","kind":"series"}')
 E=$(episode "$W" "第一集"); upload "$E" "$F/clip.mp4"
 W=$(work '{"title":"Field Notes","author":"Tingvia","kind":"ebook"}')
 E=$(episode "$W" "Chapter one"); upload "$E" "$F/notes.md"
+W=$(work '{"title":"接着放","author":"Tingvia","kind":"series"}')
+E=$(episode "$W" "短片一"); upload "$E" "$F/short1.mp4"
+E=$(episode "$W" "短片二"); upload "$E" "$F/short2.mp4"
+E=$(episode "$W" "尾声"); upload "$E" "$F/short3.ogg"
 CODE=$(curl "${J[@]}" -d '{"maxUses":null,"label":"web-ui"}' "$BASE/admin/api/invites" | json '["code"]')
 
 NODE_PATH="$DEPS/node_modules" node "$ROOT/scripts/web-ui.js" "$BASE" "$CODE" "$SHOTS"

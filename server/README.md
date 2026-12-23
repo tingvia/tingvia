@@ -29,7 +29,7 @@ If you don't want to install Bun or Docker (for example, for a native NAS packag
 
 ```bash
 scripts/build-server.sh                 # outputs to server/dist/: linux-x64 (baseline, no AVX2 required), linux-arm64, darwin-arm64
-TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/Audiobooks ./tingvia-server-0.10.6-linux-x64
+TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/Audiobooks ./tingvia-server-0.10.7-linux-x64
 ```
 
 - Each binary is about 90 MB (Linux) / 60 MB (macOS), roughly a third of that when gzipped. The Linux builds run on any system with glibc 2.17 or later.
@@ -66,6 +66,7 @@ For NAS deployment (Synology / QNAP packages, Unraid, TrueNAS, CasaOS, Umbrel, f
 | `TINGVIA_SCAN_INTERVAL` | `1440` | Interval in minutes for the scheduled full reconciliation of libraries; `0` turns it off. Walking the folders wakes sleeping drives, so the default is once a day. The maximum is about 24 days (35791 minutes); larger values are treated as 24 days |
 | `TINGVIA_WATCH` | on | `0` turns off file system watching for libraries (watching is of no use on network mounts that don't deliver events) |
 | `TINGVIA_WATCH_DEBOUNCE_MS` | `10000` | How long to wait after a file change before scanning |
+| `PUID` / `PGID` | automatic | Docker only: the user and group the server runs as. By default the owner of the data or media folder, otherwise `1000:1000`. See "Which user it runs as" in [`docs/deploy-nas.md`](../docs/deploy-nas.md) |
 | `TINGVIA_TRUST_PROXY` | off | `1`: the server is behind a reverse proxy. Rate limiting uses the last hop of `X-Forwarded-For` as the client IP, and the session cookie is marked `Secure` when `X-Forwarded-Proto: https`. **Don't turn this on if you're not behind a proxy**, or anyone can spoof their IP. See "Access from the internet" |
 | `TINGVIA_NAS_DESKTOP_PORTS` | `5666,5667` | fnOS native app only: the ports of the fnOS desktop, which may embed the admin console (for its folder picker). Set this if you changed the fnOS desktop ports (the fnOS package sets it through "fnOS desktop port" in App settings instead) |
 | `TINGVIA_FFPROBE` | `ffprobe` on `PATH` | Optional. Fills in duration / chapters when the built-in metadata reader (music-metadata) can't |
@@ -79,11 +80,11 @@ Turn folders already on your NAS into titles, without uploading them one by one.
 
 - **The same rules as importing files to On This Device in the app** (sharing the test cases in [`spec/import-rules`](../spec/import-rules)): each top-level folder in a library is a title, and the files in it become episodes in natural sort order (`Chapter 2` before `Chapter 10`). Audio and video files with the same name (ignoring the extension) are merged into one episode (video as the main file, audio as a variant, with shared progress). A PDF / EPUB with the same name is an attachment. `cover.jpg` / `folder.jpg` in the title's root folder is the cover; otherwise the embedded cover is used. Each single file directly in the library root is a one-episode title. Hidden files and Synology / QNAP system folders (`@eaDir`, `#recycle`, `#snapshot`, `@Recycle` …) are ignored.
 - **Folder layout**: 1 level by default. For an `Author/Title/` structure, use 2 levels; the parent folder name is used as the author when the files have no embedded author (you can change this on the Libraries page). 3 levels is `Author/Series/Title/`. At any level, a title folder whose subfolders all carry a book number and name (`1. The Three-Body Problem/`, `2. The Dark Forest/`) is automatically split into a series, one title per book.
-- **Renaming and moving keep your progress**: if you rename files or folders, move them to another library, or take them away and put them back within 30 days, the title / episode / file IDs stay the same, so progress, Saved and downloads in the app carry on.
+- **Renaming and moving keep your progress**: if you rename files or folders, move them to another library, or take them away and put them back within 30 days, the title / episode / file IDs stay the same, so progress, Saved and downloads in the app carry on. Progress also follows the file when you insert an episode and renumber the rest, or swap two file names.
 - **Read-only**: nothing is ever written to the media folders. The cover cache (embedded covers and auto-extracted video frames) is in `$TINGVIA_DATA_DIR/cache`; if you delete it, it's rebuilt on the next scan. For Docker, mounting media folders with `:ro` is recommended.
 - **Protection against accidental deletion**: if a folder is missing, unreadable or suddenly empty (drive not mounted, permissions changed), it's marked "Offline" and nothing is changed. If a scan would remove more than 20% of a library's files and more than 50 files, it holds off until an admin confirms in the admin console.
 - **Works alongside uploads**: you can edit a library title's name, author, description and so on in the admin console (edited fields aren't overwritten by scans), and you can hide it. Episodes and files are determined by the folders and can't be added or removed in the admin console.
-- **When scans happen**: once at startup; after file changes are detected (batched for 10 seconds); a full rescan once a day; and when you click "Scan now" on the Libraries page. Watching isn't available on network mounts (SMB / NFS) or when the inotify watch limit is reached; the admin console then shows "Scheduled scans only".
+- **When scans happen**: once at startup; after file changes are detected (batched for 10 seconds, or up to 5 minutes while files keep changing); a full rescan once a day; and when you click "Scan now" on the Libraries page. Watching isn't available on network mounts (SMB / NFS) or when the inotify watch limit is reached; the admin console then shows "Scheduled scans only".
 - **Libraries page in the admin console**: add folders (with a folder picker), name, folder layout, enable / disable, scan status and progress, confirm deletions, re-read metadata, delete a library (ones from environment variables can't be deleted), and restore hidden titles.
 
 ## Featured and announcements
@@ -129,7 +130,7 @@ Admin sign-in is limited to 10 attempts per IP per 15 minutes. Sign-in requests 
 
 ## Upgrades and backups
 
-- Upgrading: swap in the new image / binary and restart; database migrations run automatically at startup. When there's a new migration, the old database is first backed up in full as `tingvia.db.before-<migration name>` (in the same folder as the database). If an upgrade goes wrong, stop the server, go back to the old version and replace `tingvia.db` with that file.
+- Upgrading: swap in the new image / binary and restart; database migrations run automatically at startup. When there's a new migration, the old database is first backed up in full as `tingvia.db.before-<migration name>` (in the same folder as the database; an existing backup with different content is kept, and the new one gets a timestamp added to its name). If an upgrade goes wrong, stop the server, go back to the old version and replace `tingvia.db` with that file.
 - Backups: the only thing to back up is the data directory (`TINGVIA_DATA_DIR`). Files for library titles stay in your own media folders, which Tingvia never changes; uploaded files are under `media/` in the data directory. To back up the database while the server is running, use `sqlite3 tingvia.db ".backup backup.db"` rather than copying a file that's being written.
 - Progress and Saved live only in the app (they can sync via iCloud); the server doesn't store them, so reinstalling the server doesn't lose progress. As long as the media folders stay the same, the scanned title IDs stay the same too.
 
