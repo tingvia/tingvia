@@ -3,7 +3,7 @@ manifestVersion: 1
 id: tingvia
 category: media
 name: Tingvia
-version: "0.10.7"
+version: "0.10.8"
 tagline: Self-hosted audiobooks and courses
 description: >-
   Turns the audiobook, course and show folders in your umbrelOS Home into a library

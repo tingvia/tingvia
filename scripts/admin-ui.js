@@ -202,7 +202,10 @@ const exe = findBrowser();
     const saved = await page.evaluate(() => fetch("/admin/api/settings", { headers: { "x-tingvia-admin": "1" } }).then((r) => r.json()));
     if (saved.publicUrlSaved !== "") throw new Error(`对外地址被存成了 ${saved.publicUrlSaved}`);
     const placeholder = await page.getAttribute("[data-testid=settings-form] input[name=publicUrl]", "placeholder");
-    if (placeholder !== new URL(base).origin) throw new Error(`对外地址的占位文字是 ${placeholder}`);
+    // 测试用 127.0.0.1 打开后台：电脑有局域网地址时占位文字（和二维码）用它，手机才连得上；没有时才是这次请求的地址
+    const hasLan = saved.lanSuggestions.some((u) => /^http:\/\/\d+\./.test(u));
+    const ok = hasLan ? saved.lanSuggestions.includes(placeholder) : placeholder === new URL(base).origin;
+    if (!ok) throw new Error(`对外地址的占位文字是 ${placeholder}`);
   });
   await step("设置对外地址和局域网地址，二维码带上两个地址", async () => {
     await page.fill("[data-testid=settings-form] input[name=publicUrl]", "https://audio.example.com");

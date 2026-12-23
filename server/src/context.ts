@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
 import type { Config } from "./config";
 import { getSetting, openDatabase, setSetting, type DB } from "./db";
+import { isLoopback, lanFallbackUrls } from "./lib/lan";
 import { newId, randomToken } from "./lib/crypto";
 import { LibraryManager } from "./library";
 import { adminSessions } from "./db/schema";
@@ -149,6 +150,20 @@ export function getAddresses(ctx: AppContext, requestUrl: string): ServerAddress
     add(origin, addressScope(origin));
   }
   return [...all.filter((a) => a.scope === "internet"), ...all.filter((a) => a.scope === "lan")];
+}
+
+/**
+ * 写进邀请的地址：同 getAddresses，只是什么都没设置、又在本机用 localhost 打开后台时，换成这台电脑的局域网地址
+ * （别的设备打不开 localhost）。查不到局域网地址时照旧。
+ * `/server/info` 不走这里：用 localhost 连上来的客户端就该继续用 localhost。
+ */
+export function getInviteAddresses(ctx: AppContext, requestUrl: string): ServerAddress[] {
+  const all = getAddresses(ctx, requestUrl);
+  if (all.length !== 1 || all[0]!.url !== new URL(requestUrl).origin || !isLoopback(requestUrl)) return all;
+  // 主动把 localhost 填成对外地址的，照他填的来
+  if (ctx.config.publicUrl ?? getSetting(ctx.db, "publicUrl") ?? getLanUrls(ctx)[0]) return all;
+  const lan = lanFallbackUrls(ctx.config.port);
+  return lan.length ? lan.map((url) => ({ url, scope: "lan" as const })) : all;
 }
 
 /** 忘记管理员密码时，NAS 套件脚本（群晖升级向导）或用户自己把新密码写进数据目录里的这个文件 */

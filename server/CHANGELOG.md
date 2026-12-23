@@ -5,6 +5,13 @@
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, a minor version bump (0.x) may include changes that need your attention; they are called out here.
 The client protocol has its own version (`protocolVersion`, see "Compatibility and versioning" in `spec/openapi.yaml`), independent of the server version.
 
+## 0.10.8 (beta update)
+
+Protocol is still 1.2.
+
+**Fixes**
+- Invites created with the admin console opened at `localhost` (which is how the Windows version opens it) put `localhost` in the QR code, so phones couldn't connect. They now use the computer's local network address when no address is set in Settings. Containers are unchanged, since they can't see the host's address.
+
 ## 0.10.7 (beta update)
 
 Protocol is still 1.2.

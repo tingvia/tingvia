@@ -29,7 +29,7 @@ bun run dev        # 先打包管理后台再启动，改了后台源码会自�
 
 ```bash
 scripts/build-server.sh                 # 输出到 server/dist/：linux-x64（baseline，不要求 AVX2）、linux-arm64、darwin-arm64
-TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia-server-0.10.7-linux-x64
+TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia-server-0.10.8-linux-x64
 ```
 
 - 每个约 90 MB（linux）/ 60 MB（macOS），gzip 后约三分之一；在 glibc 2.17 起的系统上都能运行。
@@ -45,7 +45,7 @@ TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia
 - 数据（数据库、上传的文件）放在 exe 旁边的 `data` 文件夹，要备份就拷这个文件夹。设置了 `TINGVIA_DATA_DIR` 就以它为准。
 - 添加媒体库时目录选择器从「此电脑」的盘符开始选，也可以直接填 `D:\有声书` 这样的路径。
 - 端口被占用时窗口会停住显示报错，用环境变量 `PORT` 换个端口；不想自动打开浏览器设 `TINGVIA_OPEN_BROWSER=0`。
-- 第一次运行 Windows 可能提示「已保护你的电脑」（exe 没有签名），点「更多信息 → 仍要运行」；第一次运行会请求一次管理员权限（UAC）添加防火墙规则，家里的手机、电视才能连上；规则只放行本地子网的设备。点了「否」的话，Windows 弹窗询问时允许访问即可。窗口里会列出其他设备可用的地址。
+- 第一次运行 Windows 可能提示「已保护你的电脑」（exe 没有签名），点「更多信息 → 仍要运行」；第一次运行会请求一次管理员权限（UAC）添加防火墙规则，家里的手机、电视才能连上；规则只放行本地子网的设备。点了「否」的话，Windows 弹窗询问时允许访问即可。窗口里会列出其他设备可用的地址。在自动打开的后台里生成邀请，二维码用的就是这台电脑的局域网地址。
 - 在 Mac / Linux 上交叉编译出来的 exe 用默认图标，没有版本信息（Bun 只在 Windows 上编译时才能设置）。
 
 NAS（群晖 / 威联通套件、Unraid、TrueNAS、CasaOS、Umbrel、飞牛）的部署方式见 [`docs/deploy-nas.md`](../docs/deploy-nas.zh-CN.md)。

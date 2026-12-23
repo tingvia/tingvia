@@ -29,7 +29,7 @@ If you don't want to install Bun or Docker (for example, for a native NAS packag
 
 ```bash
 scripts/build-server.sh                 # outputs to server/dist/: linux-x64 (baseline, no AVX2 required), linux-arm64, darwin-arm64
-TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/Audiobooks ./tingvia-server-0.10.7-linux-x64
+TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/Audiobooks ./tingvia-server-0.10.8-linux-x64
 ```
 
 - Each binary is about 90 MB (Linux) / 60 MB (macOS), roughly a third of that when gzipped. The Linux builds run on any system with glibc 2.17 or later.
@@ -45,7 +45,7 @@ Download `tingvia-server-<version>-windows-x64.exe` from [Releases](https://gith
 - Data (database, uploaded files) goes in a `data` folder next to the exe; back up that folder. If `TINGVIA_DATA_DIR` is set, that takes precedence.
 - When adding a library, the folder picker starts from the drives under "This PC", or you can type a path like `D:\Audiobooks`.
 - If the port is in use, the window stays open showing the error; set the `PORT` environment variable to use another port. To stop it opening the browser, set `TINGVIA_OPEN_BROWSER=0`.
-- On first run Windows may say "Windows protected your PC" (the exe isn't signed). Click "More info → Run anyway". On first run it asks for administrator permission once (UAC) to add a firewall rule, so phones and TVs on your home network can connect; the rule only allows devices on the local subnet. If you click "No", allow access when Windows asks instead. The window lists the addresses other devices can use.
+- On first run Windows may say "Windows protected your PC" (the exe isn't signed). Click "More info → Run anyway". On first run it asks for administrator permission once (UAC) to add a firewall rule, so phones and TVs on your home network can connect; the rule only allows devices on the local subnet. If you click "No", allow access when Windows asks instead. The window lists the addresses other devices can use. Invites created in the admin console that opens automatically use this computer's local network address.
 - An exe cross-compiled on Mac / Linux uses the default icon and has no version info (Bun can only set those when compiling on Windows).
 
 For NAS deployment (Synology / QNAP packages, Unraid, TrueNAS, CasaOS, Umbrel, fnOS), see [`docs/deploy-nas.md`](../docs/deploy-nas.md).

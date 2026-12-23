@@ -7,8 +7,9 @@ import { extname, join, resolve, sep } from "node:path";
 import QRCode from "qrcode";
 import { adminSessions, assets, devices, episodes, invites, works } from "../db/schema";
 import { deleteSetting, getSetting, setSetting } from "../db";
-import { networkInterfaces, hostname } from "node:os";
-import { ACCESS_MODES, getAccessMode, getAddresses, getDevicePairing, getLanUrls, getPublicUrl, getServerName, type AccessMode, type AppContext } from "../context";
+import { hostname } from "node:os";
+import { ACCESS_MODES, getAccessMode, getDevicePairing, getInviteAddresses, getLanUrls, getPublicUrl, getServerName, type AccessMode, type AppContext } from "../context";
+import { isLoopback, lanFallbackUrls, lanIPv4 } from "../lib/lan";
 import { ADMIN_COOKIE, adminAuth } from "../auth";
 import { isHttps } from "../lib/browser";
 import { canRead, nasPlaces } from "../lib/nas";
@@ -154,22 +155,24 @@ export function adminRoutes(ctx: AppContext) {
 
   // ───────────── 设置 ─────────────
 
+  const usesDefault = () => (ctx.config.publicUrl ?? getSetting(db, "publicUrl")) == null;
+  const defaultUrl = (c: Context) => (isLoopback(c.req.url) ? lanFallbackUrls(ctx.config.port)[0] : undefined) ?? new URL(c.req.url).origin;
   const settingsDto = (c: Context) => ({
     serverId: ctx.serverId,
     name: getServerName(ctx),
     accessMode: getAccessMode(ctx),
     devicePairing: getDevicePairing(ctx),
-    /** 实际在用的对外地址（没设置过时就是这次请求的地址） */
-    publicUrl: getPublicUrl(ctx, c.req.url),
+    /** 实际在用的对外地址（没设置过时就是这次请求的地址；用 localhost 打开时是局域网地址，和二维码一致） */
+    publicUrl: usesDefault() ? defaultUrl(c) : getPublicUrl(ctx, c.req.url),
     /** 后台保存的（或环境变量指定的）对外地址，没设置过是空串：表单里填这个，免得把请求地址当成设置存进去 */
     publicUrlSaved: ctx.config.publicUrl ?? getSetting(db, "publicUrl") ?? "",
     /** 没设置时用的默认值（这次请求的地址），表单里当 placeholder */
-    publicUrlDefault: new URL(c.req.url).origin,
+    publicUrlDefault: defaultUrl(c),
     publicUrlLocked: ctx.config.publicUrl != null,
     lanUrls: getLanUrls(ctx),
     lanUrlsLocked: ctx.config.lanUrls != null,
     lanSuggestions: lanSuggestions(c),
-    addresses: getAddresses(ctx, c.req.url),
+    addresses: getInviteAddresses(ctx, c.req.url),
   });
 
   /** 局域网地址建议：网卡上的私有 IPv4 + 主机名.local（Bonjour，DHCP 换 IP 也能用）。Docker bridge 下网卡地址是容器的，没用，所以只做建议 */
@@ -178,11 +181,7 @@ export function adminRoutes(ctx: AppContext) {
     const out = new Set<string>();
     const host = hostname().replace(/\.local$/, "");
     if (host && !/^[0-9a-f]{12}$/.test(host)) out.add(`http://${host}.local:${port}`); // 12 位十六进制是 Docker 容器 id
-    for (const list of Object.values(networkInterfaces())) {
-      for (const a of list ?? []) {
-        if (a.family === "IPv4" && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address)) out.add(`http://${a.address}:${port}`);
-      }
-    }
+    for (const a of lanIPv4()) out.add(`http://${a.address}:${port}`);
     return [...out];
   };
 
@@ -872,7 +871,7 @@ function keyedQueue() {
 
 /** 加入参数：每个地址一个 url 参数，外网在前（老客户端只用第一个） */
 function joinParams(ctx: AppContext, c: Context, code: string | null) {
-  const addresses = getAddresses(ctx, c.req.url);
+  const addresses = getInviteAddresses(ctx, c.req.url);
   const params = new URLSearchParams();
   for (const a of addresses) params.append("url", a.url);
   params.set("sid", ctx.serverId);

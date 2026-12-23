@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { defaultHome, loadConfig } from "./config";
 import { applyPasswordResetFile, createContext, getAccessMode, getServerName } from "./context";
 import { createApp } from "./app";
-import { networkInterfaces } from "node:os";
+import { lanIPv4 } from "./lib/lan";
 import { ensureFirewallRule } from "./lib/windows-firewall";
 
 // Windows 上双击 exe 运行（不是 bun 直接跑）：启动后自动打开管理后台；启动失败时窗口先别关，让人看到报错
@@ -86,11 +86,7 @@ async function removeStaleUploads(dir: string) {
   } catch {}
 }
 
-/** 网卡上的私有 IPv4 地址：Windows 窗口里告诉用户手机该连哪个地址 */
+/** Windows 窗口里告诉用户手机该连哪个地址 */
 function lanAddresses(port: number | undefined) {
-  const out: string[] = [];
-  for (const list of Object.values(networkInterfaces()))
-    for (const a of list ?? [])
-      if (a.family === "IPv4" && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address)) out.push(`http://${a.address}:${port}`);
-  return out;
+  return lanIPv4().map((a) => `http://${a.address}:${port}`);
 }
