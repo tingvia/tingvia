@@ -3,14 +3,14 @@ import type { DB } from "../db";
 import { libraryFiles, works } from "../db/schema";
 import { newId } from "../lib/crypto";
 import { loadState, pickColumns, rawRows, type State } from "./rows";
-import { deletingExtension, parseVolume, plan, splitSeries } from "./rules";
+import { companionKey, deletingExtension, groupKey, isCompanion, mediaType, parseVolume, plan, splitSeries } from "./rules";
 import type { Claim, Draft, Entry, FileRow, Group, LibraryRow, Unit } from "./types";
 import { basename, groupBy, sliced } from "./util";
 
 /** 分作品、按导入规则分集；id 还没定。只看文件清单，可以分段算 */
 export async function planUnits(entries: Entry[], depth: number): Promise<Draft[]> {
   const drafts: Draft[] = [];
-  await sliced(groupByWork(entries, depth), (group) => {
+  await sliced(attachLooseCompanions(groupByWork(entries, depth)), (group) => {
     for (const g of splitVolumes(group)) {
       const p = plan(g.name, [...g.files].map(([inner, e]) => ({ path: inner, size: e.size })), g.isFolder);
       if (p) drafts.push({ ...g, plan: p });
@@ -19,6 +19,12 @@ export async function planUnits(entries: Entry[], depth: number): Promise<Draft[
   return drafts;
 }
 
+/**
+ * 文件认领 id 时的票：txt、字幕只在没有别的票时起作用。
+ * 不然视频换了位置、几份字幕还留在原处，作品和集的 id（进度）会跟着字幕走
+ */
+const voteWeight = (path: string) => (isCompanion(mediaType(path)) ? 1e-6 : 1);
+
 export function assignIds(db: DB, lib: LibraryRow, drafts: Draft[], claims: Map<string, Claim>): { units: Unit[]; state: State } {
   const units = drafts.map((d): Unit => {
     const assetIds = new Map<string, string>();
@@ -26,9 +32,9 @@ export function assignIds(db: DB, lib: LibraryRow, drafts: Draft[], claims: Map<
     return { ...d, workId: "", fresh: false, episodeIds: new Map(), assetIds };
   });
   const prevOf = (u: Unit, inner: string) => claims.get(u.files.get(inner)!.rel)?.prev ?? null;
-  const ranked = (values: (string | null | undefined)[]) => {
+  const ranked = (values: { id: string | null | undefined; weight: number }[]) => {
     const votes = new Map<string, number>();
-    for (const v of values) if (v != null) votes.set(v, (votes.get(v) ?? 0) + 1);
+    for (const { id, weight } of values) if (id != null) votes.set(id, (votes.get(id) ?? 0) + weight);
     return [...votes].sort((a, b) => b[1] - a[1]);
   };
 
@@ -37,17 +43,17 @@ export function assignIds(db: DB, lib: LibraryRow, drafts: Draft[], claims: Map<
   const claimedIds = new Set([...claims.values()].map((c) => c.id));
   const elsewhere = new Map<string, number>();
   const live = and(ne(libraryFiles.libraryId, lib.id), isNull(libraryFiles.missingSince));
-  for (const r of rawRows<Pick<FileRow, "id" | "workId" | "episodeId">>(db, libraryFiles, pickColumns(libraryFiles, ["id", "workId", "episodeId"]), live)) {
+  for (const r of rawRows<Pick<FileRow, "id" | "relPath" | "workId" | "episodeId">>(db, libraryFiles, pickColumns(libraryFiles, ["id", "relPath", "workId", "episodeId"]), live)) {
     if (claimedIds.has(r.id)) continue;
-    for (const id of [r.workId, r.episodeId]) if (id) elsewhere.set(id, (elsewhere.get(id) ?? 0) + 1);
+    for (const id of [r.workId, r.episodeId]) if (id) elsewhere.set(id, (elsewhere.get(id) ?? 0) + voteWeight(r.relPath));
   }
-  const elected = (values: (string | null | undefined)[]) => ranked(values).filter(([id, n]) => n > (elsewhere.get(id) ?? 0)).map(([id]) => id);
+  const elected = (values: Parameters<typeof ranked>[0]) => ranked(values).filter(([id, n]) => n > (elsewhere.get(id) ?? 0)).map(([id]) => id);
 
   // 作品：资源原来属于哪部作品，票多的先挑；投不出来就找同一路径的旧作品；再没有就新建
   const libraryWorks = db.select({ id: works.id, libraryId: works.libraryId, libraryPath: works.libraryPath }).from(works).where(eq(works.origin, "library")).all();
   const isLibraryWork = new Set(libraryWorks.map((w) => w.id));
-  const votes = new Map(units.map((u) => [u, elected([...u.assetIds.keys()].map((inner) => prevOf(u, inner)?.workId)).filter((id) => isLibraryWork.has(id))]));
-  const support = new Map(units.map((u) => [u, [...u.assetIds.keys()].filter((inner) => prevOf(u, inner)?.workId === votes.get(u)![0]).length]));
+  const votes = new Map(units.map((u) => [u, elected([...u.assetIds.keys()].map((inner) => ({ id: prevOf(u, inner)?.workId, weight: voteWeight(inner) }))).filter((id) => isLibraryWork.has(id))]));
+  const support = new Map(units.map((u) => [u, [...u.assetIds.keys()].filter((inner) => prevOf(u, inner)?.workId === votes.get(u)![0]).reduce((n, inner) => n + voteWeight(inner), 0)]));
   // 按路径找旧作品、按合并键找旧集都先建索引：逐个 find 是平方复杂度，几万集的媒体库会把事件循环卡住几十秒
   const worksByPath = groupBy(libraryWorks.filter((w) => w.libraryId === lib.id && w.libraryPath != null), (w) => w.libraryPath!);
   const takenWorks = new Set<string>();
@@ -71,7 +77,7 @@ export function assignIds(db: DB, lib: LibraryRow, drafts: Draft[], claims: Map<
   // 先让所有有票的挑完，再按合并键找：前面插一集整体顺移时，新的 01 不能抢走原来的 01（它现在是 02）
   for (const u of known) {
     for (const ep of u.plan.episodes) {
-      const voted = elected(ep.assets.map((a) => prevOf(u, a.path)?.episodeId)).find((id) => state.episodes.has(id) && !takenEpisodes.has(id));
+      const voted = elected(ep.assets.map((a) => ({ id: prevOf(u, a.path)?.episodeId, weight: voteWeight(a.path) }))).find((id) => state.episodes.has(id) && !takenEpisodes.has(id));
       if (voted) assign(u, ep.key, voted);
     }
   }
@@ -116,6 +122,46 @@ function groupByWork(entries: Entry[], depth: number): Group[] {
     g.files.set(isFolder ? parts.slice(depth).join("/") : parts.at(-1)!, e);
   }
   return [...groups.values()];
+}
+
+/**
+ * 散放的文件（单文件作品）旁边的 txt、字幕：同一个目录里有同名的散放音视频就当它的附件；
+ * 配不上的 txt，这个目录（含下面各级文件夹）里有音视频时忽略（媒体库根目录的「说明.txt」），都没有时各自是一部作品
+ */
+function attachLooseCompanions(groups: Group[]): Group[] {
+  const parentOf = (g: Group) => g.path.slice(0, Math.max(0, g.path.lastIndexOf("/")));
+  const typeOf = (g: Group) => (g.isFolder ? null : mediaType(g.name));
+  const isMedia = (path: string) => ["audio", "video"].includes(mediaType(path) ?? "");
+  if (!groups.some((g) => isCompanion(typeOf(g)))) return groups;
+  /** 自己或下面某一级有音视频的目录 */
+  const mediaDirs = new Set<string>();
+  const hosts = new Map<string, Map<string, Group>>();
+  for (const g of groups) {
+    for (const e of g.files.values()) {
+      if (!isMedia(e.rel)) continue;
+      for (let dir = e.rel; dir; ) {
+        dir = dir.slice(0, Math.max(0, dir.lastIndexOf("/")));
+        if (mediaDirs.has(dir)) break;
+        mediaDirs.add(dir);
+      }
+    }
+    const type = typeOf(g);
+    if (g.isFolder || !isMedia(g.name)) continue;
+    const dir = hosts.get(parentOf(g)) ?? new Map<string, Group>();
+    hosts.set(parentOf(g), dir);
+    const key = groupKey(g.name);
+    const other = dir.get(key);
+    // 同名的视频和音频各是一部：给视频
+    if (!other || (type === "video" && typeOf(other) === "audio")) dir.set(key, g);
+  }
+  return groups.filter((g) => {
+    if (!isCompanion(typeOf(g))) return true;
+    const dir = hosts.get(parentOf(g));
+    const key = dir && companionKey(g.name, dir);
+    if (key == null) return !mediaDirs.has(parentOf(g));
+    for (const [inner, e] of g.files) dir!.get(key)!.files.set(inner, e);
+    return false;
+  });
 }
 
 /** 作品文件夹是系列（子文件夹都带卷号和书名）：拆成每卷一部作品。根目录的封面等文件不属于任何一卷 */

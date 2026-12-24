@@ -8,7 +8,7 @@ import { claimIds } from "./claim";
 import { CoverCache } from "./covers";
 import { metadataOf, MetadataReader } from "./metadata";
 import { EMPTY_STATE, inList, loadFileRows } from "./rows";
-import { mediaType } from "./rules";
+import { isCompanion, isCore, mediaType } from "./rules";
 import type { FileRow, LibraryRow, Unit } from "./types";
 import { assignIds, planUnits } from "./units";
 import { memo, runLimited, SLICE_MS, sliced, yieldToEventLoop } from "./util";
@@ -147,12 +147,17 @@ export class Scanner {
     const mine = loadFileRows(this.db, eq(libraryFiles.libraryId, lib.id));
     const liveCount = mine.filter((r) => r.missingSince == null).length;
     // 整个目录空了多半是磁盘没挂上：先不动，等管理员确认（held 状态，后台有「确认移除」）
-    if (entries.length === 0 && liveCount > 0 && !opts.confirmDeletions) {
+    // 只剩几个 txt、字幕也一样：挂载点里可能留着一份「说明.txt」
+    const onlyCompanions = entries.every((e) => isCompanion(mediaType(e.rel)));
+    const hadMedia = mine.some((r) => r.missingSince == null && isCore(mediaType(r.relPath)));
+    if (((entries.length === 0 && liveCount > 0) || (onlyCompanions && hadMedia)) && !opts.confirmDeletions) {
       return finish("held", msg("目录是空的（可能是磁盘没挂上或权限变了），确认后才会删除"));
     }
 
     // ── 2. 认领 id ──
-    const present = entries.filter((e) => mediaType(e.rel) !== "image");
+    // 只管计划里用到的：忽略的 txt、字幕不进库，也不能去认领别的文件的旧记录
+    const planned = new Set(drafts.flatMap((d) => d.plan.episodes.flatMap((ep) => ep.assets.map((a) => d.files.get(a.path)!))));
+    const present = entries.filter((e) => planned.has(e));
     const claimed = claimIds({ present, mine, foreign: (sizes) => this.foreignRows(lib.id, sizes) });
     const claims = claimed.claims;
     stats.added = claimed.added;

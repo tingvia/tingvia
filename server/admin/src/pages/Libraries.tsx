@@ -39,7 +39,7 @@ export function LibrariesPage() {
       <PageHeader
         ornament="libraries"
         title={t("媒体库")}
-        subtitle={t("把 NAS 上已有的文件夹直接变成作品：文件按自然排序成集，同名的视频和音频合并为一集，同名 PDF / EPUB 是附件，cover.jpg 是封面。只读，不会往媒体目录里写任何东西；文件改名、移动后进度不丢。")}
+        subtitle={t("把 NAS 上已有的文件夹直接变成作品：文件按自然排序成集，同名的视频和音频合并为一集，同名的文档和字幕是附件，cover.jpg 是封面。只读，不会往媒体目录里写任何东西；文件改名、移动后进度不丢。")}
         actions={
           <Button variant="primary" icon={<IconPlus size={16} strokeWidth={2.2} />} onClick={() => setAdding(true)} data-testid="new-library">
             {t("添加目录")}

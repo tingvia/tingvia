@@ -3,7 +3,7 @@ import { extname } from "node:path";
 import { parseFile } from "music-metadata";
 import type { Chapter } from "../db/schema";
 
-export type MediaType = "audio" | "video" | "pdf" | "epub" | "markdown" | "image" | "other";
+export type MediaType = "audio" | "video" | "pdf" | "epub" | "markdown" | "docx" | "text" | "subtitle" | "image" | "other";
 
 const EXT_TYPES: Record<string, { mediaType: MediaType; mime: string }> = {
   ".mp3": { mediaType: "audio", mime: "audio/mpeg" },
@@ -25,6 +25,12 @@ const EXT_TYPES: Record<string, { mediaType: MediaType; mime: string }> = {
   ".epub": { mediaType: "epub", mime: "application/epub+zip" },
   ".md": { mediaType: "markdown", mime: "text/markdown; charset=utf-8" },
   ".markdown": { mediaType: "markdown", mime: "text/markdown; charset=utf-8" },
+  ".docx": { mediaType: "docx", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+  // 纯文本不写死 charset：中文 Windows 存的多半是 GBK，发送时看内容再标（lib/charset.ts）
+  ".txt": { mediaType: "text", mime: "text/plain" },
+  ".srt": { mediaType: "subtitle", mime: "application/x-subrip" },
+  ".vtt": { mediaType: "subtitle", mime: "text/vtt" },
+  ".lrc": { mediaType: "subtitle", mime: "text/plain" },
   ".jpg": { mediaType: "image", mime: "image/jpeg" },
   ".jpeg": { mediaType: "image", mime: "image/jpeg" },
   ".png": { mediaType: "image", mime: "image/png" },

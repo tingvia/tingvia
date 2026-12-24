@@ -1,4 +1,4 @@
-// 文档阅读：PDF 用浏览器自带的阅读器（同源 iframe），Markdown 在页面里排版，图片直接显示。
+// 文档阅读：PDF 用浏览器自带的阅读器（同源 iframe），Markdown 在页面里排版，TXT 原样显示，图片直接显示。
 // 第一版不记阅读位置；EPUB 以后再做
 import { useQuery } from "@tanstack/react-query";
 import { Marked } from "marked";
@@ -7,10 +7,11 @@ import { ApiError, notifyUnauthorized } from "../api";
 import { t } from "../i18n";
 import type { Asset } from "../types";
 import { LoadError } from "../ui/LoadError";
+import { decodeText } from "./decodeText";
 import { safeHref } from "./safeHref";
 
 /** 能在网页里打开的文档 */
-export const isReadable = (a: Asset) => a.mediaType === "pdf" || a.mediaType === "markdown";
+export const isReadable = (a: Asset) => a.mediaType === "pdf" || a.mediaType === "markdown" || a.mediaType === "text";
 /** 能在阅读页里看的附件：文档，加上图片（图片不当讲义并排、也不当电子书章节） */
 export const isViewable = (a: Asset) => isReadable(a) || a.mediaType === "image";
 
@@ -31,6 +32,14 @@ const marked = new Marked({
 
 export function DocView({ asset, className }: { asset: Asset; className?: string }) {
   if (asset.mediaType === "markdown") return <MarkdownView asset={asset} className={className} />;
+  if (asset.mediaType === "text") return <TextView asset={asset} className={className} />;
+  // 直接输网址进来的：Word 等放进 iframe 只会触发下载，说清楚
+  if (!isViewable(asset))
+    return (
+      <div className={cx(frame, "p-6", className)}>
+        <Empty>{asset.mediaType === "docx" ? t("网页里打不开 Word 文档，请在 App 中阅读，或下载后打开") : t("网页里打不开这种文件，请下载后打开")}</Empty>
+      </div>
+    );
   return <FileView asset={asset} className={className} />;
 }
 
@@ -80,6 +89,26 @@ function MarkdownView({ asset, className }: { asset: Asset; className?: string }
       {q.data !== undefined ? (
         // 已经转义过原始 HTML，只剩 marked 生成的标签
         <article className="md-doc mx-auto max-w-[68ch]" dangerouslySetInnerHTML={{ __html: q.data }} />
+      ) : q.error ? (
+        <DocError q={q} />
+      ) : (
+        <p className="text-sm text-muted">{t("正在打开…")}</p>
+      )}
+    </div>
+  );
+}
+
+/** TXT：按内容认编码，当纯文字显示（React 自己转义），保留换行 */
+function TextView({ asset, className }: { asset: Asset; className?: string }) {
+  const q = useQuery({
+    queryKey: ["text", asset.id, asset.fileSize],
+    queryFn: async () => decodeText(await (await openDoc(asset, "GET")).arrayBuffer()),
+    staleTime: Infinity,
+  });
+  return (
+    <div className={cx("overflow-y-auto px-6 py-8 sm:px-10", frame, className)}>
+      {q.data !== undefined ? (
+        <article className="mx-auto max-w-[68ch] leading-[1.9] break-words whitespace-pre-wrap">{q.data}</article>
       ) : q.error ? (
         <DocError q={q} />
       ) : (

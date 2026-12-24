@@ -10,8 +10,8 @@ Self-hosted server · works with the Tingvia app (iPhone / iPad / CarPlay / Appl
 
 [![CI](https://github.com/tingvia/tingvia/actions/workflows/ci.yml/badge.svg)](https://github.com/tingvia/tingvia/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-f0a640)](LICENSE)
-[![Protocol: 1.2](https://img.shields.io/badge/protocol-1.2-0b0c0f)](spec/openapi.yaml)
-![Status: beta](https://img.shields.io/badge/status-0.10%20beta-9a5a08)
+[![Protocol: 1.3](https://img.shields.io/badge/protocol-1.3-0b0c0f)](spec/openapi.yaml)
+![Status: beta](https://img.shields.io/badge/status-0.11%20beta-9a5a08)
 
 [Quick start](#quick-start) · [Features](#features) · [Deploy](#deploy-to-a-nas) · [FAQ](#faq)
 
@@ -38,9 +38,9 @@ Tingvia Server reads those folders — **without copying or changing a single fi
 - **Read-only scanning of the folders you already have.** Each folder is a title, and its files become episodes in natural order (`Chapter 2` comes before `Chapter 10`). Media folders can be mounted read-only; Tingvia never writes anything to them.
 - **Rename and move things without losing progress.** Rename files or folders, move them somewhere else, or remove them and put them back within 30 days — your progress, Saved titles and downloads in the app stay intact.
 - **Series are detected automatically.** `Author/Series/1. Book One/`, `2. Book Two/` are grouped into one series and sorted by book number; when you finish one book, the next one is up.
-- **One episode, several formats.** `Lesson 1.mp4` and `Lesson 1.m4a` with the same name become one episode with shared progress: watch the video at home, switch to audio when you head out. A PDF / EPUB with the same name is attached as a handout.
+- **One episode, several formats.** `Lesson 1.mp4` and `Lesson 1.m4a` with the same name become one episode with shared progress: watch the video at home, switch to audio when you head out. A PDF, EPUB or Word file with the same name is attached as a handout, and subtitles with the same name (`Lesson 1.en.srt`) go with the audio or video.
 - **Protection against accidental deletion.** If a drive isn't mounted or a folder can't be read, nothing is changed; if a scan would remove a large number of titles, it waits for you to confirm in the admin console.
-- Supported formats: audio `mp3` `m4a` `m4b` `aac` `flac` `wav` `aiff` `caf`, video `mp4` `m4v` `mov`, and documents `pdf` `epub`. Embedded m4b chapters and embedded cover art are read too.
+- Supported formats: audio `mp3` `m4a` `m4b` `aac` `flac` `wav` `aiff` `caf`, video `mp4` `m4v` `mov`, documents `pdf` `epub` `docx` `txt`, and subtitles `srt` `vtt` `lrc` (Word, text and subtitles need version 1.1 or later of the app). Embedded m4b chapters and embedded cover art are read too.
 
 ### Listening: pick up anywhere
 

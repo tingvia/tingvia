@@ -156,7 +156,7 @@
     },
     {
       "name": "只有图片、不认识的文件：没有作品",
-      "input": { "name": "空", "isFolder": true, "files": [".DS_Store", "readme.txt", "cover.jpg"] },
+      "input": { "name": "空", "isFolder": true, "files": [".DS_Store", "readme.doc", "cover.jpg"] },
       "expect": null
     },
     {
@@ -298,6 +298,142 @@
         "metadata": { "track01.m4b": { "title": " " } }
       },
       "expect": { "title": "track01", "kind": "audiobook", "coverPath": null }
+    },
+    {
+      "name": "docx 和 PDF 一样：同名是附件，否则单独成集",
+      "input": { "name": "课程", "isFolder": true, "files": ["01.mp4", "01.docx", "讲义.docx"] },
+      "expect": {
+        "title": "课程", "kind": "course", "coverPath": null,
+        "episodes": [
+          { "key": "01", "title": "01", "assets": [["01.mp4", "primary", "video", "main"], ["01.docx", "attachment", "docx", null]] },
+          { "key": "讲义", "title": "讲义", "assets": [["讲义.docx", "primary", "docx", null]] }
+        ]
+      }
+    },
+    {
+      "name": "txt：同名是附件；作品里有音视频时，不同名的忽略；不算讲义，类型还是剧集",
+      "input": { "name": "剧", "isFolder": true, "files": ["01.mp4", "01.TXT", "02.mp4", "说明.txt", "更多资源.txt"] },
+      "expect": {
+        "title": "剧", "kind": "series", "coverPath": null, "files": ["01.mp4", "01.TXT", "02.mp4"],
+        "episodes": [
+          { "key": "01", "title": "01", "assets": [["01.mp4", "primary", "video", "main"], ["01.TXT", "attachment", "text", null]] },
+          { "key": "02", "title": "02", "assets": [["02.mp4", "primary", "video", "main"]] }
+        ]
+      }
+    },
+    {
+      "name": "作品里没有音视频时 txt 单独成集",
+      "input": { "name": "小说", "isFolder": true, "files": ["第十章.txt", "第二章.txt"] },
+      "expect": {
+        "title": "小说", "kind": "ebook", "coverPath": null,
+        "episodes": [
+          { "key": "第二章", "title": "第二章", "assets": [["第二章.txt", "primary", "text", null]] },
+          { "key": "第十章", "title": "第十章", "assets": [["第十章.txt", "primary", "text", null]] }
+        ]
+      }
+    },
+    {
+      "name": "只有文档时：后加的格式排在 PDF / EPUB 后面，txt 在最后",
+      "input": { "name": "书", "isFolder": true, "files": ["a.docx", "a.txt", "a.epub"] },
+      "expect": {
+        "title": "书", "kind": "ebook", "coverPath": null,
+        "episodes": [
+          { "key": "a", "title": "a", "assets": [["a.epub", "primary", "epub", null], ["a.docx", "attachment", "docx", null], ["a.txt", "attachment", "text", null]] }
+        ]
+      }
+    },
+    {
+      "name": "有音视频时，和文档同名、和音视频不同名的 txt 也忽略",
+      "input": { "name": "书", "isFolder": true, "files": ["01.mp3", "附录.pdf", "附录.txt"] },
+      "expect": {
+        "title": "书", "kind": "audiobook", "coverPath": null,
+        "episodes": [
+          { "key": "01", "title": "01", "assets": [["01.mp3", "primary", "audio", "main"]] },
+          { "key": "附录", "title": "附录", "assets": [["附录.pdf", "primary", "pdf", null]] }
+        ]
+      }
+    },
+    {
+      "name": "字幕是同名音视频的附件，文件名可以带语言后缀（不区分大小写，下划线也行）；集名不受影响，类型还是剧集",
+      "input": { "name": "剧", "isFolder": true, "files": ["01.mp4", "01.srt", "01.zh.srt", "01.zh-Hans.srt", "01.en.vtt", "01.CHS.srt", "01.zh_CN.srt", "02.mp4"] },
+      "expect": {
+        "title": "剧", "kind": "series", "coverPath": null,
+        "episodes": [
+          { "key": "01", "title": "01", "assets": [["01.mp4", "primary", "video", "main"], ["01.CHS.srt", "attachment", "subtitle", null], ["01.en.vtt", "attachment", "subtitle", null], ["01.srt", "attachment", "subtitle", null], ["01.zh-Hans.srt", "attachment", "subtitle", null], ["01.zh.srt", "attachment", "subtitle", null], ["01.zh_CN.srt", "attachment", "subtitle", null]] },
+          { "key": "02", "title": "02", "assets": [["02.mp4", "primary", "video", "main"]] }
+        ]
+      }
+    },
+    {
+      "name": "歌词配音频，类型还是有声书",
+      "input": { "name": "专辑", "isFolder": true, "files": ["01.mp3", "01.lrc"] },
+      "expect": {
+        "title": "专辑", "kind": "audiobook", "coverPath": null,
+        "episodes": [
+          { "key": "01", "title": "01", "assets": [["01.mp3", "primary", "audio", "main"], ["01.lrc", "attachment", "subtitle", null]] }
+        ]
+      }
+    },
+    {
+      "name": "字幕的语言后缀只认语言代码；配不上任何音视频的忽略",
+      "input": { "name": "剧", "isFolder": true, "files": ["第1.5章.mp4", "第1.5章.srt", "第1.zh章.srt", "第1.srt", "第1.5章.导演版.srt", "subs/第1.5章.srt", "03.srt"] },
+      "expect": {
+        "title": "剧", "kind": "series", "coverPath": null,
+        "episodes": [
+          { "key": "第1.5章", "title": "第1.5章", "assets": [["第1.5章.mp4", "primary", "video", "main"], ["第1.5章.srt", "attachment", "subtitle", null]] }
+        ]
+      }
+    },
+    {
+      "name": "名字本来就像带语言后缀的视频：先按整个文件名配",
+      "input": { "name": "剧", "isFolder": true, "files": ["film.en.mp4", "film.mp4", "film.en.srt", "film.zh.srt"] },
+      "expect": {
+        "title": "剧", "kind": "series", "coverPath": null,
+        "episodes": [
+          { "key": "film", "title": "film", "assets": [["film.mp4", "primary", "video", "main"], ["film.zh.srt", "attachment", "subtitle", null]] },
+          { "key": "film.en", "title": "film.en", "assets": [["film.en.mp4", "primary", "video", "main"], ["film.en.srt", "attachment", "subtitle", null]] }
+        ]
+      }
+    },
+    {
+      "name": "字幕不会挂到文档上",
+      "input": { "name": "书", "isFolder": true, "files": ["01.pdf", "01.srt"] },
+      "expect": {
+        "title": "书", "kind": "ebook", "coverPath": null,
+        "episodes": [
+          { "key": "01", "title": "01", "assets": [["01.pdf", "primary", "pdf", null]] }
+        ]
+      }
+    },
+    {
+      "name": "只有字幕：没有作品",
+      "input": { "name": "字幕", "isFolder": true, "files": ["01.srt", "01.zh.vtt", "cover.jpg"] },
+      "expect": null
+    },
+    {
+      "name": "单个 docx 是电子书",
+      "input": { "name": "报告.docx", "isFolder": false, "files": ["报告.docx"] },
+      "expect": {
+        "title": "报告", "kind": "ebook", "coverPath": null,
+        "episodes": [
+          { "key": "报告", "title": "报告", "assets": [["报告.docx", "primary", "docx", null]] }
+        ]
+      }
+    },
+    {
+      "name": "单个 txt 是电子书",
+      "input": { "name": "三体.txt", "isFolder": false, "files": ["三体.txt"] },
+      "expect": {
+        "title": "三体", "kind": "ebook", "coverPath": null,
+        "episodes": [
+          { "key": "三体", "title": "三体", "assets": [["三体.txt", "primary", "text", null]] }
+        ]
+      }
+    },
+    {
+      "name": "单个字幕文件不是作品",
+      "input": { "name": "01.srt", "isFolder": false, "files": ["01.srt"] },
+      "expect": null
     }
   ],
   "volume": [
@@ -377,6 +513,62 @@
       "name": "卷号相同时按文件夹名自然排序",
       "input": ["1. 下/a.mp3", "1. 上/a.mp3"],
       "expect": [{"folder": "1. 上", "index": 1, "title": "上"}, {"folder": "1. 下", "index": 1, "title": "下"}]
+    },
+    {
+      "name": "根目录多了 txt、docx、字幕不影响系列；只有 docx 的子文件夹带卷号的也是一卷，不带的不算",
+      "input": ["1. 三体/01.mp3", "2. 黑暗森林/01.mp3", "2. 黑暗森林/01.srt", "3. 死神永生/全文.docx", "资料/讲义.docx", "字幕/01.srt", "说明.txt", "简介.docx"],
+      "expect": [{"folder": "1. 三体", "index": 1, "title": "三体"}, {"folder": "2. 黑暗森林", "index": 2, "title": "黑暗森林"}, {"folder": "3. 死神永生", "index": 3, "title": "死神永生"}]
+    },
+    {
+      "name": "只有一卷有音视频时，有没有 docx 都不是系列",
+      "input": ["1. 三体/01.mp3", "2. 黑暗森林/全文.docx"],
+      "expect": null
+    },
+    {
+      "name": "全是 docx、全是 txt 也可以是系列",
+      "input": ["1. 三体/三体.txt", "2. 黑暗森林/黑暗森林.txt"],
+      "expect": [{"folder": "1. 三体", "index": 1, "title": "三体"}, {"folder": "2. 黑暗森林", "index": 2, "title": "黑暗森林"}]
+    }
+  ],
+  "groups": [
+    {
+      "name": "散放的音视频带上同一目录里同名的字幕、txt；同名的视频和音频各是一部，给视频；不同名的忽略",
+      "depth": 1,
+      "input": ["a.mp4", "a.mp3", "a.zh.srt", "a.txt", "b.m4b", "说明.txt", "c.srt", "文件夹/01.mp3"],
+      "expect": [
+        { "path": "a.mp3", "files": ["a.mp3"] },
+        { "path": "a.mp4", "files": ["a.mp4", "a.txt", "a.zh.srt"] },
+        { "path": "b.m4b", "files": ["b.m4b"] },
+        { "path": "文件夹", "files": ["01.mp3"] }
+      ]
+    },
+    {
+      "name": "这一层和下面的文件夹里都没有音视频时，散放的 txt 各是一部作品；字幕忽略",
+      "depth": 1,
+      "input": ["三体.txt", "球状闪电.txt", "x.srt", "讲义/01.pdf", "讲义/01.txt"],
+      "expect": [
+        { "path": "三体.txt", "files": ["三体.txt"] },
+        { "path": "球状闪电.txt", "files": ["球状闪电.txt"] },
+        { "path": "讲义", "files": ["01.pdf", "01.txt"] }
+      ]
+    },
+    {
+      "name": "有声书媒体库根目录的「说明.txt」不是作品（只有文件夹作品时也一样）；放在自己文件夹里的 txt 照样是作品",
+      "depth": 1,
+      "input": ["说明.txt", "有声书/CD1/01.mp3", "小说/三体.txt"],
+      "expect": [
+        { "path": "小说", "files": ["三体.txt"] },
+        { "path": "有声书", "files": ["CD1/01.mp3"] }
+      ]
+    },
+    {
+      "name": "只看自己这一层和它下面的，同名也只在同一个目录里配",
+      "depth": 2,
+      "input": ["甲/a.mp3", "乙/a.srt", "乙/a.txt"],
+      "expect": [
+        { "path": "乙/a.txt", "files": ["a.txt"] },
+        { "path": "甲/a.mp3", "files": ["a.mp3"] }
+      ]
     }
   ]
 }

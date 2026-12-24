@@ -300,6 +300,9 @@ const MEDIA_TONE: Record<MediaType, string> = {
   pdf: "bg-danger-soft text-danger-text",
   epub: "bg-ok-soft text-ok",
   markdown: "bg-ok-soft text-ok",
+  docx: "bg-ok-soft text-ok",
+  text: "bg-ok-soft text-ok",
+  subtitle: "bg-chip text-muted",
   image: "bg-chip text-muted",
   other: "bg-chip text-muted",
 };
@@ -635,7 +638,7 @@ function EpisodeRow({
           {!lib && (
             <>
               <DropZone onFiles={onUpload} testId="episode-file">
-                {t("拖入文件，或点击选择 — 视频、音频、PDF、EPUB 都可以")}
+                {t("拖入文件，或点击选择 — 视频、音频、PDF、EPUB、Word（.docx）、TXT 都可以")}
               </DropZone>
               <p className="text-xs leading-relaxed text-muted">{t("同一进度组的音视频共用播放进度（比如视频和它的音频版）；PDF、EPUB 这类附件不参与播放。")}</p>
             </>

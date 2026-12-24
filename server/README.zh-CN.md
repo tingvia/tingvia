@@ -29,7 +29,7 @@ bun run dev        # 先打包管理后台再启动，改了后台源码会自�
 
 ```bash
 scripts/build-server.sh                 # 输出到 server/dist/：linux-x64（baseline，不要求 AVX2）、linux-arm64、darwin-arm64
-TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia-server-0.10.8-linux-x64
+TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia-server-0.11.0-linux-x64
 ```
 
 - 每个约 90 MB（linux）/ 60 MB（macOS），gzip 后约三分之一；在 glibc 2.17 起的系统上都能运行。
@@ -78,7 +78,7 @@ NAS（群晖 / 威联通套件、Unraid、TrueNAS、CasaOS、Umbrel、飞牛）�
 
 把 NAS 上已有的文件夹直接变成作品，不用一个个上传。
 
-- **规则和 App 的「本机导入」一样**（共用 [`spec/import-rules`](../spec/import-rules) 的用例）：媒体库下每个一级文件夹是一部作品，里面的文件按自然排序成集（`第2章` 在 `第10章` 前）；去掉扩展名后同名的音频和视频合并为一集（视频主资源、音频变体，进度互通）；同名 PDF / EPUB 是附件；根目录的 `cover.jpg` / `folder.jpg` 是封面，没有就用内嵌封面；媒体库根目录下的单个文件各自是一部单集作品。忽略隐藏文件和群晖 / 威联通的系统目录（`@eaDir`、`#recycle`、`#snapshot`、`@Recycle` …）。
+- **规则和 App 的「本机导入」一样**（共用 [`spec/import-rules`](../spec/import-rules) 的用例）：媒体库下每个一级文件夹是一部作品，里面的文件按自然排序成集（`第2章` 在 `第10章` 前）；去掉扩展名后同名的音频和视频合并为一集（视频主资源、音频变体，进度互通）；同名的 PDF、EPUB、Markdown、Word（`.docx`）是附件，没有同名的单独成集；同名的 txt 和字幕（`.srt`、`.vtt`、`.lrc`，可以带语言后缀，如 `01.zh.srt`）也是附件，不同名的忽略，没有任何音视频的作品里每个 txt 是一集；根目录的 `cover.jpg` / `folder.jpg` 是封面，没有就用内嵌封面；媒体库根目录下的单个文件各自是一部单集作品。忽略隐藏文件和群晖 / 威联通的系统目录（`@eaDir`、`#recycle`、`#snapshot`、`@Recycle` …）。
 - **作品层级**：默认 1。`作者/书名/` 这种结构用层级 2，上一级文件夹名在文件没有内嵌作者时当作者（后台媒体库页可改）。层级 3 是 `作者/系列/书名/`。不管哪个层级，子文件夹都带卷号和书名（`1. 三体/`、`2. 黑暗森林/`）的作品文件夹会自动拆成一个系列，每卷一部作品。
 - **改名、移动不丢进度**：文件和文件夹改名、移到别的媒体库、拿走 30 天内再放回来，作品 / 集 / 资源的 id 都不变，App 里的进度、书架、下载照常接上。在前面插一集、后面整体重新编号，或者两个文件互换名字，进度也跟着文件走。
 - **只读**：不会在媒体目录里写任何文件。封面缓存（内嵌封面和自动抽取的视频帧）在 `$TINGVIA_DATA_DIR/cache`，删掉会在下次扫描时重建。Docker 部署建议用 `:ro` 挂载媒体目录。

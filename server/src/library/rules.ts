@@ -8,7 +8,9 @@ import type { MediaType } from "../media/probe";
  * - 文件夹 = 一部作品，单个文件 = 一部单集作品
  * - 文件按自然排序成集（2 在 10 前面，「第二章」在「第十章」前面）
  * - 去掉扩展名后同名的音频和视频合并为同一集，共用时间轴（视频为主资源，音频为变体）
- * - 同名 PDF / EPUB / Markdown 是该集附件；没有同名音视频的文档单独成集
+ * - 同名 PDF / EPUB / Markdown / Word（docx）是该集附件；没有同名音视频的文档单独成集
+ * - txt：同名是附件；作品里没有任何音视频时单独成集；否则（多半是「说明.txt」）忽略
+ * - 字幕：只当同名音视频的附件，文件名可以带语言后缀（01.zh.srt）；配不上的忽略
  * - 文件夹根目录的 cover / folder 图片是封面
  * - 隐藏文件、NAS 系统目录、不认识的格式忽略
  * - 子文件夹都带卷号和书名（1. 三体、第二部 黑暗森林）的文件夹是系列，每个子文件夹一部作品
@@ -18,7 +20,18 @@ import type { MediaType } from "../media/probe";
 
 export const AUDIO_EXTENSIONS = new Set(["mp3", "m4a", "m4b", "aac", "wav", "aif", "aiff", "aifc", "caf", "flac"]);
 export const VIDEO_EXTENSIONS = new Set(["mp4", "m4v", "mov"]);
-export const DOCUMENT_EXTENSIONS = new Set(["pdf", "epub", "md", "markdown"]);
+export const DOCUMENT_EXTENSIONS = new Set(["pdf", "epub", "md", "markdown", "docx"]);
+export const TEXT_EXTENSIONS = new Set(["txt"]);
+export const SUBTITLE_EXTENSIONS = new Set(["srt", "vtt", "lrc"]);
+/** 字幕文件名里认得的语言后缀（小写，下划线当连字符）：01.zh.srt、01.zh-Hans.srt。只认这些，「第1.5章」不会被截断 */
+export const SUBTITLE_LANGUAGES = new Set([
+  "zh", "zh-hans", "zh-hant", "zh-cn", "zh-tw", "zh-hk", "zh-sg", "zh-yue", "yue", "zho", "chi", "chs", "cht",
+  "sc", "tc", "en", "en-us", "en-gb", "eng", "ja", "ja-jp", "jp", "jpn", "ko", "ko-kr", "kr", "kor", "fr", "fr-fr",
+  "fr-ca", "fra", "fre", "de", "de-de", "deu", "ger", "es", "es-es", "es-mx", "es-419", "spa", "pt", "pt-br",
+  "pt-pt", "por", "it", "ita", "ru", "rus", "uk", "ukr", "nl", "nld", "dut", "pl", "pol", "tr", "tur", "ar", "ara",
+  "he", "heb", "hi", "hin", "th", "tha", "vi", "vie", "id", "ind", "ms", "msa", "may", "sv", "swe", "da", "dan",
+  "no", "nb", "nor", "fi", "fin", "cs", "ces", "cze", "hu", "hun", "ro", "ron", "rum", "el", "ell", "gre",
+]);
 export const IMAGE_EXTENSIONS = ["jpg", "jpeg", "png"];
 export const COVER_NAMES = ["cover", "folder"];
 /** 与上传时的自动推断一致：同一集的音视频都在 "main" 时间轴上 */
@@ -83,9 +96,21 @@ export function mediaType(path: string): MediaType | null {
   if (ext === "pdf") return "pdf";
   if (ext === "epub") return "epub";
   if (ext === "md" || ext === "markdown") return "markdown";
+  if (ext === "docx") return "docx";
+  if (TEXT_EXTENSIONS.has(ext)) return "text";
+  if (SUBTITLE_EXTENSIONS.has(ext)) return "subtitle";
   if (IMAGE_EXTENSIONS.includes(ext)) return "image";
   return null;
 }
+
+/**
+ * txt 和字幕只是陪着音视频的：不决定作品类型、不影响系列判断，认领作品和集的 id 时也不能压过音视频。
+ * （整部作品只有 txt 时例外：那就是一部电子书）
+ */
+export const isCompanion = (t: MediaType | null) => t === "text" || t === "subtitle";
+
+/** 1.2 协议就有的音视频和文档。后加的格式（docx、txt、字幕）以前不认识，不能让老媒体库里的系列拆分变样 */
+export const isCore = (t: MediaType | null) => t != null && t !== "image" && t !== "docx" && !isCompanion(t);
 
 /** 是否跳过：隐藏文件（含威联通的 .@__thumb）、IGNORED_NAMES 里的目录 */
 export function isIgnored(path: string): boolean {
@@ -196,20 +221,22 @@ export function parseVolume(name: string): { index: number; title: string } | nu
 }
 
 /**
- * 作品文件夹是不是系列：认识的文件全在第一层子文件夹里（根目录只允许图片、不认识的文件），
- * 至少两个子文件夹里有认识的文件，而且这些子文件夹名都能解析出卷号和书名。
+ * 作品文件夹是不是系列：音视频和文档全在第一层子文件夹里（根目录只允许图片、不认识的文件），
+ * 至少两个子文件夹里有音视频或文档，而且这些子文件夹名都能解析出卷号和书名。
+ * docx、txt 不参与判断（老媒体库里多了它们，系列不能拆散），除非整个文件夹没有别的：依次只看 docx、只看 txt。
+ * 判定是系列之后，只有 docx 的子文件夹带卷号的也算一卷。
  * @param files 相对作品文件夹的路径
  * @returns 按卷号（相同时按文件夹名自然排序）排好的卷；不是系列时返回 null
  */
 export function splitSeries(files: RuleFile[]): { folder: string; index: number; title: string }[] | null {
+  const known = files.filter((f) => !isIgnored(f.path)).map((f) => ({ path: f.path, type: mediaType(f.path) }));
+  const docx = known.filter((f) => f.type === "docx");
+  const judged = [known.filter((f) => isCore(f.type)), docx, known.filter((f) => f.type === "text")].find((l) => l.length > 0) ?? [];
   const folders = new Set<string>();
-  for (const f of files) {
-    if (isIgnored(f.path)) continue;
-    const t = mediaType(f.path);
-    if (t == null || t === "image") continue;
-    const slash = f.path.indexOf("/");
+  for (const { path } of judged) {
+    const slash = path.indexOf("/");
     if (slash < 0) return null;
-    folders.add(f.path.slice(0, slash));
+    folders.add(path.slice(0, slash));
   }
   if (folders.size < 2) return null;
   const volumes: { folder: string; index: number; title: string }[] = [];
@@ -218,12 +245,37 @@ export function splitSeries(files: RuleFile[]): { folder: string; index: number;
     if (!v) return null;
     volumes.push({ folder, ...v });
   }
+  for (const { path } of docx) {
+    const folder = path.slice(0, Math.max(0, path.indexOf("/")));
+    const v = folders.has(folder) ? null : parseVolume(folder);
+    if (!v) continue;
+    folders.add(folder);
+    volumes.push({ folder, ...v });
+  }
   return volumes.sort((a, b) => a.index - b.index || naturalCompare(a.folder, b.folder));
 }
 
 // ───────────── 生成导入计划 ─────────────
 
-const groupKey = (path: string) => deletingExtension(path).toLowerCase();
+export const groupKey = (path: string) => deletingExtension(path).toLowerCase();
+
+/**
+ * txt / 字幕对应哪个音视频：返回它的合并键，配不上返回 null。
+ * 字幕先按整个文件名找，再去掉语言后缀找（01.zh-Hans.srt → 01）
+ * @param playable 音视频的合并键
+ */
+export function companionKey(path: string, playable: { has(key: string): boolean }): string | null {
+  const key = groupKey(path);
+  if (playable.has(key)) return key;
+  if (mediaType(path) !== "subtitle") return null;
+  const dot = key.lastIndexOf(".");
+  if (dot <= key.lastIndexOf("/") + 1 || !SUBTITLE_LANGUAGES.has(key.slice(dot + 1).replaceAll("_", "-"))) return null;
+  const base = key.slice(0, dot);
+  return playable.has(base) ? base : null;
+}
+
+/** 一集里文档的先后：后加的格式排在后面，老作品的主资源和顺序不变 */
+const docRank = (t: MediaType) => (t === "docx" ? 1 : t === "text" ? 2 : t === "subtitle" ? 3 : 0);
 
 /**
  * @param name 文件夹名，或单个文件的文件名
@@ -249,17 +301,26 @@ export function plan(name: string, files: RuleFile[], isFolder: boolean): Import
   }
 
   // 按去掉扩展名的路径分组
+  const playableKeys = new Set(usable.filter((f) => isPlayable(mediaType(f.path)!)).map((f) => groupKey(f.path)));
   const groups = new Map<string, RuleFile[]>();
   for (const f of usable) {
-    if (mediaType(f.path) === "image") continue;
-    const key = groupKey(f.path);
+    const type = mediaType(f.path)!;
+    if (type === "image") continue;
+    // txt、字幕跟着同名的音视频；配不上的忽略，除非整部作品没有音视频（txt 就是正文）
+    const alone = type === "text" && playableKeys.size === 0;
+    const key = isCompanion(type) && !alone ? companionKey(f.path, playableKeys) : groupKey(f.path);
+    if (key == null) continue;
     groups.set(key, [...(groups.get(key) ?? []), f]);
   }
   const keys = [...groups.keys()].sort(naturalCompare);
   if (keys.length === 0) return null;
 
   // 不同子目录下文件名相同（CD1/01、CD2/01）时，标题带上目录
-  const stems = keys.map((k) => deletingExtension([...groups.get(k)!].sort((a, b) => byCodeUnit(a.path, b.path))[0]!.path));
+  const stems = keys.map((k) => {
+    // 集名不取自附带的 txt、字幕（01.en.srt 排在 01.mp4 前面）
+    const group = [...groups.get(k)!].sort((a, b) => byCodeUnit(a.path, b.path));
+    return deletingExtension((group.find((f) => !isCompanion(mediaType(f.path))) ?? group[0]!).path);
+  });
   const shortTitles = stems.map((s) => s.slice(s.lastIndexOf("/") + 1));
   const counts = new Map<string, number>();
   for (const t of shortTitles) counts.set(t, (counts.get(t) ?? 0) + 1);
@@ -281,7 +342,9 @@ export function plan(name: string, files: RuleFile[], isFolder: boolean): Import
     const playable = group
       .filter((f) => isPlayable(mediaType(f.path)!))
       .sort((a, b) => rank(a) - rank(b) || byCodeUnit(a.path, b.path));
-    const docs = group.filter((f) => !isPlayable(mediaType(f.path)!)).sort((a, b) => byCodeUnit(a.path, b.path));
+    const docs = group
+      .filter((f) => !isPlayable(mediaType(f.path)!))
+      .sort((a, b) => docRank(mediaType(a.path)!) - docRank(mediaType(b.path)!) || byCodeUnit(a.path, b.path));
     const assets = [
       ...playable.map((f, j) => asset(f, j === 0 ? "primary" : "variant", TIMELINE_GROUP)),
       // 只有文档的集：第一个文档是主资源
@@ -294,7 +357,8 @@ export function plan(name: string, files: RuleFile[], isFolder: boolean): Import
   const all = episodes.flatMap((e) => e.assets);
   const hasVideo = all.some((a) => a.mediaType === "video");
   const hasAudio = all.some((a) => a.mediaType === "audio");
-  const hasDocs = all.some((a) => !isPlayable(a.mediaType));
+  // 字幕、txt 不算讲义：剧集配了字幕还是剧集
+  const hasDocs = all.some((a) => !isPlayable(a.mediaType) && !isCompanion(a.mediaType));
   const kind = hasVideo ? (hasDocs ? "course" : "series") : hasAudio ? "audiobook" : "ebook";
 
   const title = isFolder ? name : deletingExtension(name);

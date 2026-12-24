@@ -22,7 +22,7 @@ import { clientIp, isLanClient, rateKey } from "../lib/client-ip";
 import { jsonBody } from "../lib/body";
 import { servablePath } from "../lib/safe-path";
 import { managedRelative, storedToAbsolute } from "../lib/managed-path";
-import { detectType, probeMedia } from "../media/probe";
+import { detectType, probeMedia, type MediaType } from "../media/probe";
 import { isIgnored } from "../library/rules";
 import { directoryReadError } from "../library/scanner";
 import { workDetail, workSummary, episodeCounts } from "../serialize";
@@ -33,6 +33,8 @@ const LOGIN_WINDOW_MS = 15 * 60_000;
 const MAX_PASSWORD_LENGTH = 256;
 const WORK_KINDS = ["audiobook", "series", "course", "ebook", "mixed"] as const;
 const ASSET_ROLES = ["primary", "variant", "attachment"] as const;
+/** 能单独成集（当主资源）的文档；字幕只能是附件 */
+const DOCUMENT_TYPES = new Set<MediaType>(["epub", "pdf", "markdown", "docx", "text"]);
 
 type WorkInput = Partial<{
   title: string;
@@ -487,7 +489,7 @@ export function adminRoutes(ctx: AppContext) {
   /**
    * 上传资源：请求体为文件原始字节（流式写盘，支持大文件）。
    * query: fileName（必填）、role、timelineGroup、title
-   * 未指定 role 时自动推断：本集第一个音视频/EPUB/PDF 为 primary；之后的音视频为同组 variant；其余为 attachment。
+   * 未指定 role 时自动推断：本集第一个音视频 / 文档为 primary；之后的音视频为同组 variant；其余（含字幕）为 attachment。
    */
   app.put("/episodes/:id/assets", async (c) => {
     const e = liveEpisode(c.req.param("id"));
@@ -504,7 +506,7 @@ export function adminRoutes(ctx: AppContext) {
     const playable = mediaType === "audio" || mediaType === "video";
     const role =
       (roleQ as (typeof ASSET_ROLES)[number] | undefined) ??
-      (!hasPrimary && (playable || mediaType === "epub" || mediaType === "pdf" || mediaType === "markdown") ? "primary" : hasPrimary && playable ? "variant" : "attachment");
+      (!hasPrimary && (playable || DOCUMENT_TYPES.has(mediaType)) ? "primary" : hasPrimary && playable ? "variant" : "attachment");
     if (role === "primary" && hasPrimary) return apiError(c, 409, "conflict", "本集已有 primary 资源，请先修改原资源的 role");
     if (!c.req.raw.body) return apiError(c, 400, "invalid_request", "请求体为空");
     const timelineGroup = c.req.query("timelineGroup") || (playable && role !== "attachment" ? "main" : null);

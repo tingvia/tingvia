@@ -15,7 +15,7 @@ If you can, please include: the affected version, how it's deployed (Docker / bi
 
 | Version | Security fixes |
 |---|---|
-| Latest 0.10.x | ✅ |
+| Latest 0.11.x | ✅ |
 | Earlier versions | ❌ |
 
 ## Deployment recommendations

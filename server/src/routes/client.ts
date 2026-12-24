@@ -9,6 +9,7 @@ import { describeBrowser, isHttps, isSameOrigin } from "../lib/browser";
 import { inviteCode, newId, normalizeCode, randomToken, sha256 } from "../lib/crypto";
 import { apiError, rateLimited } from "../lib/errors";
 import { langOf, t } from "../i18n";
+import { withCharset } from "../lib/charset";
 import { fileResponse } from "../lib/range";
 import { jsonBody } from "../lib/body";
 import { RateLimiter } from "../lib/rate-limit";
@@ -325,7 +326,7 @@ export function clientRoutes(ctx: AppContext) {
         .get();
       const path = a && (await servablePath(ctx, storedToAbsolute(ctx.config.mediaDir, a.filePath)));
       if (!a || !path) return apiError(c, 404, "not_found", "资源不存在");
-      return fileResponse(c.req.raw, path, { mime: a.mimeType, downloadName: download ? a.fileName : undefined });
+      return fileResponse(c.req.raw, path, { mime: await withCharset(a.mimeType, path), downloadName: download ? a.fileName : undefined });
     };
 
   app.on(["GET", "HEAD"], "/assets/:id/stream", mediaAuth, serveAsset(false));

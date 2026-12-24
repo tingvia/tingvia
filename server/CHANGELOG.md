@@ -5,6 +5,19 @@
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, a minor version bump (0.x) may include changes that need your attention; they are called out here.
 The client protocol has its own version (`protocolVersion`, see "Compatibility and versioning" in `spec/openapi.yaml`), independent of the server version.
 
+## 0.11.0 (beta update)
+
+Protocol is now 1.3: `mediaType` gained `docx`, `text` and `subtitle` (see "Compatibility and versioning"). Older apps list these files as generic attachments.
+
+**Changes**
+- Word documents (`.docx`) are recognized like PDF and EPUB: an attachment when the name matches an audio or video file, otherwise an episode of their own.
+- Text files (`.txt`) are attachments when the name matches. In titles without any audio or video each one is an episode; next to audio or video, unrelated ones (`readme.txt`) are ignored, including loose ones next to title folders.
+- Subtitles (`.srt`, `.vtt`, `.lrc`) are attached to the audio or video with the same name, with or without a language code (`01.zh.srt`, `01.en.vtt`). Unmatched ones are ignored.
+- Word, text and subtitle files uploaded in the admin console with an earlier version get the right type the first time this version starts; their roles (such as attachment) stay the same.
+- Rescanning an existing library keeps all title, episode and file IDs, so progress is not affected. Series detection does not change because of these files.
+- Web player: text files open in the page (UTF-8, UTF-16 and GBK / GB18030). Word documents can be downloaded.
+- Text files and subtitles are sent with a `charset` only when the encoding is certain.
+
 ## 0.10.8 (beta update)
 
 Protocol is still 1.2.

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Tingvia Client Protocol
-  version: "1.2"
+  version: "1.3"
   description: |
     The protocol between Tingvia clients and content servers. Any server that implements this protocol can be added to the Tingvia app.
 
@@ -76,6 +76,9 @@ info:
       A client that sees a `protocolVersion` major version it does not support should prompt the user to update instead of continuing to make requests.
     - 1.1: added `/home` (featured titles and announcements on the app's Home), capability `home`.
     - 1.2: `/auth/join` gained the optional parameter `cookie` (for the server's built-in web client), see "Authentication"; added `/auth/web-login` (web QR sign-in), see "Web QR sign-in".
+    - 1.3: `mediaType` gained `docx` (Word documents), `text` (plain text, `.txt`) and `subtitle` (`.srt`, `.vtt`, `.lrc`). Older clients show them as `other`.
+      A `subtitle` asset always has the role `attachment` and belongs to the audio / video of the same episode; the file name may end in a language code (`01.zh-Hans.srt`).
+      Text files may use any encoding: the response's `Content-Type` carries a `charset` only when the server is sure, otherwise clients should detect it.
     - A third-party server can be added to the Tingvia app as long as it implements the endpoints in this document; `version` is each implementation's own version number, and clients should not infer capabilities from it.
 servers:
   - url: "{baseUrl}/api/v1"
@@ -461,7 +464,7 @@ components:
         serverId: { type: string }
         name: { type: string }
         version: { type: string, description: Version of the server implementation }
-        protocolVersion: { type: string, example: "1.2" }
+        protocolVersion: { type: string, example: "1.3" }
         accessMode: { $ref: "#/components/schemas/AccessMode" }
         capabilities:
           type: array
@@ -544,7 +547,7 @@ components:
       properties:
         id: { type: string }
         role: { type: string, enum: [primary, variant, attachment] }
-        mediaType: { type: string, enum: [audio, video, pdf, epub, markdown, image, other], description: Clients must treat unknown values as other (new types may be added later) }
+        mediaType: { type: string, enum: [audio, video, pdf, epub, markdown, docx, text, subtitle, image, other], description: Clients must treat unknown values as other (new types may be added later) }
         mimeType: { type: string }
         title: { type: [string, "null"] }
         fileName: { type: string }

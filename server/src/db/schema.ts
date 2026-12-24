@@ -72,7 +72,7 @@ export const assets = sqliteTable(
       .references(() => episodes.id),
     role: text("role", { enum: ["primary", "variant", "attachment"] }).notNull(),
     mediaType: text("media_type", {
-      enum: ["audio", "video", "pdf", "epub", "markdown", "image", "other"],
+      enum: ["audio", "video", "pdf", "epub", "markdown", "docx", "text", "subtitle", "image", "other"],
     }).notNull(),
     mimeType: text("mime_type").notNull(),
     title: text("title"),

@@ -3,7 +3,7 @@ import type { MediaType, WorkKind } from "./types";
 
 // 这几张表存的是词条键，显示时再 t()，切换语言后跟着变
 export const KIND_LABEL: Record<WorkKind, Key> = { audiobook: "有声书", series: "剧集", course: "课程", ebook: "电子书", mixed: "混合" };
-export const MEDIA_LABEL: Record<MediaType, Key> = { video: "视频", audio: "音频", pdf: "PDF", epub: "EPUB", markdown: "Markdown", image: "图片", other: "文件" };
+export const MEDIA_LABEL: Record<MediaType, Key> = { video: "视频", audio: "音频", pdf: "PDF", epub: "EPUB", markdown: "Markdown", docx: "Word", text: "TXT", subtitle: "字幕", image: "图片", other: "文件" };
 
 /** 时长：1:02:03 / 4:05 */
 export const fmtDur = (s: number | null | undefined) => {

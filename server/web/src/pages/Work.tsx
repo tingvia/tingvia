@@ -159,7 +159,8 @@ function PlayAction({ work }: { work: WorkDetail }) {
 
 function EpisodeRow({ work, episode, showKind }: { work: WorkDetail; episode: Episode; showKind: boolean }) {
   const media = mediaAssets(episode);
-  const docs = episode.assets.filter((a) => a.role === "attachment" || !PLAYABLE.has(a.mediaType));
+  // 字幕是播放时用的，不当讲义列出来
+  const docs = episode.assets.filter((a) => a.mediaType !== "subtitle" && (a.role === "attachment" || !PLAYABLE.has(a.mediaType)));
   const active = usePlayer((s) => s.episode?.id === episode.id && s.work?.id === work.id);
   const playing = usePlayer((s) => s.playing);
   const progress = useProgress(work.id);
@@ -169,6 +170,8 @@ function EpisodeRow({ work, episode, showKind }: { work: WorkDetail; episode: Ep
   const unsupported = media.length > 0 && !media.some(canPlay);
   // 没有音视频的集（电子书章节）：点标题打开第一份能读的文档
   const readable = media.length === 0 ? docs.find(isReadable) : undefined;
+  // 整集只有 Word 文档：网页里看不了，提示去 App 或下载
+  const word = media.length === 0 && !readable ? docs.find((a) => a.mediaType === "docx") : undefined;
   const play = () => toggleEpisode(work, episode.id);
   return (
     <li className={cx("flex flex-col gap-2 px-4 py-3.5 transition-colors duration-300 sm:px-5", active ? "bg-amber-wash" : "hover:bg-sunken/50")}>
@@ -195,6 +198,8 @@ function EpisodeRow({ work, episode, showKind }: { work: WorkDetail; episode: Ep
             <span className="truncate text-[15px] text-ink">{episode.title}</span>
             {unsupported ? (
               <span className="text-[13px] text-muted">{t("浏览器放不了这个格式，请在 App 中播放")}</span>
+            ) : word ? (
+              <span className="text-[13px] text-muted">{t("网页里打不开 Word 文档，请在 App 中阅读，或下载后打开")}</span>
             ) : (
               episode.description && <span className="line-clamp-1 text-[13px] text-muted">{episode.description}</span>
             )}
@@ -238,7 +243,7 @@ function Equalizer() {
   );
 }
 
-/** 讲义等附件：PDF、Markdown、图片在阅读页打开（桌面版的窗口里也能看，不用另开标签页），其他的下载 */
+/** 讲义等附件：PDF、Markdown、TXT、图片在阅读页打开（桌面版的窗口里也能看，不用另开标签页），其他的下载 */
 function AttachmentLink({ workId, asset }: { workId: string; asset: Asset }) {
   const className = "flex h-8 max-w-full items-center gap-1.5 rounded-lg border border-line px-2.5 text-[13px] text-ink-2 transition hover:border-gilt/50 hover:bg-amber-wash";
   const body = (

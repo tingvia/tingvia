@@ -1,4 +1,4 @@
-// 阅读页：作品里的 PDF、Markdown（讲义、电子书章节）、图片
+// 阅读页：作品里的 PDF、Markdown、TXT（讲义、电子书章节）、图片
 import { Link } from "wouter";
 import { IconBack } from "../../../admin/src/ui/icons";
 import { Empty } from "../../../admin/src/ui/kit";

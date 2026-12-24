@@ -11,8 +11,8 @@
 
 [![CI](https://github.com/tingvia/tingvia/actions/workflows/ci.yml/badge.svg)](https://github.com/tingvia/tingvia/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-f0a640)](LICENSE)
-[![Protocol: 1.2](https://img.shields.io/badge/protocol-1.2-0b0c0f)](spec/openapi.yaml)
-![Status: beta](https://img.shields.io/badge/status-0.10%20beta-9a5a08)
+[![Protocol: 1.3](https://img.shields.io/badge/protocol-1.3-0b0c0f)](spec/openapi.yaml)
+![Status: beta](https://img.shields.io/badge/status-0.11%20beta-9a5a08)
 
 [快速开始](#快速开始) · [功能](#功能) · [部署](#部署到-nas) · [常见问题](#常见问题)
 
@@ -39,9 +39,9 @@ Tingvia 服务端读取这些文件夹，**不复制、不改动任何文件**�
 - **只读扫描已有目录**。每个文件夹是一部作品，文件按自然顺序排成集（`第2章` 排在 `第10章` 前面）。媒体目录可以只读挂载，Tingvia 不会往里写任何东西。
 - **改名、移动不丢进度**。文件和文件夹改名、挪到别的目录、拿走 30 天内再放回来，App 里的进度、书架、下载照常接上。
 - **系列自动识别**。`作者/系列/1. 第一卷/`、`2. 第二卷/` 自动归成一个系列，按卷排序，听完一卷接着下一卷。
-- **一集多种形式**。同名的 `第1课.mp4` 和 `第1课.m4a` 合并成同一集、共用进度：在家看视频，出门切成纯音频接着听。同名的 PDF / EPUB 作为讲义附件。
+- **一集多种形式**。同名的 `第1课.mp4` 和 `第1课.m4a` 合并成同一集、共用进度：在家看视频，出门切成纯音频接着听。同名的 PDF / EPUB / Word 作为讲义附件，同名的字幕（`第1课.zh.srt`）跟着音视频走。
 - **防误删**。硬盘没挂上、目录读不了时不做任何改动；一次要删掉大量作品时，先等你在后台确认。
-- 支持 `mp3` `m4a` `m4b` `aac` `flac` `wav` `aiff` `caf`，视频 `mp4` `m4v` `mov`，文档 `pdf` `epub`。m4b 内嵌章节、内嵌封面都能读出来。
+- 支持 `mp3` `m4a` `m4b` `aac` `flac` `wav` `aiff` `caf`，视频 `mp4` `m4v` `mov`，文档 `pdf` `epub` `docx` `txt`，字幕 `srt` `vtt` `lrc`（Word、TXT 和字幕需要 1.1 或更高版本的 App）。m4b 内嵌章节、内嵌封面都能读出来。
 
 ### 听：在哪儿都能接着放
 

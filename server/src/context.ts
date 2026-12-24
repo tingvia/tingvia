@@ -8,6 +8,7 @@ import { newId, randomToken } from "./lib/crypto";
 import { LibraryManager } from "./library";
 import { adminSessions } from "./db/schema";
 import { relativizeManagedPaths } from "./lib/managed-path";
+import { backfillMediaTypes } from "./media/backfill";
 
 /** 文档和 docker-compose 示例里的占位密码（去掉首尾空白后小写比较）。NAS 安装向导和套件脚本拒绝同一份名单（test/wizard.test.ts 对照） */
 export const PLACEHOLDER_PASSWORDS = new Set(["换成你的密码", "换成你自己的密码", "change-me", "changeme", "password", "your-password"]);
@@ -22,7 +23,7 @@ export type AppContext = {
   libraries: LibraryManager;
 };
 
-export const PROTOCOL_VERSION = "1.2";
+export const PROTOCOL_VERSION = "1.3";
 /** 服务端实现版本，和 package.json 一致（单文件二进制里也能读到：编译时内联） */
 export const SERVER_VERSION: string = pkg.version;
 
@@ -32,6 +33,8 @@ export async function createContext(config: Config, log: (msg: string) => void =
   // 老版本给上传的资源、封面存了绝对路径：改成相对数据目录 media 的，数据目录挪了位置也能找到
   const relativized = relativizeManagedPaths(db);
   if (relativized > 0) log(`[tingvia] Changed ${relativized} uploaded file path(s) to be relative to the data directory`);
+  const retyped = backfillMediaTypes(db);
+  if (retyped > 0) log(`[tingvia] Updated the type of ${retyped} uploaded Word, text or subtitle file(s)`);
 
   let serverId = getSetting(db, "serverId");
   if (!serverId) {

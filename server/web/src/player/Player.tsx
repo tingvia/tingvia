@@ -64,7 +64,7 @@ export function Player() {
   useEffect(() => {
     wasExpanded.current = expanded;
   }, [expanded]);
-  // 讲义并排（宽屏）：这一集有 PDF / Markdown 时，视频默认左右并排，音频要手动打开；窄屏上按钮去阅读页
+  // 讲义并排（宽屏）：这一集有 PDF / Markdown / TXT 时，视频默认左右并排，音频要手动打开；窄屏上按钮去阅读页
   const doc = episode?.assets.find(isReadable);
   const wide = useMediaQuery("(min-width: 1024px)");
   const [docPref, setDocPref] = useState<boolean | null>(null);

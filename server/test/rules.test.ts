@@ -15,9 +15,13 @@ import {
   planFiles,
   splitSeries,
   TIMELINE_GROUP,
+  SUBTITLE_EXTENSIONS,
+  SUBTITLE_LANGUAGES,
+  TEXT_EXTENSIONS,
   VIDEO_EXTENSIONS,
   type MediaMetadata,
 } from "../src/library/rules";
+import { planUnits } from "../src/library/units";
 
 // 和客户端（ios/TingviaKit/Local/LocalImportRules.swift）共用的导入规则用例：spec/import-rules/{rules,cases}.json
 
@@ -51,11 +55,14 @@ test("常量和 rules.json 一致", () => {
   expect(AUDIO_EXTENSIONS).toEqual(new Set(rules.audioExtensions));
   expect(VIDEO_EXTENSIONS).toEqual(new Set(rules.videoExtensions));
   expect(DOCUMENT_EXTENSIONS).toEqual(new Set(rules.documentExtensions));
+  expect(TEXT_EXTENSIONS).toEqual(new Set(rules.textExtensions));
+  expect(SUBTITLE_EXTENSIONS).toEqual(new Set(rules.subtitleExtensions));
+  expect(SUBTITLE_LANGUAGES).toEqual(new Set(rules.subtitleLanguages));
   expect(IMAGE_EXTENSIONS).toEqual(rules.imageExtensions);
   expect(COVER_NAMES).toEqual(rules.coverNames);
   expect(TIMELINE_GROUP).toBe(rules.timelineGroup);
   expect(IGNORED_NAMES).toEqual(new Set(rules.ignoredNames));
-  for (const ext of ["ogg", "opus", "webp", "txt", "mkv"]) expect(mediaType(`x.${ext}`)).toBeNull();
+  for (const ext of ["ogg", "opus", "webp", "doc", "mkv"]) expect(mediaType(`x.${ext}`)).toBeNull();
 });
 
 describe("自然排序", () => {
@@ -74,6 +81,17 @@ describe("系列", () => {
   }
   for (const c of cases.series as { name: string; input: string[]; expect: (Volume & { folder: string })[] | null }[]) {
     test(c.name, () => expect(splitSeries(c.input.map((path) => ({ path, size: 100 })))).toEqual(c.expect));
+  }
+});
+
+describe("分作品", () => {
+  type GroupCase = { name: string; depth: number; input: string[]; expect: { path: string; files: string[] }[] };
+  for (const c of cases.groups as GroupCase[]) {
+    test(c.name, async () => {
+      const drafts = await planUnits(c.input.map((rel, i) => ({ rel, size: 100, mtimeMs: 0, devIno: `1:${i}` })), c.depth);
+      const actual = drafts.map((d) => ({ path: d.path, files: planFiles(d.plan).sort() }));
+      expect(actual.sort((a, b) => (a.path < b.path ? -1 : 1))).toEqual(c.expect);
+    });
   }
 });
 

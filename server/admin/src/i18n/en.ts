@@ -85,6 +85,9 @@ export const en = {
   "PDF": "PDF",
   "EPUB": "EPUB",
   "Markdown": "Markdown",
+  "Word": "Word",
+  "TXT": "TXT",
+  "字幕": "Subtitles",
   "图片": "Image",
   "文件|媒体类型": "File",
 
@@ -167,7 +170,7 @@ export const en = {
     one: "This episode and its {n} file will be deleted. This can't be undone.",
     other: "This episode and its {n} files will be deleted. This can't be undone.",
   },
-  "拖入文件，或点击选择 — 视频、音频、PDF、EPUB 都可以": "Drop files here or click to choose — video, audio, PDF and EPUB all work",
+  "拖入文件，或点击选择 — 视频、音频、PDF、EPUB、Word（.docx）、TXT 都可以": "Drop files here or click to choose — video, audio, PDF, EPUB, Word (.docx) and TXT all work",
   "同一进度组的音视频共用播放进度（比如视频和它的音频版）；PDF、EPUB 这类附件不参与播放。":
     "Audio and video in the same progress group share playback progress (for example a video and its audio version). Attachments like PDF and EPUB aren't played.",
   "{n} 章": { one: "{n} chapter", other: "{n} chapters" },
@@ -255,8 +258,8 @@ export const en = {
   "离线": "Offline",
   "等你确认": "Needs confirmation",
   "出错": "Error",
-  "把 NAS 上已有的文件夹直接变成作品：文件按自然排序成集，同名的视频和音频合并为一集，同名 PDF / EPUB 是附件，cover.jpg 是封面。只读，不会往媒体目录里写任何东西；文件改名、移动后进度不丢。":
-    "Turn folders already on your NAS into titles: files become episodes in natural order, video and audio with the same name become one episode, a PDF / EPUB with the same name is an attachment, and cover.jpg is the cover. Read-only — nothing is ever written to the media folder. Renaming or moving files keeps progress.",
+  "把 NAS 上已有的文件夹直接变成作品：文件按自然排序成集，同名的视频和音频合并为一集，同名的文档和字幕是附件，cover.jpg 是封面。只读，不会往媒体目录里写任何东西；文件改名、移动后进度不丢。":
+    "Turn folders already on your NAS into titles: files become episodes in natural order, video and audio with the same name become one episode, documents and subtitles with the same name are attachments, and cover.jpg is the cover. Read-only — nothing is ever written to the media folder. Renaming or moving files keeps progress.",
   "添加目录": "Add folder",
   "还没有媒体库。点「添加目录」选一个 NAS 上的文件夹。": "No libraries yet. Click “Add folder” to choose a folder on your NAS.",
   "隐藏的作品": "Hidden titles",
