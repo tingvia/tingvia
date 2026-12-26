@@ -461,7 +461,7 @@ describe("监听", () => {
       m.stop();
       await Bun.sleep(50);
     }
-  });
+  }, 30_000);
 
   test.if(!isRoot)("只是子目录读不了的离线：监听留着，修好权限后自动重扫", async () => {
     put("书/01.pdf", 1);

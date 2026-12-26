@@ -434,6 +434,158 @@
       "name": "单个字幕文件不是作品",
       "input": { "name": "01.srt", "isFolder": false, "files": ["01.srt"] },
       "expect": null
+    },
+    {
+      "name": "归属：多集课程里同名的讲义属于那一集，不同名的属于整部；有视频时 PDF 不当电子书",
+      "input": { "name": "课程", "isFolder": true, "files": ["01.mp4", "01.pdf", "01.srt", "02.mp4", "课程.pdf"] },
+      "expect": {
+        "title": "课程", "kind": "course", "coverPath": null,
+        "documents": { "book": null, "work": ["课程.pdf"], "containers": ["课程"] }
+      }
+    },
+    {
+      "name": "归属：多集有声书带一本 EPUB，EPUB 是电子书",
+      "input": { "name": "三体", "isFolder": true, "files": ["01.mp3", "02.mp3", "全文.epub", "人物表.pdf"] },
+      "expect": {
+        "title": "三体", "kind": "audiobook", "coverPath": null,
+        "documents": { "book": "全文.epub", "work": ["人物表.pdf", "全文.epub"], "containers": ["人物表", "全文"] }
+      }
+    },
+    {
+      "name": "归属：几本 EPUB 时取和作品同名的（不分大小写，不看目录）",
+      "input": { "name": "Dune", "isFolder": true, "files": ["01.mp3", "02.mp3", "a.epub", "text/DUNE.epub"] },
+      "expect": {
+        "title": "Dune", "kind": "audiobook", "coverPath": null,
+        "documents": { "book": "text/DUNE.epub", "work": ["a.epub", "text/DUNE.epub"], "containers": ["a", "text/dune"] }
+      }
+    },
+    {
+      "name": "归属：没有和作品同名的 EPUB 时取自然排序第一个",
+      "input": { "name": "书", "isFolder": true, "files": ["01.mp3", "02.mp3", "第10卷.epub", "第2卷.epub"] },
+      "expect": {
+        "title": "书", "kind": "audiobook", "coverPath": null,
+        "documents": { "book": "第2卷.epub", "work": ["第2卷.epub", "第10卷.epub"], "containers": ["第2卷", "第10卷"] }
+      }
+    },
+    {
+      "name": "归属：有视频也可以有 EPUB 电子书",
+      "input": { "name": "课程", "isFolder": true, "files": ["01.mp4", "02.mp4", "教材.epub"] },
+      "expect": {
+        "title": "课程", "kind": "course", "coverPath": null,
+        "documents": { "book": "教材.epub", "work": ["教材.epub"], "containers": ["教材"] }
+      }
+    },
+    {
+      "name": "归属：和某一集同名的 EPUB 属于那一集，不当电子书",
+      "input": { "name": "精读", "isFolder": true, "files": ["01.mp3", "01.epub", "02.mp3", "02.epub"] },
+      "expect": {
+        "title": "精读", "kind": "audiobook", "coverPath": null,
+        "documents": { "book": null, "work": [], "containers": [] }
+      }
+    },
+    {
+      "name": "归属：没有 EPUB 时，和作品同名的 PDF / docx / Markdown 是电子书，PDF 在前",
+      "input": { "name": "书", "isFolder": true, "files": ["01.mp3", "02.mp3", "书.docx", "书.md", "书.pdf", "附录.pdf"] },
+      "expect": {
+        "title": "书", "kind": "audiobook", "coverPath": null,
+        "documents": { "book": "书.pdf", "work": ["书.md", "书.pdf", "书.docx", "附录.pdf"], "containers": ["书", "附录"] }
+      }
+    },
+    {
+      "name": "归属：和作品不同名的 PDF 只是附件",
+      "input": { "name": "书", "isFolder": true, "files": ["01.mp3", "02.mp3", "人物表.pdf"] },
+      "expect": {
+        "title": "书", "kind": "audiobook", "coverPath": null,
+        "documents": { "book": null, "work": ["人物表.pdf"], "containers": ["人物表"] }
+      }
+    },
+    {
+      "name": "归属：只有一集的作品，同名的文档属于整部；字幕、txt 不当电子书",
+      "input": { "name": "书", "isFolder": true, "files": ["全书.mp3", "全书.epub", "全书.lrc", "全书.txt"] },
+      "expect": {
+        "title": "书", "kind": "audiobook", "coverPath": null,
+        "documents": { "book": "全书.epub", "work": ["全书.epub", "全书.txt"], "containers": [] }
+      }
+    },
+    {
+      "name": "归属：只有一集，同名 PDF 和作品不同名时不是电子书；别的文档另成容器",
+      "input": { "name": "书", "isFolder": true, "files": ["全书.m4b", "全书.pdf", "附录.pdf"] },
+      "expect": {
+        "title": "书", "kind": "audiobook", "coverPath": null,
+        "documents": { "book": null, "work": ["全书.pdf", "附录.pdf"], "containers": ["附录"] }
+      }
+    },
+    {
+      "name": "归属：只有一集的视频，同名讲义属于整部，不当电子书",
+      "input": { "name": "讲座", "isFolder": true, "files": ["讲座.mp4", "讲座.pdf"] },
+      "expect": {
+        "title": "讲座", "kind": "course", "coverPath": null,
+        "documents": { "book": null, "work": ["讲座.pdf"], "containers": [] }
+      }
+    },
+    {
+      "name": "归属：单个 EPUB 是电子书",
+      "input": { "name": "三体.epub", "isFolder": false, "files": ["三体.epub"] },
+      "expect": {
+        "title": "三体", "kind": "ebook", "coverPath": null,
+        "documents": { "book": "三体.epub", "work": ["三体.epub"], "containers": ["三体"] }
+      }
+    },
+    {
+      "name": "归属：单个 txt 也是电子书",
+      "input": { "name": "三体.txt", "isFolder": false, "files": ["三体.txt"] },
+      "expect": {
+        "title": "三体", "kind": "ebook", "coverPath": null,
+        "documents": { "book": "三体.txt", "work": ["三体.txt"], "containers": ["三体"] }
+      }
+    },
+    {
+      "name": "归属：同一本书的几种格式，EPUB 是电子书",
+      "input": { "name": "书", "isFolder": true, "files": ["a.pdf", "a.epub", "a.txt"] },
+      "expect": {
+        "title": "书", "kind": "ebook", "coverPath": null,
+        "documents": { "book": "a.epub", "work": ["a.epub", "a.pdf", "a.txt"], "containers": ["a"] }
+      }
+    },
+    {
+      "name": "归属：同一份文档的几种格式里没有 EPUB，主资源是电子书",
+      "input": { "name": "书", "isFolder": true, "files": ["a.pdf", "a.docx"] },
+      "expect": {
+        "title": "书", "kind": "ebook", "coverPath": null,
+        "documents": { "book": "a.pdf", "work": ["a.pdf", "a.docx"], "containers": ["a"] }
+      }
+    },
+    {
+      "name": "归属：一本 EPUB 带着别的资料，全部属于整部",
+      "input": { "name": "书", "isFolder": true, "files": ["三体.epub", "人物表.pdf", "说明.txt"] },
+      "expect": {
+        "title": "书", "kind": "ebook", "coverPath": null,
+        "documents": { "book": "三体.epub", "work": ["人物表.pdf", "三体.epub", "说明.txt"], "containers": ["人物表", "三体", "说明"] }
+      }
+    },
+    {
+      "name": "归属：一堆讲义照旧每份一集，没有电子书",
+      "input": { "name": "讲义", "isFolder": true, "files": ["01.pdf", "02.pdf"] },
+      "expect": {
+        "title": "讲义", "kind": "ebook", "coverPath": null,
+        "documents": { "book": null, "work": [], "containers": [] }
+      }
+    },
+    {
+      "name": "归属：多本 EPUB 照旧每本一集，没有电子书",
+      "input": { "name": "合集", "isFolder": true, "files": ["1.epub", "2.epub", "说明.pdf"] },
+      "expect": {
+        "title": "合集", "kind": "ebook", "coverPath": null,
+        "documents": { "book": null, "work": [], "containers": [] }
+      }
+    },
+    {
+      "name": "归属：单个音频没有文档",
+      "input": { "name": "三体.m4b", "isFolder": false, "files": ["三体.m4b"] },
+      "expect": {
+        "title": "三体", "kind": "audiobook", "coverPath": null,
+        "documents": { "book": null, "work": [], "containers": [] }
+      }
     }
   ],
   "volume": [

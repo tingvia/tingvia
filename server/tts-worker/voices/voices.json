@@ -1,0 +1,254 @@
+[
+ {
+  "id": "river",
+  "language": "zh",
+  "gender": "male",
+  "name": {
+   "zh": "怀川",
+   "en": "River"
+  },
+  "note": {
+   "zh": "温润男声，平稳耐听",
+   "en": "Warm, steady male"
+  },
+  "text": "清晨的江面上起了一层薄雾，远处的渡船慢慢靠岸。"
+ },
+ {
+  "id": "reed",
+  "language": "zh",
+  "gender": "male",
+  "name": {
+   "zh": "青禾",
+   "en": "Reed"
+  },
+  "note": {
+   "zh": "清亮男声，自然舒展",
+   "en": "Bright, relaxed young male"
+  },
+  "text": "这本书讲的是一座城市的变迁。作者用了十年时间走访街巷，"
+ },
+ {
+  "id": "cedar",
+  "language": "zh",
+  "gender": "male",
+  "name": {
+   "zh": "松年",
+   "en": "Cedar"
+  },
+  "note": {
+   "zh": "沉稳男声，清楚从容",
+   "en": "Steady, articulate older male"
+  },
+  "text": "清晨的江面上起了一层薄雾，远处的渡船慢慢靠岸。"
+ },
+ {
+  "id": "ming",
+  "language": "zh",
+  "gender": "male",
+  "name": {
+   "zh": "明远",
+   "en": "Ming"
+  },
+  "note": {
+   "zh": "明朗男声，干净通透",
+   "en": "Bright, clean male"
+  },
+  "text": "这本书讲的是一座城市的变迁。作者用了十年时间走访街巷，"
+ },
+ {
+  "id": "zhou",
+  "language": "zh",
+  "gender": "male",
+  "name": {
+   "zh": "致远",
+   "en": "Zhiyuan"
+  },
+  "note": {
+   "zh": "知性男声，条理清晰",
+   "en": "Clear, articulate male"
+  },
+  "text": "这本书讲的是一座城市的变迁。作者用了十年时间走访街巷，"
+ },
+ {
+  "id": "shu",
+  "language": "zh",
+  "gender": "male",
+  "name": {
+   "zh": "书白",
+   "en": "Shubai"
+  },
+  "note": {
+   "zh": "清爽男声，书卷气",
+   "en": "Fresh, bookish young male"
+  },
+  "text": "清晨的江面上起了一层薄雾，远处的渡船慢慢靠岸。"
+ },
+ {
+  "id": "clara",
+  "language": "zh",
+  "gender": "female",
+  "name": {
+   "zh": "知微",
+   "en": "Clara"
+  },
+  "note": {
+   "zh": "清晰女声，明快从容",
+   "en": "Clear, composed female"
+  },
+  "text": "清晨的江面上起了一层薄雾，远处的渡船慢慢靠岸。"
+ },
+ {
+  "id": "summer",
+  "language": "zh",
+  "gender": "female",
+  "name": {
+   "zh": "初夏",
+   "en": "Summer"
+  },
+  "note": {
+   "zh": "清甜女声，轻盈自然",
+   "en": "Fresh, gently sweet young female"
+  },
+  "text": "这本书讲的是一座城市的变迁。作者用了十年时间走访街巷，"
+ },
+ {
+  "id": "hazel",
+  "language": "zh",
+  "gender": "female",
+  "name": {
+   "zh": "晚晴",
+   "en": "Hazel"
+  },
+  "note": {
+   "zh": "柔和女声，亲切舒缓",
+   "en": "Gentle, reassuring mature female"
+  },
+  "text": "清晨的江面上起了一层薄雾，远处的渡船慢慢靠岸。"
+ },
+ {
+  "id": "lan",
+  "language": "zh",
+  "gender": "female",
+  "name": {
+   "zh": "兰心",
+   "en": "Lan"
+  },
+  "note": {
+   "zh": "温柔女声，柔和细腻",
+   "en": "Gentle, soft female"
+  },
+  "text": "这本书讲的是一座城市的变迁。作者用了十年时间走访街巷，"
+ },
+ {
+  "id": "ning",
+  "language": "zh",
+  "gender": "female",
+  "name": {
+   "zh": "清宁",
+   "en": "Qingning"
+  },
+  "note": {
+   "zh": "清冷女声，冷静克制",
+   "en": "Cool, composed female"
+  },
+  "text": "清晨的江面上起了一层薄雾，远处的渡船慢慢靠岸。"
+ },
+ {
+  "id": "yun",
+  "language": "zh",
+  "gender": "female",
+  "name": {
+   "zh": "小芸",
+   "en": "Yun"
+  },
+  "note": {
+   "zh": "明亮女声，轻快活泼",
+   "en": "Bright, lively female"
+  },
+  "text": "这本书讲的是一座城市的变迁。作者用了十年时间走访街巷，"
+ },
+ {
+  "id": "su",
+  "language": "zh",
+  "gender": "female",
+  "name": {
+   "zh": "素言",
+   "en": "Suyan"
+  },
+  "note": {
+   "zh": "女中音，沉静大方",
+   "en": "Calm alto female"
+  },
+  "text": "清晨的江面上起了一层薄雾，远处的渡船慢慢靠岸。"
+ },
+ {
+  "id": "wen",
+  "language": "zh",
+  "gender": "female",
+  "name": {
+   "zh": "文君",
+   "en": "Wenjun"
+  },
+  "note": {
+   "zh": "亲切女声，自然朴实",
+   "en": "Warm, friendly female"
+  },
+  "text": "这本书讲的是一座城市的变迁。作者用了十年时间走访街巷，"
+ },
+ {
+  "id": "arthur",
+  "language": "en",
+  "gender": "male",
+  "name": {
+   "zh": "亚瑟",
+   "en": "Arthur"
+  },
+  "note": {
+   "zh": "英式男声，温厚平稳",
+   "en": "Warm, steady British male"
+  },
+  "text": "The village woke slowly that morning. Mist hung over the river, and the first boats drifted toward the shore."
+ },
+ {
+  "id": "claire",
+  "language": "en",
+  "gender": "female",
+  "name": {
+   "zh": "克莱尔",
+   "en": "Claire"
+  },
+  "note": {
+   "zh": "美式女声，清晰自然",
+   "en": "Clear, natural American female"
+  },
+  "text": "The village woke slowly that morning. Mist hung over the river, and the first boats drifted toward the shore."
+ },
+ {
+  "id": "james",
+  "language": "en",
+  "gender": "male",
+  "name": {
+   "zh": "詹姆斯",
+   "en": "James"
+  },
+  "note": {
+   "zh": "美式男声，亲切清晰",
+   "en": "Friendly American male"
+  },
+  "text": "The village woke slowly that morning. Mist hung over the river, and the first boats drifted toward the shore."
+ },
+ {
+  "id": "emma",
+  "language": "en",
+  "gender": "female",
+  "name": {
+   "zh": "艾玛",
+   "en": "Emma"
+  },
+  "note": {
+   "zh": "英式女声，明亮沉着",
+   "en": "Bright British female"
+  },
+  "text": "The village woke slowly that morning. Mist hung over the river, and the first boats drifted toward the shore."
+ }
+]

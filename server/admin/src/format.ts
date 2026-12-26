@@ -4,7 +4,7 @@ import type { AssetRole, MediaType, WorkKind } from "./types";
 
 // 这几张表存的是词条键，显示时再 t()，切换语言后跟着变
 export const KIND_LABEL: Record<WorkKind, Key> = { audiobook: "有声书", series: "剧集", course: "课程", ebook: "电子书", mixed: "混合" };
-export const ROLE_LABEL: Record<AssetRole, Key> = { primary: "主资源", variant: "同内容变体", attachment: "附件" };
+export const ROLE_LABEL: Record<AssetRole, Key> = { primary: "主要文件", variant: "同内容变体", attachment: "附件" };
 export const MEDIA_LABEL: Record<MediaType, Key> = { video: "视频", audio: "音频", pdf: "PDF", epub: "EPUB", markdown: "Markdown", docx: "Word", text: "TXT", subtitle: "字幕", image: "图片", other: "文件|媒体类型" };
 
 export const fmtSize = (n: number) => {
@@ -23,8 +23,12 @@ export const fmtDur = (s: number | null | undefined) => {
 /** 总时长：3 小时 48 分 / 12 分钟 / 不到 1 分钟 */
 export const fmtTotal = (s: number) => {
   const m = Math.round(s / 60);
+  if (m >= 60 && m % 60 === 0) return t("{n} 小时", { n: m / 60 });
   return m >= 60 ? t("{h} 小时 {m} 分", { h: Math.floor(m / 60), m: m % 60 }) : m >= 1 ? t("{n} 分钟", { n: m }) : t("不到 1 分钟");
 };
+
+/** 估出来的时长：约 5 小时 30 分 / 不到 1 分钟（不写「约不到」） */
+export const fmtAbout = (s: number) => (Math.round(s / 60) >= 1 ? t("约 {duration}", { duration: fmtTotal(s) }) : fmtTotal(s));
 
 const sameYear = (d: Date) => d.getFullYear() === new Date().getFullYear();
 

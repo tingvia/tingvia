@@ -302,10 +302,10 @@ function findBrowser() {
     expect(res.status === 200 && res.type.startsWith("application/pdf"), JSON.stringify(res));
   });
 
-  await step("电子书章节点标题直接进阅读页", async () => {
+  await step("电子书作品：点「看书」直接进阅读页", async () => {
     await nav("作品").click();
     await page.locator("main").getByRole("link", { name: /Field Notes/ }).first().click();
-    await page.getByRole("link", { name: "Chapter one" }).click();
+    await page.getByRole("button", { name: "看书", exact: true }).click();
     await page.getByRole("heading", { name: "第一课讲义" }).waitFor();
   });
 

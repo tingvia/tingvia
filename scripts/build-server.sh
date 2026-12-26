@@ -15,7 +15,7 @@ TARGETS=("$@")
 [[ ${#TARGETS[@]} -gt 0 ]] || TARGETS=(linux-x64 linux-arm64 darwin-arm64)
 mkdir -p dist
 # 打包后台要用开发依赖（React、Tailwind），这里装全
-[[ -d node_modules/music-metadata && -d node_modules/react ]] || bun install --frozen-lockfile >/dev/null
+[[ -d node_modules/music-metadata && -d node_modules/react && -d node_modules/@modelcontextprotocol/server ]] || bun install --frozen-lockfile >/dev/null
 bun admin/build.ts >/dev/null
 
 for t in "${TARGETS[@]}"; do

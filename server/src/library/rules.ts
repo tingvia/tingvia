@@ -13,6 +13,7 @@ import type { MediaType } from "../media/probe";
  * - 字幕：只当同名音视频的附件，文件名可以带语言后缀（01.zh.srt）；配不上的忽略
  * - 文件夹根目录的 cover / folder 图片是封面
  * - 隐藏文件、NAS 系统目录、不认识的格式忽略
+ * - 文档属于整部作品还是某一集、哪一份是电子书：classifyDocuments
  * - 子文件夹都带卷号和书名（1. 三体、第二部 黑暗森林）的文件夹是系列，每个子文件夹一部作品
  *
  * id 不在这里：服务端扫描用映射表保持 id 稳定，认领规则见 claim.ts。
@@ -52,6 +53,9 @@ export type MediaMetadata = {
   artwork?: Uint8Array | null;
 };
 
+export type DocumentScope = "episode" | "work";
+export type EpisodeRole = "item" | "documents";
+
 export type PlanAsset = {
   path: string;
   size: number;
@@ -60,6 +64,10 @@ export type PlanAsset = {
   timelineGroup: string | null;
   duration: number | null;
   chapters: Chapter[] | null;
+  /** 属于这一集，还是属于整部作品（归属规则，见 classifyDocuments） */
+  scope: DocumentScope;
+  /** 这部作品的电子书：至多一个，一定是 scope = work */
+  isBook: boolean;
 };
 
 export type PlanEpisode = {
@@ -68,6 +76,8 @@ export type PlanEpisode = {
   title: string;
   duration: number | null;
   assets: PlanAsset[];
+  /** documents：只装着属于整部作品的文档，不算一集 */
+  role: EpisodeRole;
 };
 
 export type ImportPlan = {
@@ -81,7 +91,7 @@ export type ImportPlan = {
   episodes: PlanEpisode[];
 };
 
-const isPlayable = (t: MediaType) => t === "audio" || t === "video";
+export const isPlayable = (t: MediaType) => t === "audio" || t === "video";
 
 function extension(path: string): string {
   const last = path.slice(path.lastIndexOf("/") + 1);
@@ -333,6 +343,8 @@ export function plan(name: string, files: RuleFile[], isFolder: boolean): Import
     timelineGroup,
     duration: null,
     chapters: null,
+    scope: "episode",
+    isBook: false,
   });
 
   const episodes: PlanEpisode[] = keys.map((key, i) => {
@@ -351,7 +363,7 @@ export function plan(name: string, files: RuleFile[], isFolder: boolean): Import
       ...docs.map((f, j) => asset(f, playable.length === 0 && j === 0 ? "primary" : "attachment", null)),
     ];
     const title = counts.get(shortTitles[i]!)! > 1 ? stems[i]!.replaceAll("/", " / ") : shortTitles[i]!;
-    return { key, title, duration: null, assets };
+    return { key, title, duration: null, assets, role: "item" };
   });
 
   const all = episodes.flatMap((e) => e.assets);
@@ -362,8 +374,60 @@ export function plan(name: string, files: RuleFile[], isFolder: boolean): Import
   const kind = hasVideo ? (hasDocs ? "course" : "series") : hasAudio ? "audiobook" : "ebook";
 
   const title = isFolder ? name : deletingExtension(name);
+  const placed = classifyDocuments(title || name, episodes.map((e) => e.assets.map((a) => ({ name: a.path, mediaType: a.mediaType }))));
+  episodes.forEach((e, i) => {
+    e.assets.forEach((a, j) => Object.assign(a, placed[i]![j]!));
+    e.role = episodeRole(e.assets);
+  });
   return { title: title || name, author: null, kind, coverPath, embeddedCover: null, episodes };
 }
+
+// ───────────── 文档的归属 ─────────────
+
+/** 没有 EPUB 时哪些格式能当电子书，按这个先后 */
+export const BOOK_FALLBACK: MediaType[] = ["pdf", "docx", "markdown"];
+/** 会被归类的文档。字幕永远跟着那一集；图片等上传来的附件也不动 */
+export const isDocument = (t: MediaType) => t === "epub" || t === "pdf" || t === "docx" || t === "markdown" || t === "text";
+
+/**
+ * 文档属于整部作品还是其中一集，哪一份是电子书（规则见 spec/import-rules/README.md「文档的归属」）。
+ * 媒体库扫描和后台上传共用，只看文件名和类型；生成的有声书不要传进来。
+ * @param workName 作品名（去掉扩展名）
+ * @param episodes 每一集的资源，按集和资源的顺序；name 是文件名或相对路径
+ * @returns 和输入一一对应
+ */
+export function classifyDocuments(workName: string, episodes: { name: string; mediaType: MediaType }[][]): { scope: DocumentScope; isBook: boolean }[][] {
+  const hasPlayable = (e: { mediaType: MediaType }[]) => e.some((a) => isPlayable(a.mediaType));
+  const items = episodes.filter(hasPlayable).length;
+  const all = episodes.flat();
+  const docs = all.filter((a) => isDocument(a.mediaType));
+  const epubs = docs.filter((a) => a.mediaType === "epub");
+  const keys = episodes.filter((e) => e.some((a) => isDocument(a.mediaType))).length;
+
+  let isWork: (e: { mediaType: MediaType }[]) => boolean;
+  let book: { name: string; mediaType: MediaType } | undefined;
+  if (items > 0) {
+    // 和某一集同名的是那一集的；只有一集时，讲这一集就是讲整部
+    isWork = (e) => items === 1 || !hasPlayable(e);
+    const candidates = episodes.filter(isWork).flat().sort((a, b) => naturalCompare(a.name, b.name));
+    const sameName = (a: { name: string }) => deletingExtension(a.name.slice(a.name.lastIndexOf("/") + 1)).toLowerCase() === workName.toLowerCase();
+    const first = (type: MediaType, named: boolean) => candidates.find((a) => a.mediaType === type && (!named || sameName(a)));
+    book = first("epub", true) ?? first("epub", false);
+    if (!book && !all.some((a) => a.mediaType === "video")) book = BOOK_FALLBACK.map((t) => first(t, true)).find((a) => a != null);
+  } else {
+    // 一份文档（或同一份的几种格式），或者一本 EPUB 带着别的资料：是一本书。一堆讲义、多本 EPUB 照旧每份一集
+    const single = keys === 1;
+    isWork = () => single || epubs.length === 1;
+    if (single || epubs.length === 1) book = epubs[0] ?? docs[0];
+  }
+  return episodes.map((e) => {
+    const work = isWork(e);
+    return e.map((a) => ({ scope: work && isDocument(a.mediaType) ? ("work" as const) : ("episode" as const), isBook: a === book }));
+  });
+}
+
+/** 集里只有属于整部作品的文档：只是个容器，不算一集 */
+export const episodeRole = (assets: { scope: DocumentScope }[]): EpisodeRole => (assets.length > 0 && assets.every((a) => a.scope === "work") ? "documents" : "item");
 
 /** 需要的文件：所有资源 + 封面图 */
 export function planFiles(p: ImportPlan): string[] {

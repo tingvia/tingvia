@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Tingvia Client Protocol
-  version: "1.3"
+  version: "1.4"
   description: |
     The protocol between Tingvia clients and content servers. Any server that implements this protocol can be added to the Tingvia app.
 
@@ -79,6 +79,10 @@ info:
     - 1.3: `mediaType` gained `docx` (Word documents), `text` (plain text, `.txt`) and `subtitle` (`.srt`, `.vtt`, `.lrc`). Older clients show them as `other`.
       A `subtitle` asset always has the role `attachment` and belongs to the audio / video of the same episode; the file name may end in a language code (`01.zh-Hans.srt`).
       Text files may use any encoding: the response's `Content-Type` carries a `charset` only when the server is sure, otherwise clients should detect it.
+    - 1.4: documents say whether they belong to the whole title or to one episode (asset `scope`, `isBook`; episode `role`), summaries gained `itemCount`.
+      The ebook's table of contents is in `contents`, and an ebook the server turns into an audiobook adds one real episode per chapter (`text`, audio `timelineUrl`, `aiGenerated`, `voice`), with progress in `conversion` and `/assets/{id}/timeline`.
+      When the title has its own recordings, the server can also work out where each sentence of the ebook is read in them: those assets get a `timelineUrl` too, and `contents[].recorded` says where each chapter is.
+      Only fields were added: the episodes and assets a title already had stay as they were, so older clients keep working and see the generated chapters as ordinary episodes.
     - A third-party server can be added to the Tingvia app as long as it implements the endpoints in this document; `version` is each implementation's own version number, and clients should not infer capabilities from it.
 servers:
   - url: "{baseUrl}/api/v1"
@@ -412,6 +416,25 @@ paths:
         "206": { description: Partial content }
         "304": { description: Not modified }
 
+  /assets/{id}/timeline:
+    get:
+      summary: Timeline of a generated chapter, or of a recording matched with the ebook (since 1.4)
+      description: |
+        Just use the asset's `timelineUrl`. The timeline maps the playback position within this file to sentences and words in the ebook.
+        A generated chapter covers exactly one chapter. The title's own recordings can cover part of a chapter or several, in any order, and only contain sentences the server is sure about: between two sentences there can be long gaps (an introduction, an ad, a passage read differently) where no sentence should be shown as being read.
+        For the title's own recordings `timelineUrl` carries the version of the result (`?v=…`) and changes when the result does, so clients can cache by URL. The server ignores `v` and always returns the latest.
+        Supports `Accept-Encoding: gzip`. Carries an `ETag`; a request with `If-None-Match` returns 304 when nothing changed. Assets without a timeline return 404.
+      security: [{ bearer: [] }, { queryToken: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: The timeline
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Timeline" }
+        "304": { description: Not modified }
+        "404": { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer }
@@ -464,7 +487,7 @@ components:
         serverId: { type: string }
         name: { type: string }
         version: { type: string, description: Version of the server implementation }
-        protocolVersion: { type: string, example: "1.3" }
+        protocolVersion: { type: string, example: "1.4" }
         accessMode: { $ref: "#/components/schemas/AccessMode" }
         capabilities:
           type: array
@@ -508,7 +531,8 @@ components:
         coverUrl: { type: [string, "null"], description: Path relative to the server's root address }
         seriesName: { type: [string, "null"], description: The series the title belongs to; titles on the same server with the same series name are in the same series }
         seriesIndex: { type: [number, "null"], description: "Book number within the series (can be something like 1.5 for a side story); used only for sorting" }
-        episodeCount: { type: integer }
+        episodeCount: { type: integer, description: All episodes }
+        itemCount: { type: integer, description: "Since 1.4: episodes with role `item`, i.e. what there is to listen to or watch (or to read, one by one). Show this number; fall back to episodeCount" }
         updatedAt: { type: string, format: date-time }
         deleted: { const: false }
 
@@ -528,6 +552,56 @@ components:
           properties:
             description: { type: [string, "null"] }
             episodes: { type: array, items: { $ref: "#/components/schemas/Episode" } }
+            contents:
+              type: [array, "null"]
+              description: |
+                Since 1.4. Chapters of the title's ebook (the asset with `isBook`), in reading order; only when it is an EPUB. Cover, title page, copyright page and table of contents are left out.
+                null when there is no such ebook, it can't be read, or the server hasn't finished reading it (the title's `updatedAt` changes when it has).
+              items: { $ref: "#/components/schemas/BookChapter" }
+            conversion:
+              description: Since 1.4. Set while the ebook is being turned into an audiobook. Poll the title every 30 seconds while it is on screen
+              oneOf:
+                - { type: "null" }
+                - { $ref: "#/components/schemas/Conversion" }
+
+    BookChapter:
+      type: object
+      required: [title, href, anchor, chars, episodeId, state, recorded]
+      properties:
+        title: { type: string }
+        href: { type: string, example: OEBPS/ch02.xhtml, description: "The file the chapter starts in: path inside the EPUB package (relative to its root). A chapter can continue into the following files, until the next entry starts" }
+        anchor:
+          type: [object, "null"]
+          description: Where the chapter starts when it doesn't start at the top of the file (several chapters in one file, or the previous chapter ends in this file) - its first sentence that is unique in the file and the text around it, as in Timeline
+          required: [before, highlight, after]
+          properties:
+            before: { type: string }
+            highlight: { type: string }
+            after: { type: string }
+        chars: { type: integer, description: Length of the text }
+        episodeId: { type: [string, "null"], description: The episode with this chapter's generated audio }
+        state: { type: string, enum: [ready, working, waiting, none], description: "ready: has audio; working: being generated now; waiting: will be generated; none: no audio and none planned. Treat unknown values as none" }
+        recorded:
+          type: array
+          description: Where this chapter is read in the title's own recordings, in episode order; empty when it isn't or the server doesn't know. `episodeId` and `state` above are only about generated audio
+          items:
+            type: object
+            required: [episodeId, start, end]
+            properties:
+              episodeId: { type: string }
+              start: { type: number, description: Seconds into the episode's primary audio or video }
+              end: { type: number, description: Seconds }
+
+    Conversion:
+      type: object
+      required: [status, done, total, etaSeconds, worker, voice]
+      properties:
+        status: { type: string, enum: [queued, running, paused, offline, error], description: "offline: the computer that generates the voice can't be reached. Treat unknown values as running" }
+        done: { type: integer, description: Chapters finished }
+        total: { type: integer, description: Chapters in all }
+        etaSeconds: { type: [number, "null"], description: "Estimated time left; null when unknown" }
+        worker: { type: string, description: "What generates the voice, for display (this server, or the name of a computer)" }
+        voice: { type: string, description: Name of the voice, for display }
 
     Episode:
       type: object
@@ -538,6 +612,18 @@ components:
         title: { type: string }
         description: { type: [string, "null"] }
         duration: { type: [number, "null"], description: Duration of the primary asset (seconds) }
+        role:
+          type: string
+          enum: [item, documents]
+          description: "Since 1.4. item: a real episode. documents: only holds documents that belong to the whole title; don't list it, count it, or include it in previous / next. Treat a missing or unknown value as item"
+        text:
+          type: [object, "null"]
+          description: Since 1.4. The ebook chapter this episode reads
+          required: [documentId, href, chapter]
+          properties:
+            documentId: { type: string, description: Asset ID of the ebook }
+            href: { type: string }
+            chapter: { type: [integer, "null"], description: "Index into `contents`; null when it can't be matched (the file was replaced)" }
         assets: { type: array, items: { $ref: "#/components/schemas/Asset" } }
         updatedAt: { type: string, format: date-time }
 
@@ -566,7 +652,52 @@ components:
         timelineGroup: { type: [string, "null"] }
         streamUrl: { type: string, description: Relative path }
         downloadUrl: { type: string, description: Relative path }
+        scope: { type: string, enum: [episode, work], description: "Since 1.4. Whether the asset belongs to its episode or to the whole title (documents only). Treat a missing or unknown value as episode" }
+        isBook: { type: boolean, description: "Since 1.4. This document is the title's ebook; at most one per title, always with scope work" }
+        timelineUrl: { type: [string, "null"], description: "Audio, since 1.4: relative path, see `/assets/{id}/timeline`; null when there is none. Video has it only when there is one" }
+        aiGenerated: { type: boolean, description: "Audio only, since 1.4: the voice was generated by the server, not a human narrator; clients should say so. The file's metadata says so too" }
+        voice: { type: [string, "null"], description: "Audio only, since 1.4: name of the generated voice, for display" }
         updatedAt: { type: string, format: date-time }
+
+    Timeline:
+      type: object
+      required: [version, documentAssetId, format, segments]
+      properties:
+        version: { type: integer, const: 1 }
+        documentAssetId: { type: string }
+        chapter: { type: integer, description: Generated chapters only - index of the chapter when it was generated }
+        format: { type: string, enum: [epub], description: "May include pdf later; treat an unknown format as having no timeline" }
+        duration: { type: number, description: Total audio duration in seconds }
+        language: { type: string, description: "Document language (zh, en)" }
+        segments:
+          type: array
+          description: Sentences in time order. There may be silence between them (from the previous end to the next start)
+          items:
+            type: object
+            required: [start, end, text, locator, words]
+            properties:
+              start: { type: number, description: Seconds }
+              end: { type: number, description: Seconds }
+              text: { type: string, description: Text of the sentence }
+              locator:
+                type: object
+                description: |
+                  EPUB: resource address plus context, as in Readium. `href` is the path inside the EPUB package (relative to its root);
+                  `text.highlight` is the sentence itself, and `before` / `after` are up to 40 UTF-16 units around it in the same paragraph.
+                required: [href, text]
+                properties:
+                  href: { type: string, example: OEBPS/ch02.xhtml }
+                  text:
+                    type: object
+                    required: [highlight]
+                    properties:
+                      before: { type: string }
+                      highlight: { type: string }
+                      after: { type: string }
+              words:
+                type: array
+                description: "Word times: `[start seconds, end seconds, UTF-16 offset in the sentence, UTF-16 length]`. Estimated from text length when the voice source gives none; errors stay within one sentence. Can be empty: then only the sentence is known"
+                items: { type: array, items: { type: number }, minItems: 4, maxItems: 4 }
 
     Featured:
       type: object

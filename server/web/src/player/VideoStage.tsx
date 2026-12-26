@@ -13,6 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { cx } from "../../../admin/src/ui/kit";
 import { fmtDur } from "../format";
 import { t } from "../i18n";
+import { items, mediaAssets, nextUp } from "../listenRead/structure";
 import type { Chapter, WorkDetail } from "../types";
 import { IconAirPlay, IconChevronDown, IconClose, IconExitFullscreen, IconFullscreen, IconList, IconLock, IconLockOpen, IconNextTrack, IconPause, IconPip, IconPlay, IconSkip } from "../ui/icons";
 import { enterFullscreen, exitFullscreen, getScreenMode, isLocked, registerStage, setLocked, toggleFullscreen, useLocked, useScreenMode } from "./screen";
@@ -23,7 +24,6 @@ import {
   chapterIndex,
   endScrub,
   getPlayer,
-  mediaAssets,
   next,
   pipSupported,
   playEpisode,
@@ -477,7 +477,7 @@ export function VideoStage({ video, work, visible, autoFullscreen }: { video: Re
     return { x: 0, y: (H - h) / 2, w: W, h };
   })();
 
-  const hasNext = work && episode ? work.episodes.slice(work.episodes.findIndex((x) => x.id === episode.id) + 1).some((x) => mediaAssets(x).length > 0) : false;
+  const hasNext = work && episode ? nextUp(work, episode.id).kind !== "end" : false;
   const roomy = Math.min(W, H) >= 600;
   const chrome = (shown || !playing || menuOpen) && !hud && boostRate == null;
   const fullChromeShown = full && chrome && !locked && !(listOpen && !roomy);
@@ -709,7 +709,7 @@ function FullChrome({
       <StageRate onOpen={onMenu} />
       {work && (
         <div className="relative">
-          <BarButton label={t("选集")} pressed={listOpen} onClick={() => setListOpen(!listOpen)}>
+          <BarButton label={t("目录")} pressed={listOpen} onClick={() => setListOpen(!listOpen)}>
             <IconList size={20} />
           </BarButton>
           {/* 平板、电脑：锚在按钮上的小弹窗；手机见下面的侧边面板 */}
@@ -843,12 +843,12 @@ function FullChrome({
           <div aria-hidden className="absolute inset-0 bg-black/25" onClick={() => setListOpen(false)} />
           <div
             role="dialog"
-            aria-label={t("选集")}
+            aria-label={t("目录")}
             className="vglass menu-in absolute flex flex-col overflow-hidden rounded-[30px] bg-black/70"
             style={{ right: safe.r + 12, top: Math.max(safe.t, 12), bottom: Math.max(safe.b, 12), width: Math.min(420, W * 0.5) }}
           >
             <div className="flex items-center justify-between pt-2 pr-2 pl-5">
-              <h3 className="text-[17px] font-semibold">{t("选集")}</h3>
+              <h3 className="text-[17px] font-semibold">{t("目录")}</h3>
               <BarButton label={t("关闭")} onClick={() => setListOpen(false)}>
                 <IconClose size={18} />
               </BarButton>
@@ -891,7 +891,7 @@ function ListPopover({ onClose, maxHeight, children }: { onClose: () => void; ma
     <div
       ref={box}
       role="dialog"
-      aria-label={t("选集")}
+      aria-label={t("目录")}
       className="vglass menu-in absolute right-[-10px] bottom-full mb-4 flex w-[380px] flex-col overflow-hidden rounded-[22px] bg-black/72 text-white"
       style={{ maxHeight: Math.max(200, maxHeight) }}
     >
@@ -912,7 +912,7 @@ function StageList({ work, onPicked }: { work: WorkDetail; onPicked: () => void 
   }, []);
   return (
     <ol ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
-      {work.episodes.map((e) => {
+      {items(work).map((e) => {
         const playable = mediaAssets(e).length > 0;
         const current = e.id === episode?.id;
         return (

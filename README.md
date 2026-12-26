@@ -10,8 +10,8 @@ Self-hosted server · works with the Tingvia app (iPhone / iPad / CarPlay / Appl
 
 [![CI](https://github.com/tingvia/tingvia/actions/workflows/ci.yml/badge.svg)](https://github.com/tingvia/tingvia/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-f0a640)](LICENSE)
-[![Protocol: 1.3](https://img.shields.io/badge/protocol-1.3-0b0c0f)](spec/openapi.yaml)
-![Status: beta](https://img.shields.io/badge/status-0.11%20beta-9a5a08)
+[![Protocol: 1.4](https://img.shields.io/badge/protocol-1.4-0b0c0f)](spec/openapi.yaml)
+![Status: beta](https://img.shields.io/badge/status-0.12%20beta-9a5a08)
 
 [Quick start](#quick-start) · [Features](#features) · [Deploy](#deploy-to-a-nas) · [FAQ](#faq)
 

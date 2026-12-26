@@ -11,6 +11,8 @@ import { EMPTY_STATE, inList, loadFileRows } from "./rows";
 import { isCompanion, isCore, mediaType } from "./rules";
 import type { FileRow, LibraryRow, Unit } from "./types";
 import { assignIds, planUnits } from "./units";
+import { syncGenerated } from "../tts/attach";
+import { syncPairs } from "../agents/links";
 import { memo, runLimited, SLICE_MS, sliced, yieldToEventLoop } from "./util";
 import { walk } from "./walk";
 import { libraryRemoved, pruneWork, softDeleteWork, UnitWriter } from "./write";
@@ -212,6 +214,9 @@ export class Scanner {
         if (c.prev && c.prev.libraryId !== lib.id && c.prev.workId && !keep.has(c.prev.workId)) emptied.add(c.prev.workId);
       }
       for (const id of emptied) pruneWork(db, id, now);
+      // 转好的有声书跟着它的文档走（文档消失 → 一起删除；文档回来 / 换了作品 → 跟过去）
+      syncGenerated(db, now);
+      syncPairs(db, now);
       return true;
     });
     if (!written) return aborted();

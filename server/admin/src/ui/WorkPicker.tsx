@@ -2,10 +2,12 @@ import { coverSrc } from "../api";
 // 选一部作品：输入书名或作者搜索，点一下选中
 import { useMemo, useState } from "react";
 import { t } from "../i18n";
-import type { WorkSummary } from "../types";
 import { Cover } from "./Cover";
 import { IconClose, IconSearch } from "./icons";
 import { cx, IconButton, inputClass } from "./kit";
+
+/** 选的时候要用到的几样 */
+type PickableWork = { id: string; title: string; author: string | null; coverUrl: string | null; updatedAt?: string };
 
 export function WorkPicker({
   works,
@@ -14,7 +16,7 @@ export function WorkPicker({
   label,
   optional,
 }: {
-  works: WorkSummary[];
+  works: PickableWork[];
   value: string | null;
   onChange: (id: string | null) => void;
   label: string;

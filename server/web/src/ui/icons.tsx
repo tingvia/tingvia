@@ -57,3 +57,4 @@ export const IconList = icon(<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4
 export const IconLockOpen = icon(<><rect x="5" y="11" width="14" height="10" rx="2.2" /><path d="M8.5 11V7.5a3.5 3.5 0 0 1 6.8-1.2" /></>);
 export const IconLock = icon(<><rect x="5" y="11" width="14" height="10" rx="2.2" /><path d="M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11" fill="none" stroke="currentColor" strokeWidth={2} /></>, true);
 export const IconAirPlay = icon(<><path d="M7 17H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2" /><path d="M12 15l5 6H7z" fill="currentColor" /></>);
+export const IconBook = icon(<><path d="M12 6.5C10 5 7 4.5 3.5 4.8v13c3.5-.3 6.5.2 8.5 1.7 2-1.5 5-2 8.5-1.7v-13C17 4.5 14 5 12 6.5z" /><path d="M12 6.5v13" /></>);

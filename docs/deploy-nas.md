@@ -13,7 +13,7 @@ The following applies to every method:
 
 | Method | Good for | Files |
 |---|---|---|
-| Docker / docker compose | Any NAS with Docker: Synology Container Manager, QNAP Container Station, fnOS, TrueNAS SCALE, Unraid, CasaOS, Umbrel, plain Linux | [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) |
+| Docker / docker compose | Any NAS with Docker: Synology Container Manager, QNAP Container Station, fnOS, TrueNAS SCALE, Unraid, CasaOS, Umbrel, plain Linux, cloud servers | [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) |
 | Synology native package (SPK) | DSM 7; for models where you'd rather not install Container Manager | [`deploy/synology/`](../deploy/synology) |
 | fnOS native package (FPK) | fnOS, manual install, no Docker needed | [`deploy/fnos/`](../deploy/fnos) |
 | QNAP native package (QPKG) | QTS 5 / QuTS hero | [`deploy/qnap/`](../deploy/qnap) |
@@ -60,6 +60,46 @@ Docker → Compose → Add project → paste the compose file. Use `/vol1/1000/<
 - Unraid: put [`deploy/unraid/tingvia.xml`](../deploy/unraid/tingvia.xml) in `/boot/config/plugins/dockerMan/templates-user/` and pick it under Docker → Add Container. Listing on Community Applications needs a template repository and a forum support thread.
 - CasaOS / ZimaOS: App Store → Custom Install → import [`deploy/casaos/docker-compose.yml`](../deploy/casaos/docker-compose.yml). Getting into the official store means opening a PR against `IceWhaleTech/CasaOS-AppStore`.
 - Umbrel: [`deploy/umbrel/`](../deploy/umbrel) is in the community app store format (`umbrel-app.yml` + compose); media goes in the `Tingvia` folder in Home. `app_proxy` lets `/api/*` through so the app can connect with its own token.
+
+### Cloud server
+
+No computer or NAS that stays on? You can rent a Linux cloud server instead. Your family can connect from anywhere; the trade-offs are a monthly fee and having to upload your files first.
+
+**What to look for**
+
+- Ubuntu or Debian, x86-64 or ARM64. Anything that runs Docker will do.
+- Check **disk space** and **data transfer** first: a 128 kbps audiobook takes about 58 MB per hour, so 100 hours is about 6 GB; video courses are much larger. Listening to something once uses about as much transfer as its file size.
+- You need a domain name. iOS requires HTTPS for internet addresses, and certificates are issued to domains.
+- If the server is in mainland China, the domain needs an ICP filing before you can serve web traffic on it. Servers in Hong Kong or elsewhere don't need one.
+
+**Steps**
+
+1. At your domain provider, add an A record such as `audio.example.com` pointing to the server's public IP address. In the cloud provider's firewall (security group), allow only ports 80 and 443 besides SSH. **Don't open 8080.**
+2. Install Docker and start the server. The port is bound to the machine itself, so outside traffic has to go through HTTPS:
+
+   ```bash
+   docker run -d --name tingvia --restart unless-stopped \
+     -p 127.0.0.1:8080:8080 \
+     -v /srv/tingvia/data:/data \
+     -v /srv/tingvia/media:/media:ro \
+     -e TINGVIA_ADMIN_PASSWORD='your-own-strong-password' \
+     -e TINGVIA_PUBLIC_URL='https://audio.example.com' \
+     -e TINGVIA_TRUST_PROXY=1 \
+     ghcr.io/tingvia/tingvia-server:latest
+   ```
+
+3. Install [Caddy](https://caddyserver.com/docs/install), which gets and renews certificates for you. Change `/etc/caddy/Caddyfile` to the following, then run `sudo systemctl reload caddy`:
+
+   ```
+   audio.example.com {
+       reverse_proxy localhost:8080
+   }
+   ```
+
+4. Open `https://audio.example.com/admin/` and sign in. You can upload audiobooks right in the admin console. For a large collection, run `rsync -av audiobooks/ user@server:/srv/tingvia/media/` on your own computer, then rescan on the Libraries page (that user needs write access to `/srv/tingvia/media`).
+5. Create a QR code under Devices & invites and scan it with your phone.
+
+The server is on the public internet, so keep access set to invite code or private rather than public, and only add content you have the right to use.
 
 ## Synology native package (SPK)
 

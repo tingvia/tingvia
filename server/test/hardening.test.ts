@@ -54,6 +54,25 @@ describe("限流", () => {
     expect((await attempt("203.0.113.8")).status).toBe(401);
   });
 
+  test("登录成功不占次数；密码错误的照样数，中间登录成功也不清零", async () => {
+    const d = mkdtempSync(join(tmpdir(), "tingvia-hard3-"));
+    try {
+      const c3 = await createContext(loadConfig({ TINGVIA_DATA_DIR: d, TINGVIA_ADMIN_PASSWORD: "right-password-1", TINGVIA_TRUST_PROXY: "1" }), () => {});
+      const a3 = createApp(c3);
+      const login = async (password: string) =>
+        (await a3.request(`${BASE}/admin/api/login`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.9" }, body: JSON.stringify({ password }) })).status;
+      for (let i = 0; i < 12; i++) expect(await login("right-password-1")).toBe(200);
+      for (let i = 0; i < 5; i++) expect(await login("nope")).toBe(401);
+      expect(await login("right-password-1")).toBe(200);
+      for (let i = 0; i < 5; i++) expect(await login("nope")).toBe(401);
+      expect(await login("nope")).toBe(429);
+      expect(await login("right-password-1")).toBe(429);
+      c3.libraries.stop();
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   test("IPv6 按 /64 计", () => {
     expect(rateKey("2001:db8:1:2:aaaa::1")).toBe(rateKey("2001:db8:1:2:bbbb:cccc:dddd:eeee"));
     expect(rateKey("2001:db8:1:2::1")).not.toBe(rateKey("2001:db8:1:3::1"));

@@ -22,6 +22,12 @@ export class RateLimiter {
     return entry.count <= this.limit;
   }
 
+  /** 退还一次：成功的不算（登录只数密码错误的） */
+  refund(key: string) {
+    const entry = this.hits.get(key);
+    if (entry && entry.count > 0) entry.count--;
+  }
+
   /** 被拒绝后多少秒能重试（Retry-After） */
   retryAfter(key: string, now = Date.now()): number {
     const entry = this.hits.get(key);

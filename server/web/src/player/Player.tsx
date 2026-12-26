@@ -1,8 +1,14 @@
 // 播放器界面：底部常驻迷你播放条 + 可展开的全屏播放页（视频、章节、选集、倍速、睡眠定时、画中画、网页全屏）。
 // <video> 元素只有一个，一直挂在播放页里（收起时播放页隐藏，声音照常），展开、收起、换集都不重建
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { Link, useLocation } from "wouter";
+import { speakingAt, sentenceAt, type Timeline } from "../listenRead/timeline";
+import { loadTimeline, timelineKey } from "../listenRead/timelines";
+import { bookOf, contentsRows, episodeDocuments, mediaAssets } from "../listenRead/structure";
+import { useWork, workQuery } from "../queries";
 import { DocView, isReadable } from "../reader/DocView";
+import { canRead, readPath, type ReadState } from "../reader/path";
 import { Cover } from "../../../admin/src/ui/Cover";
 import { Pill } from "../../../admin/src/ui/Pill";
 import { cx } from "../../../admin/src/ui/kit";
@@ -11,7 +17,9 @@ import { api } from "../api";
 import { byline, fmtDur } from "../format";
 import { t } from "../i18n";
 import type { Asset, WorkDetail } from "../types";
-import { IconChevronDown, IconChevronUp, IconClose, IconDoc, IconDownload, IconFullscreen, IconMoon, IconNextTrack, IconPause, IconPip, IconPlay, IconPrevTrack, IconSkip } from "../ui/icons";
+import { chipClass, chipOff, chipOn, PopMenu } from "../ui/PopMenu";
+import { RoundButton } from "../ui/RoundButton";
+import { IconBook, IconChevronDown, IconChevronUp, IconClose, IconDoc, IconDownload, IconFullscreen, IconMoon, IconNextTrack, IconPause, IconPip, IconPlay, IconPrevTrack, IconSkip } from "../ui/icons";
 import { listProgress, progressReady } from "./progress";
 import {
   attach,
@@ -20,21 +28,22 @@ import {
   focusBeforeExpand,
   getPlayer,
   installMediaSession,
-  mediaAssets,
   pipSupported,
-  playEpisode,
+  readyEpisode,
   RATES,
   retry,
   seek,
   setExpanded,
   setRate,
   setSleep,
+  setWorkRefresher,
   skip,
   SKIP_BACK,
   SKIP_FORWARD,
   stepChapter,
   stepRate,
   switchAsset,
+  syncWork,
   timelineSiblings,
   toggle,
   toggleEpisode,
@@ -42,6 +51,7 @@ import {
   usePlayer,
   videoIsLandscape,
 } from "./store";
+import { resumeWork } from "./resume";
 import { isLocked, toggleFullscreen, useScreenMode } from "./screen";
 import { PanelVideoScrubber, VideoStage } from "./VideoStage";
 
@@ -65,7 +75,7 @@ export function Player() {
     wasExpanded.current = expanded;
   }, [expanded]);
   // 讲义并排（宽屏）：这一集有 PDF / Markdown / TXT 时，视频默认左右并排，音频要手动打开；窄屏上按钮去阅读页
-  const doc = episode?.assets.find(isReadable);
+  const doc = episode && episodeDocuments(episode).find(isReadable);
   const wide = useMediaQuery("(min-width: 1024px)");
   const [docPref, setDocPref] = useState<boolean | null>(null);
   const sideBySide = Boolean(doc && wide && (docPref ?? isVideo));
@@ -76,6 +86,12 @@ export function Player() {
     else {
       void setExpanded(false).then(() => navigate(`/works/${work.id}/read/${doc.id}`));
     }
+  };
+
+  const readBook = (chapter?: number | null) => {
+    if (!work) return;
+    const state: ReadState = chapter != null ? { read: true } : { follow: Date.now() };
+    void setExpanded(false).then(() => navigate(readPath(work, chapter), { state }));
   };
 
   useEffect(() => {
@@ -90,6 +106,7 @@ export function Player() {
 
   useRestoreLast();
   useShortcuts();
+  useFreshWork(work);
 
   // 展开：焦点移进播放页（背后的页面由 Layout 设成 inert，读屏和 Tab 都进不去）。焦点放在播放页本身、不放在按钮上，
   // 这样空格仍是播放 / 暂停，不会变成点「收起」。收起：焦点还给展开前的地方；那个元素没了（比如迷你条是新画出来的）就给迷你条
@@ -184,7 +201,7 @@ export function Player() {
                   <NowPlayingArt work={work} />
                 </div>
               )}
-              {work && <Controls work={work} doc={doc ? { on: sideBySide, toggle: onDoc } : undefined} />}
+              {work && <Controls work={work} doc={doc ? { on: sideBySide, toggle: onDoc } : undefined} onRead={canRead(work) ? readBook : undefined} />}
             </div>
             {sideBySide && doc ? <DocView asset={doc} className="h-[calc(100vh-110px)] lg:sticky lg:top-0" /> : work && <SidePanel work={work} />}
           </div>
@@ -204,6 +221,8 @@ function MiniBar({ work, fresh }: { work: WorkDetail; fresh: boolean }) {
   const duration = usePlayer((s) => s.duration);
   const failed = usePlayer((s) => s.failed);
   const asset = usePlayer((s) => s.asset);
+  const waiting = usePlayer((s) => s.waitingFor);
+  const ready = usePlayer((s) => readyEpisode(s)?.id) != null;
   const pct = duration ? Math.min(100, (time / duration) * 100) : 0;
   return (
     <div style={{ viewTransitionName: "mini-bar" }} className={cx(enter && "bar-in", "fixed inset-x-0 bottom-0 z-40 border-t border-line/80 bg-surface/85 pb-[env(safe-area-inset-bottom)] shadow-[0_-12px_30px_-24px_rgb(26_25_22/0.5)] backdrop-blur-xl backdrop-saturate-150")}>
@@ -218,7 +237,7 @@ function MiniBar({ work, fresh }: { work: WorkDetail; fresh: boolean }) {
           <span className="flex min-w-0 flex-col">
             <span className="truncate text-[15px] text-ink">{episode?.title}</span>
             <span className="truncate text-[13px] text-muted">
-              {failed === "network" ? t("连不上服务器，请检查网络") : failed === "missing" ? t("这个文件不存在，可能已被移除") : failed ? t("浏览器放不了这个格式，请在 App 中播放") : `${work.title}${duration ? ` · ${fmtDur(time)} / ${fmtDur(duration)}` : ""}`}
+              {failed === "network" ? t("连不上服务器，请检查网络") : failed === "missing" ? t("这个文件不存在，可能已被移除") : failed ? t("浏览器放不了这个格式，请在 App 中播放") : waiting ? waitingText(waiting.title, ready) : `${work.title}${duration ? ` · ${fmtDur(time)} / ${fmtDur(duration)}` : ""}`}
             </span>
           </span>
         </button>
@@ -253,20 +272,79 @@ function MiniBar({ work, fresh }: { work: WorkDetail; fresh: boolean }) {
 /** 大书封：暂停时缩小一点、影子变浅，播放时回到原大（像唱片机放下唱针） */
 function NowPlayingArt({ work }: { work: WorkDetail }) {
   const playing = usePlayer((s) => s.playing);
+  // 下面多一张句子卡：书封小一些，播放键不用滚就能按到
+  const small = usePlayer((s) => s.asset?.timelineUrl != null) && canRead(work);
   return (
-    <div className="flex items-center justify-center py-4">
-      <div data-np-cover="full" className={cx("w-[200px] transition-[scale] duration-700 ease-[var(--ease-spring)] sm:w-[240px]", playing ? "scale-100" : "scale-[0.92]")}>
+    <div className={cx("flex items-center justify-center", small ? "py-1" : "py-4")}>
+      <div data-np-cover="full" className={cx("transition-[scale] duration-700 ease-[var(--ease-spring)]", small ? "w-[min(170px,20vh)]" : "w-[200px] sm:w-[240px]", playing ? "scale-100" : "scale-[0.92]")}>
         <Cover work={work} src={work.coverUrl} size="lg" shape="book" />
       </div>
     </div>
   );
 }
 
-function Controls({ work, doc }: { work: WorkDetail; doc?: { on: boolean; toggle: () => void } }) {
+/** 正在听的那句和前后各一句，点一下去看书 */
+function NowReading({ asset, onRead }: { asset: Asset; onRead: () => void }) {
+  const [loaded, setLoaded] = useState<{ key: string; timeline: Timeline | null } | null>(null);
+  const key = timelineKey(asset);
+  useEffect(() => {
+    let gone = false;
+    loadTimeline(asset).then((timeline) => !gone && setLoaded({ key, timeline }), () => {});
+    return () => {
+      gone = true;
+    };
+  }, [key]);
+  const timeline = loaded?.key === key ? loaded.timeline : null;
+  const n = usePlayer((s) => (timeline ? speakingAt(timeline, s.time) : 0));
+  // 空档里（片头、广告、没对上的地方）：中间空着，上下是前一句和后一句。-1 是第一句之前
+  const last = usePlayer((s) => (!timeline || n >= 0 ? n : s.time < timeline[0]!.start ? -1 : sentenceAt(timeline, s.time)));
+  if (!asset.timelineUrl || (loaded?.key === key && !timeline)) return null;
+  return (
+    // 高度固定：句子长短不一，下面的进度条不能跟着上下跳
+    <button type="button" aria-label={t("看书")} onClick={onRead} className="press flex h-[132px] flex-col justify-center gap-1.5 overflow-hidden rounded-[18px] border border-line bg-surface/80 px-5 text-left font-serif hover:border-gilt/50">
+      <span className="line-clamp-1 text-[15px] text-muted">{timeline?.[n < 0 ? last : n - 1]?.text}</span>
+      <span className="line-clamp-2 text-[18px] leading-[1.6] text-ink">{n < 0 ? <span aria-hidden className="text-faint">……</span> : timeline?.[n]?.text}</span>
+      <span className="line-clamp-1 text-[15px] text-muted">{timeline?.[(n < 0 ? last : n) + 1]?.text}</span>
+    </button>
+  );
+}
+
+/** 停在还没转好的一章前面：说明原因；可以接着看文字，转好了接着听 */
+function WaitingNote({ onRead }: { onRead?: (chapter: number) => void }) {
+  const waiting = usePlayer((s) => s.waitingFor);
+  const ready = usePlayer((s) => readyEpisode(s)?.id) != null;
+  if (!waiting) return null;
+  return (
+    <div role="status" className="flex flex-col items-center gap-3 rounded-[14px] border border-line bg-amber-wash px-5 py-5 text-center text-sm text-ink-2">
+      <p>{waitingText(waiting.title, ready)}</p>
+      {!ready && <p className="text-[13px] text-muted">{t("转好后可以接着听")}</p>}
+      {ready ? (
+        <button type="button" onClick={toggle} className={cx(chipClass, chipOn)}>
+          <IconPlay size={16} />
+          {t("继续听")}
+        </button>
+      ) : (
+        onRead &&
+        waiting.chapter != null && (
+          <button type="button" onClick={() => onRead(waiting.chapter!)} className={cx(chipClass, chipOn)}>
+            <IconBook size={16} />
+            {t("接着看文字")}
+          </button>
+        )
+      )}
+    </div>
+  );
+}
+
+const waitingText = (title: string | null, ready: boolean) =>
+  ready ? (title ? t("「{title}」转好了", { title }) : t("下一章转好了")) : title ? t("「{title}」还没有声音，先停在这里", { title }) : t("下一章还没有声音，先停在这里");
+
+function Controls({ work, doc, onRead }: { work: WorkDetail; doc?: { on: boolean; toggle: () => void }; onRead?: (chapter?: number) => void }) {
   const episode = usePlayer((s) => s.episode);
   const asset = usePlayer((s) => s.asset);
   const playing = usePlayer((s) => s.playing);
   const waiting = usePlayer((s) => s.waiting);
+  const stopped = usePlayer((s) => s.waitingFor != null);
   const time = usePlayer((s) => s.time);
   const duration = usePlayer((s) => s.duration);
   const failed = usePlayer((s) => s.failed);
@@ -282,6 +360,9 @@ function Controls({ work, doc }: { work: WorkDetail; doc?: { on: boolean; toggle
           {[work.title, byline(work), ci >= 0 && chapters ? chapters[ci]!.title : null].filter(Boolean).join(" · ")}
         </p>
       </div>
+
+      {asset && onRead && !failed && !stopped && bookOf(work)?.mediaType === "epub" && <NowReading asset={asset} onRead={() => onRead()} />}
+      <WaitingNote onRead={onRead} />
 
       {failed === "network" ? (
         <div role="alert" className="flex flex-col items-center gap-3 rounded-[14px] border border-dashed border-line-strong px-5 py-6 text-center text-sm text-muted">
@@ -322,12 +403,18 @@ function Controls({ work, doc }: { work: WorkDetail; doc?: { on: boolean; toggle
       <div className="flex flex-wrap items-center justify-center gap-2 lg:justify-start">
         <RateSelect />
         <SleepSelect />
+        {onRead && (
+          <button type="button" onClick={() => onRead()} className={cx(chipClass, chipOff)}>
+            <IconBook size={16} />
+            {t("看书")}
+          </button>
+        )}
         {doc && (
           <button
             type="button"
             aria-pressed={doc.on}
             onClick={doc.toggle}
-            className={cx(chipClass, doc.on ? "border-gilt/50 bg-amber-soft text-amber-text" : "border-line bg-surface/70 text-ink-2 hover:bg-sunken")}
+            className={cx(chipClass, doc.on ? chipOn : chipOff)}
           >
             <IconDoc size={16} />
             {t("讲义")}
@@ -423,50 +510,6 @@ function Scrubber({ time, duration, chapters }: { time: number; duration: number
         <span>{fmtDur(value)}</span>
         <span>{duration ? `-${fmtDur(Math.max(0, duration - value))}` : ""}</span>
       </div>
-    </div>
-  );
-}
-
-/** 播放页底部的小按钮（倍速、睡眠定时、讲义） */
-const chipClass = "press flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-sm";
-
-/** 往上弹出的小菜单：点外面、按 Esc 关掉 */
-function PopMenu({ label, active, button, children }: { label: string; active?: boolean; button: ReactNode; children: (close: () => void) => ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
-    // 捕获阶段先拿到 Esc：只关菜单，不收起播放页
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopImmediatePropagation();
-      setOpen(false);
-    };
-    document.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey, true);
-    };
-  }, [open]);
-  return (
-    <div ref={box} className="relative">
-      <button
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title={label}
-        onClick={() => setOpen((o) => !o)}
-        className={cx(chipClass, active || open ? "border-gilt/50 bg-amber-soft text-amber-text" : "border-line bg-surface/70 text-ink-2 hover:bg-sunken")}
-      >
-        {button}
-      </button>
-      {open && (
-        <div role="menu" aria-label={label} className="menu-in absolute bottom-full left-0 z-10 mb-2 flex min-w-[190px] flex-col rounded-[14px] border border-line bg-surface p-1.5 shadow-pop">
-          {children(() => setOpen(false))}
-        </div>
-      )}
     </div>
   );
 }
@@ -592,28 +635,29 @@ function SidePanel({ work }: { work: WorkDetail }) {
               onClick={() => setTab(k)}
               className={cx("press relative h-8 rounded-lg px-3.5 text-sm", current === k ? "font-semibold text-ink" : "text-muted hover:text-ink")}
             >
-              {k === "chapters" ? t("章节") : t("选集")}
+              {k === "chapters" ? t("章节") : t("目录")}
             </button>
           ))}
         </div>
       )}
-      {!showChapters && <h3 className="font-serif text-lg tracking-[0.06em]">{t("选集")}</h3>}
+      {!showChapters && <h3 className="font-serif text-lg tracking-[0.06em]">{t("目录")}</h3>}
       <ol ref={list} className="flex min-h-0 flex-col overflow-y-auto rounded-[14px] border border-line bg-surface/80">
         {current === "chapters"
           ? chapters.map((c, i) => (
               <ListRow key={`${c.start}-${i}`} active={i === ci} onClick={() => seek(c.start)} index={i + 1} title={c.title} meta={fmtDur(c.start)} />
             ))
-          : work.episodes.map((e) => {
-              const playable = mediaAssets(e).length > 0;
+          : contentsRows(work).map((r) => {
+              const e = r.episode;
+              const playable = e != null && mediaAssets(e).length > 0;
               return (
                 <ListRow
-                  key={e.id}
-                  active={e.id === episode?.id}
+                  key={e?.id ?? `chapter-${r.chapter}`}
+                  active={e != null && e.id === episode?.id}
                   disabled={!playable}
-                  onClick={() => toggleEpisode(work, e.id)}
-                  index={e.index}
-                  title={e.title}
-                  meta={playable ? fmtDur(e.duration) : t("文档")}
+                  onClick={() => e && toggleEpisode(work, e.id)}
+                  index={r.number}
+                  title={e?.title ?? work.contents![r.chapter!]!.title}
+                  meta={playable ? fmtDur(e.duration) : e ? t("文档") : work.contents![r.chapter!]!.state === "working" ? t("正在转") : t("还没有声音")}
                 />
               );
             })}
@@ -641,20 +685,6 @@ function ListRow({ active, disabled, onClick, index, title, meta }: { active: bo
 }
 
 // ───────────── 小部件 ─────────────
-
-function RoundButton({ label, onClick, children, className, size = "md" }: { label: string; onClick: () => void; children: ReactNode; className?: string; size?: "md" | "lg" }) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-      className={cx("press grid shrink-0 place-items-center rounded-full text-ink-2 hover:bg-sunken hover:text-ink", size === "lg" ? "size-12" : "size-10", className)}
-    >
-      {children}
-    </button>
-  );
-}
 
 function PlayButton({ playing, waiting, size }: { playing: boolean; waiting?: boolean; size: "md" | "lg" }) {
   return (
@@ -731,6 +761,20 @@ function useShortcuts() {
   }, []);
 }
 
+/** 正在放的作品跟着服务端更新：正在转的每 30 秒看一次有没有新转好的章；逐句时间先取好，换算、撤销、换音频都靠它 */
+function useFreshWork(work: WorkDetail | null) {
+  const qc = useQueryClient();
+  const fresh = useWork(work?.id).data;
+  const asset = usePlayer((s) => s.asset);
+  useEffect(() => setWorkRefresher((id) => qc.fetchQuery({ ...workQuery(id), staleTime: 0 }).catch(() => null)), [qc]);
+  useEffect(() => {
+    if (fresh) syncWork(fresh);
+  }, [fresh, work?.id]);
+  useEffect(() => {
+    if (asset) void loadTimeline(asset).catch(() => {});
+  }, [asset?.id]);
+}
+
 /** 刷新页面后把上次听的那部装回播放条（暂停着，不自动出声） */
 function useRestoreLast() {
   useEffect(() => {
@@ -740,7 +784,7 @@ function useRestoreLast() {
       if (cancelled || !last || getPlayer().work) return;
       const work = await api<WorkDetail>(`/works/${encodeURIComponent(last.workId)}`).catch(() => null);
       if (cancelled || !work || getPlayer().work || !work.episodes.some((e) => e.id === last.episodeId)) return;
-      playEpisode(work, last.episodeId, { autoplay: false });
+      await resumeWork(work, { autoplay: false });
     });
     return () => {
       cancelled = true;

@@ -14,6 +14,7 @@
     "da", "dan", "no", "nb", "nor", "fi", "fin", "cs", "ces", "cze", "hu", "hun", "ro", "ron", "rum", "el", "ell",
     "gre"
   ],
+  "bookFallbackTypes": ["pdf", "docx", "markdown"],
   "imageExtensions": ["jpg", "jpeg", "png"],
   "coverNames": ["cover", "folder"],
   "timelineGroup": "main",

@@ -5,6 +5,23 @@
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, a minor version bump (0.x) may include changes that need your attention; they are called out here.
 The client protocol has its own version (`protocolVersion`, see "Compatibility and versioning" in `spec/openapi.yaml`), independent of the server version.
 
+## 0.12.0 (beta update)
+
+Protocol is now 1.4: titles gained `contents`, `conversion` and `itemCount`, episodes `role` and `text`, assets `scope`, `isBook`, `timelineUrl`, `aiGenerated` and `voice`, plus `/assets/{id}/timeline`. A title's own recordings can have a `timelineUrl` too, and `contents[].recorded` says where each chapter is in them. Only additions; older apps see generated chapters as ordinary episodes.
+
+**Features**
+- A title is now its contents, an ebook and attachments. Documents that belong to the whole title (the ebook, a glossary) no longer count as episodes; handouts named like an episode stay with it. Existing titles are sorted out on the first start and scan, without touching any files or progress. You can change where a document belongs, and later scans keep it.
+- Turn a title's EPUB into an audiobook with a natural AI voice, free. Each chapter becomes an episode and can be played as soon as it is ready. Choose a voice in the admin console, listen to a preview, and follow, pause or resume the job; it continues after a restart. Generating again with another voice replaces the old one only when the new one is complete, and keeps your place. The audio is labeled as AI-generated.
+- Built-in voice: the server can generate audiobooks by itself, with nothing else to set up (Kokoro on the CPU, 17 voices). The voice model (about 400 MB) and, where missing, ffmpeg are downloaded on first use, from a mirror if the original site is slow or unreachable. It runs at the lowest priority; long books take many hours on a NAS.
+- New voice worker for Macs with an Apple chip (`tts-worker/`, CosyVoice2, 18 voices). It runs on your own network, so the text stays there. OpenAI-compatible APIs work as well.
+- Computers can help: add one in the admin console and run the command it shows. The Mac connects to the server by itself, so it needs no open port, and it carries on after sleep or network trouble. Different computers and the server can each work on a book at the same time; a job whose computer is away waits for it and continues without a click.
+- Let an AI agent tidy your library: connect one over MCP (`/mcp`) with a token created in the admin console. It can fix titles, authors, series and covers, set which document is the ebook, pair an ebook with its audiobook, and start audiobook jobs, depending on the permissions you give it. Every batch of changes is listed in the admin console and can be undone for 90 days; anything changed since then is left alone. An agent can't delete anything, touch your files, or see devices, invites or who is listening to what.
+- Pair a separate ebook with an audiobook in the admin console, so they show as one title. Unpairing brings the ebook back.
+- An AI agent connected over MCP can take a book and make the audio with a speech program on their own computer.
+- Follow along with your own recordings: for a title with its own audio or video and an EPUB (its own or paired), the server listens to the recordings and finds where each sentence is read, so the text can follow the playback. Chapters may span files, share a file or come in another order; introductions and ads stay blank, and anything the server isn't sure about is left out. Start it for a title in the admin console or through an agent; it can be paused, continues after a restart, and redoes only what is affected when files change. Your files aren't changed, and nothing leaves the server. Chinese and English; the model (about 370 MB or 130 MB) is downloaded on first use.
+- Generated audiobooks no longer read out Wikisource page headers and license notes, or the Project Gutenberg notices found in older files.
+- Web player: listening and reading are one. EPUB ebooks open in the browser, and the sentence being read is highlighted; click a sentence to listen from there, look around without losing your place, and pick up in the book where you stopped listening, or the other way round. Chapters without audio yet can be read right away; playback stops in front of them and continues once they are ready. Titles show their contents, ebook, attachments and how far the audiobook is. As before, progress stays in the browser.
+
 ## 0.11.0 (beta update)
 
 Protocol is now 1.3: `mediaType` gained `docx`, `text` and `subtitle` (see "Compatibility and versioning"). Older apps list these files as generic attachments.

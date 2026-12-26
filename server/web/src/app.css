@@ -46,6 +46,42 @@ body {
 .md-doc th, .md-doc td { border: 1px solid var(--c-line); padding: 0.4em 0.7em; text-align: left; }
 .md-doc img { max-width: 100%; border-radius: 8px; }
 
+/* 电子书正文：不用书里自带的样式，统一成宋体、舒展的行距；字号跟着阅读器的设置 */
+.book-doc {
+  /* 标题的上边距留在里面：高亮的底色按这个框定位 */
+  display: flow-root;
+  color: var(--c-ink);
+  font-family: var(--font-serif);
+  line-height: 2;
+  overflow-wrap: anywhere;
+}
+.book-doc-listen :is(p, li, h1, h2, h3, h4, h5, h6, blockquote, dd) { cursor: pointer; }
+.book-doc p { margin: 0 0 0.75em; text-indent: 2em; }
+.book-doc :lang(en) p, .book-doc p:lang(en) { text-indent: 1.4em; }
+.book-doc p:has(> img:only-child) { text-indent: 0; }
+.book-doc :is(h1, h2, h3, h4, h5, h6) { line-height: 1.6; font-weight: 600; letter-spacing: 0.04em; margin: 1.6em 0 1em; text-align: center; }
+.book-doc :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0.4em; }
+.book-doc h1 { font-size: 1.45em; }
+.book-doc h2 { font-size: 1.3em; }
+.book-doc :is(h3, h4, h5, h6) { font-size: 1.1em; }
+.book-doc :is(ul, ol) { padding-left: 1.6em; margin: 0 0 0.75em; }
+.book-doc ul { list-style: disc; }
+.book-doc ol { list-style: decimal; }
+.book-doc blockquote { margin: 1em 0 1em 1.2em; padding-left: 1em; border-left: 2px solid var(--c-gilt); color: var(--c-ink-2); }
+.book-doc blockquote p, .book-doc li p, .book-doc td p { text-indent: 0; }
+.book-doc a:is([href], [data-href]) { color: var(--c-amber-text); cursor: pointer; }
+.book-doc :is(sup, sub, rt) { font-size: 0.6em; line-height: 1; }
+.book-doc sup { vertical-align: super; }
+.book-doc sub { vertical-align: sub; }
+.book-doc img { display: inline-block; max-width: 100%; max-height: 80vh; height: auto; }
+.book-doc figure { margin: 1em 0; text-align: center; }
+.book-doc :is(figcaption, small, aside) { font-size: 0.86em; color: var(--c-muted); }
+.book-doc pre { white-space: pre-wrap; font-family: var(--font-mono); font-size: 0.85em; }
+.book-doc table { max-width: 100%; border-collapse: collapse; font-size: 0.9em; margin: 1em 0; }
+.book-doc :is(td, th) { border: 1px solid var(--c-line); padding: 0.3em 0.6em; }
+.book-doc hr { border: 0; border-top: 1px solid var(--c-line); margin: 2em 25%; }
+.book-doc [data-quiet=""]:empty { display: none; }
+
 /* 视频上双击快退快进：半边亮一下再淡出 */
 @keyframes skip-ripple {
   from { opacity: 0; transform: scale(0.9); }
@@ -94,3 +130,6 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .vspin { animation-duration: 3s; }
 }
+
+/* 迷你播放条上的生成书封只有 40px 宽：字缩小，只留第一列，不让字切掉半边 */
+[data-np-cover="mini"] .ink-title { flex-shrink: 0; font-size: 16px; line-height: 26px; letter-spacing: 0.05em; white-space: nowrap; overflow: visible clip; }

@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { sep } from "node:path";
+import { join, sep } from "node:path";
 import type { AppContext } from "../context";
 
 // 异步 realpath：媒体库在掉线的 SMB/NFS 上时只卡这一个请求，不卡住整个服务
@@ -22,7 +22,7 @@ async function realRoot(root: string, now: number): Promise<string | null> {
 const inside = (file: string, root: string) => file === root || file.startsWith(root.endsWith(sep) ? root : root + sep);
 
 /**
- * 要发给客户端的文件解析符号链接后必须还在数据目录的 media / cache 或某个媒体库里。
+ * 要发给客户端的文件解析符号链接后必须还在数据目录的 media / cache / generated（生成的有声版）或某个媒体库里。
  * 防止有媒体目录写权限的人把已入库的文件换成指向数据库（或任何别的文件）的链接。
  * 返回解析后的真实路径；不在允许范围内或文件不存在时返回 null。
  */
@@ -30,7 +30,7 @@ export async function servablePath(ctx: AppContext, path: string): Promise<strin
   const file = await real(path);
   if (!file) return null;
   const now = Date.now();
-  const roots = [ctx.config.mediaDir, ctx.config.cacheDir, ...ctx.libraries.list().map((l) => l.path)];
+  const roots = [ctx.config.mediaDir, ctx.config.cacheDir, join(ctx.config.dataDir, "generated"), ...ctx.libraries.list().map((l) => l.path)];
   for (const root of roots) {
     const r = await realRoot(root, now);
     if (r && inside(file, r)) return file;

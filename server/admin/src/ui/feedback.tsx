@@ -35,6 +35,10 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     setPending(null);
   };
 
+  // 关掉时有一段淡出：内容留到动画结束，不然先剩一个空框
+  const last = useRef(pending);
+  if (pending) last.current = pending;
+  const shown = pending ?? last.current;
   return (
     <ToastContext.Provider value={toast}>
       <ConfirmContext.Provider value={confirm}>
@@ -56,17 +60,17 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
           <AlertDialog.Portal>
             <AlertDialog.Overlay className="motion-overlay fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px]" />
             <AlertDialog.Content className="motion-dialog fixed top-1/2 left-1/2 z-50 flex w-[min(440px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-[20px] border border-line bg-surface p-6 shadow-pop">
-              <AlertDialog.Title className="text-[17px] font-semibold">{pending?.title}</AlertDialog.Title>
+              <AlertDialog.Title className="text-[17px] font-semibold">{shown?.title}</AlertDialog.Title>
               <AlertDialog.Description asChild>
-                <div className="text-sm leading-relaxed text-muted">{pending?.body}</div>
+                <div className="text-sm leading-relaxed text-muted">{shown?.body}</div>
               </AlertDialog.Description>
               <div className="mt-2 flex justify-end gap-2.5">
                 <AlertDialog.Cancel asChild>
                   <Button size="sm">{t("取消")}</Button>
                 </AlertDialog.Cancel>
                 <AlertDialog.Action asChild>
-                  <Button size="sm" variant={pending?.danger ? "danger" : "primary"} onClick={() => close(true)} data-confirm>
-                    {pending?.action}
+                  <Button size="sm" variant={shown?.danger ? "danger" : "primary"} onClick={() => close(true)} data-confirm>
+                    {shown?.action}
                   </Button>
                 </AlertDialog.Action>
               </div>

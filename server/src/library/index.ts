@@ -44,6 +44,8 @@ export class LibraryManager {
   private readonly progress = new Map<string, ScanProgress>();
   private readonly watchers = new Map<string, Watch>();
   private readonly watchErrors = new Map<string, Msg>();
+  /** 每次扫描写完库之后 */
+  onScanned?: () => void;
   private interval?: Timer;
   private pendingTimer?: Timer;
 
@@ -222,6 +224,7 @@ export class LibraryManager {
       let running = true;
       try {
         const result = await this.scanner.scan(id, { ...opts, onProgress: (p) => void (running && this.progress.set(id, p)) });
+        this.onScanned?.();
         await this.refreshWatch(id, result);
         this.opts.log?.(
           `[tingvia] Scanned ${lib.path}: ${result.status}, ${result.works} titles / ${result.files} files, added ${result.added}, moved ${result.moved}, modified ${result.modified}, removed ${result.removed}, ${result.ms} ms` +

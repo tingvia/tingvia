@@ -13,7 +13,7 @@
 
 | 方式 | 适合 | 文件 |
 |---|---|---|
-| Docker / docker compose | 有 Docker 的 NAS：群晖 Container Manager、威联通 Container Station、飞牛 fnOS、TrueNAS SCALE、Unraid、CasaOS、Umbrel、普通 Linux | [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) |
+| Docker / docker compose | 有 Docker 的 NAS：群晖 Container Manager、威联通 Container Station、飞牛 fnOS、TrueNAS SCALE、Unraid、CasaOS、Umbrel、普通 Linux、云服务器 | [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) |
 | 群晖原生套件（SPK） | DSM 7，不想装 Container Manager 的机型 | [`deploy/synology/`](../deploy/synology) |
 | 飞牛原生套件（FPK） | fnOS，手动安装，无需 Docker | [`deploy/fnos/`](../deploy/fnos) |
 | 威联通原生套件（QPKG） | QTS 5 / QuTS hero | [`deploy/qnap/`](../deploy/qnap) |
@@ -60,6 +60,46 @@ docker compose up -d
 - Unraid：把 [`deploy/unraid/tingvia.xml`](../deploy/unraid/tingvia.xml) 放进 `/boot/config/plugins/dockerMan/templates-user/`，在「Docker → 添加容器」里选它。上架 Community Applications 需要一个模板仓库和论坛支持帖。
 - CasaOS / ZimaOS：应用商店 →「自定义安装」→ 导入 [`deploy/casaos/docker-compose.yml`](../deploy/casaos/docker-compose.yml)。进官方商店要向 `IceWhaleTech/CasaOS-AppStore` 提 PR。
 - Umbrel：[`deploy/umbrel/`](../deploy/umbrel) 是社区应用商店的格式（`umbrel-app.yml` + compose），媒体放在 Home 里的 `Tingvia` 文件夹。`app_proxy` 对 `/api/*` 放行，App 才能用自己的令牌访问。
+
+### 云服务器
+
+没有常开的电脑或 NAS，也可以租一台 Linux 云服务器。家人在哪里都能连，代价是每月的租金，而且文件要先传上去。
+
+**怎么选**
+
+- 系统选 Ubuntu 或 Debian，x86-64、ARM64 都行，能装 Docker 就可以。
+- 先看**硬盘**和**流量**：128 kbps 的有声书每小时约 58 MB，100 小时约 6 GB；视频课大得多。听一遍就要走一遍同样大小的流量。
+- 要有一个域名。iOS 连外网地址必须用 HTTPS，证书是发给域名的。
+- 服务器在中国大陆时，域名要先完成 ICP 备案，才能用它对外提供网页服务；香港和海外的服务器不用备案。
+
+**步骤**
+
+1. 在域名服务商那里加一条 A 记录，比如 `audio.example.com`，指向服务器的公网 IP。云服务商的安全组（防火墙）除了 SSH，只放行 80 和 443，**不要放行 8080**。
+2. 装好 Docker，启动服务端。端口只绑在本机，外面必须经过 HTTPS：
+
+   ```bash
+   docker run -d --name tingvia --restart unless-stopped \
+     -p 127.0.0.1:8080:8080 \
+     -v /srv/tingvia/data:/data \
+     -v /srv/tingvia/media:/media:ro \
+     -e TINGVIA_ADMIN_PASSWORD='换成你自己的强密码' \
+     -e TINGVIA_PUBLIC_URL='https://audio.example.com' \
+     -e TINGVIA_TRUST_PROXY=1 \
+     ghcr.io/tingvia/tingvia-server:latest
+   ```
+
+3. 装 [Caddy](https://caddyserver.com/docs/install)，它会自动申请和续期证书。把 `/etc/caddy/Caddyfile` 改成下面这样，再运行 `sudo systemctl reload caddy`：
+
+   ```
+   audio.example.com {
+       reverse_proxy localhost:8080
+   }
+   ```
+
+4. 打开 `https://audio.example.com/admin/` 登录。有声书可以在后台直接上传；文件多的话，在自己电脑上用 `rsync -av 有声书/ 用户名@服务器:/srv/tingvia/media/` 传，传完在「媒体库」里重新扫描（这个用户要能写入 `/srv/tingvia/media`）。
+5. 在「设备与邀请」里生成二维码，用手机扫。
+
+服务器在公网上，访问方式请保持「邀请码」或「私密」，不要设成公开；只放你有权使用的内容。
 
 ## 群晖原生套件（SPK）
 

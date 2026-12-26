@@ -32,6 +32,25 @@
   - 判定是系列之后，只有 docx 的子文件夹带卷号的也算一卷；根目录和不带卷号的子文件夹里的 docx 不属于任何一卷，不导入（App 会提示跳过了）
 - **卷号**：`01 - 书名`、`2. 书名`、`03_书名`、`4、书名`、`5 书名`（1～3 位数字，可带一两位小数表示番外如 `1.5 番外`，后面跟分隔符）；`第二部 / 册 / 季 / 辑 书名`；`Book 1 - 书名`、`Vol.2 书名`、`Volume 3: 书名`。只有序号、没有书名的（`01`、`第一部`、`CD1`、`Disc 2`）不算卷——多半是一部作品分了碟。「卷」（`第一卷 xx`、`卷三 xx`）也不算：中文里多指一本书内部的分卷，这种文件夹仍是一部作品
 
+### 文档的归属
+
+作品 = 目录（一集集）+ 电子书（至多一本）+ 附件。每份文档标上 `scope`（`episode` 属于这一集 / `work` 属于整部作品）和 `isBook`（这部作品的电子书，一定是 `work`）；每集标上 `role`（`item` / `documents`）。文档仍挂在原来的集上，分集、排序、作品类型都不受影响。
+
+「文档」指 PDF / EPUB / Markdown / docx / txt；字幕、音视频永远是 `episode`。「同名」指合并键相同（在同一集里）；「几集」只数有音视频的集。
+
+有音视频时：
+1. 和音视频在同一集的文档，而且有音视频的集不止一个 → `episode`。
+2. 其他文档 → `work`；只有一集时，和它同名的文档也是 `work`。
+3. 电子书从 `work` 的文档里挑：EPUB 先取和作品同名的，没有就取自然排序（按相对路径）第一个。没有 EPUB、作品里也没有视频时，取和作品同名的一份，先后是 PDF、docx、Markdown。都没有就没有电子书（txt 不当电子书）。
+   - 和作品同名：文件名（不含目录和扩展名）和作品名比，不分大小写。作品名是文件夹名（带卷号的已去掉卷号）或单个文件去掉扩展名的名字，不用内嵌标题。
+
+没有音视频时：
+4. 只有一个合并键 → 全部 `work`；电子书取 EPUB，没有就取主资源（txt 也行）。
+5. 有多个合并键、其中恰好一个 EPUB → 全部 `work`，EPUB 是电子书。
+6. 其他（一堆讲义、多本 EPUB）→ 全部 `episode`，没有电子书。
+
+集里只有 `work` 的文档 → `documents`（只是容器，不算一集）；其他 → `item`。
+
 **id 不在共享范围内**：本机导入的作品 id 是「导入名 + 文件清单」的哈希。清单只算 1.0 就认识的文件（音视频、PDF、EPUB、Markdown、图片）；docx、txt、字幕不管有没有被接纳都不算，这样老用户升级后重新导入同一个文件夹还是原来那部作品，新认识的附件补进去。整部作品只有 docx / txt 时才用它们算。服务端扫描用映射表保持 id 稳定（inode + 大小 → 大小 + mtime → 大小 + 文件名依次认领，见 `server/src/library/scanner.ts`；忽略的 txt、字幕不参与认领，作品和集的归属投票里 txt、字幕只在没有别的票时算数）。
 
 **已知差别**：iOS 的 `localizedStandardCompare` 跟着设备语言走，服务端固定用 `zh-Hans`。纯中文、不带数字的文件名，以及同一位置上一边是拉丁字母、一边是汉字的文件名（`Vol.2` 和 `第一章`），两边的排序可能不同（拼音 / 码位 / 拉丁字母在前），用例不覆盖这些情况。
@@ -46,4 +65,5 @@
 - `plans`：`input` = `{ name, isFolder, files: [相对路径]（大小都按 100）, metadata?: { 路径: { duration, title, author, album, chapters, artwork: true } } }`；`expect` 为 `null` 表示没有作品，否则：
   - 必有：`title`、`kind`、`coverPath`
   - 可选（出现才检查）：`author`、`embeddedCover`（内嵌封面来自哪个文件，`null` 表示没有）、`files`（需要的文件）、`episodes`
+  - 可选 `documents`：`{ book: 电子书的路径或 null, work: [scope = work 的路径], containers: [role = documents 的集的 key] }`，两个列表只比有哪些、不比先后；没列出的是 `episode` / `item`
   - `episodes[]`：`key`、`title`、`assets: [[路径, role, mediaType, timelineGroup]]`，可选 `duration`、`assetDurations`、`chapters: { 路径: [...] }`

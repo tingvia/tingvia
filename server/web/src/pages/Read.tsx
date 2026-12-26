@@ -6,6 +6,7 @@ import { ApiError } from "../api";
 import { t } from "../i18n";
 import { useWork } from "../queries";
 import { DocView } from "../reader/DocView";
+import { EpubReader } from "../reader/EpubReader";
 import { LoadError } from "../ui/LoadError";
 import { IconDownload } from "../ui/icons";
 
@@ -15,6 +16,9 @@ export function ReadPage({ workId, assetId }: { workId: string; assetId: string 
   const asset = episode?.assets.find((a) => a.id === assetId);
   if (q.isPending) return <div className="h-[60vh]" aria-busy />;
   // 没拉到数据（断网、服务端出错）不等于文件不存在：说明原因、给重试。有上次的数据就照常打开
+  if (q.data && asset?.isBook && asset.mediaType === "epub") return <EpubReader work={q.data} asset={asset} />;
+  // 属于整部作品的（电子书、附件）不写集名：它在哪个容器里没有意义
+  const heading = asset && [asset.scope === "work" ? (asset.title ?? asset.fileName) : episode!.title, asset.scope !== "work" && asset.title && asset.title !== episode!.title ? asset.title : null].filter(Boolean).join(" · ");
   const failed = !q.data && q.error && !(q.error instanceof ApiError && q.error.status === 404) ? q.error : null;
   return (
     <div className="flex flex-col gap-4">
@@ -25,9 +29,7 @@ export function ReadPage({ workId, assetId }: { workId: string; assetId: string 
         </Link>
         {asset && (
           <>
-            <h1 className="min-w-0 flex-1 truncate font-serif text-[20px] tracking-[0.04em]">
-              {[episode!.title, asset.title && asset.title !== episode!.title ? asset.title : null].filter(Boolean).join(" · ")}
-            </h1>
+            <h1 className="min-w-0 flex-1 truncate font-serif text-[20px] tracking-[0.04em]">{heading}</h1>
             {asset.mediaType === "pdf" && (
               <a href={asset.streamUrl} target="_blank" rel="noopener" className="text-sm text-amber-text hover:underline">
                 {t("新标签页打开")}

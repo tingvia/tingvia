@@ -50,6 +50,29 @@ export function holdPage(): () => void {
   };
 }
 
+/** 返回文件的 POST（试听音频）：成功给 Blob，失败按 JSON 报错抛出 */
+export async function apiBlob(path: string, body: unknown): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch(`/admin/api${path}`, {
+      method: "POST",
+      headers: { "X-Tingvia-Admin": "1", "Accept-Language": langTag(), "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(t("连不上服务器，请检查网络"), 0);
+  }
+  if (res.status === 401) {
+    onUnauthorized();
+    throw new ApiError(t("请先登录"), 401);
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(data?.error?.message ?? t("请求失败（{status}）", { status: res.status }), res.status, data?.error?.code);
+  }
+  return res.blob();
+}
+
 /** 带进度的上传：请求体是文件原始字节（fetch 拿不到上传进度，用 XHR） */
 export function upload<T = unknown>(path: string, file: File, onProgress?: (fraction: number) => void): Promise<T> {
   const release = holdPage();

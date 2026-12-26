@@ -4,7 +4,16 @@ import { defaultHome, loadConfig } from "./config";
 import { applyPasswordResetFile, createContext, getAccessMode, getServerName } from "./context";
 import { createApp } from "./app";
 import { lanIPv4 } from "./lib/lan";
+import { startChangeCleanup } from "./routes/agents";
+import { ASR_ARG, runRecognizer } from "./follow/engine";
+import { ENGINE_ARG, runEngine } from "./tts/engine";
 import { ensureFirewallRule } from "./lib/windows-firewall";
+
+// 「生成有声版」的内置语音：服务端把自己再启动一次，只跑合成，不碰数据库和端口（tts/engine.ts）
+const engineArg = process.argv.indexOf(ENGINE_ARG);
+if (engineArg > 0) await runEngine(process.argv.slice(engineArg + 1));
+const asrArg = process.argv.indexOf(ASR_ARG);
+if (asrArg > 0) await runRecognizer(process.argv.slice(asrArg + 1));
 
 // Windows 上双击 exe 运行（不是 bun 直接跑）：启动后自动打开管理后台；启动失败时窗口先别关，让人看到报错
 const windowsApp = process.platform === "win32" && defaultHome() !== ".";
@@ -56,6 +65,11 @@ process.on("uncaughtException", (err) => console.error("[tingvia] Uncaught excep
 // 启动时增量扫描一次媒体库（后台进行，不挡住服务），之后靠监听 + 定时对账
 void ctx.libraries.scanAll();
 ctx.libraries.start(join(config.dataDir, "pending-libraries"));
+// 「生成有声版」：上次没做完的任务从断点继续
+ctx.follow.start();
+ctx.tts.start();
+// Agent 的改动记录留 90 天
+startChangeCleanup(ctx);
 // 忘记密码：NAS 的「应用设置」/ 升级向导把新密码写进数据目录的 reset-admin-password，运行中也能生效
 setInterval(() => void applyPasswordResetFile(ctx.db, config.dataDir), 15_000).unref();
 
@@ -71,6 +85,8 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
     stopping = true;
     console.log(`[tingvia] Received ${signal}, shutting down`);
     ctx.libraries.stop();
+    ctx.follow.stop();
+    void ctx.tts.stop();
     // 正在进行的下载 / 播放连接不等：客户端会断点续传
     // SQLite 是 WAL 模式，已提交的事务不怕直接退出
     void server.stop(true).finally(() => process.exit(0));

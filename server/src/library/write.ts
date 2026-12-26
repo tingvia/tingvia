@@ -5,9 +5,10 @@ import { assets, episodes, libraries, libraryFiles, works } from "../db/schema";
 import { detectType } from "../media/probe";
 import { videoCoverSource, type CoverCache } from "./covers";
 import { chaptersText, inList, type State } from "./rows";
-import { applying, type MediaMetadata } from "./rules";
+import { convertedDocuments, DOCUMENTS_OVERRIDE, keepConvertedBook, settleRoles } from "./documents";
+import { applying, episodeRole, isDocument, type EpisodeRole, type ImportPlan, type MediaMetadata, type PlanAsset } from "./rules";
 import type { Claim, LibraryRow, Unit } from "./types";
-import { basename } from "./util";
+import { basename, groupBy } from "./util";
 
 /** 把作品写进库。都是同步的，由调用方放进事务里 */
 export class UnitWriter {
@@ -49,16 +50,16 @@ export class UnitWriter {
     const byId = (column: AnyColumn) => eq(column, sql.placeholder("id"));
     const build = () => ({
       insertFile: this.db.insert(libraryFiles).values(all("id", "libraryId", "relPath", "size", "mtimeMs", "devIno", "workId", "episodeId", "missingSince", "probedAt")).prepare(),
-      insertEpisode: this.db.insert(episodes).values(all("id", "workId", "index", "title", "libraryKey", "createdAt", "updatedAt")).prepare(),
+      insertEpisode: this.db.insert(episodes).values(all("id", "workId", "index", "title", "libraryKey", "role", "createdAt", "updatedAt")).prepare(),
       insertAsset: this.db
         .insert(assets)
-        .values(all("id", "episodeId", "role", "mediaType", "mimeType", "fileName", "filePath", "fileSize", "duration", "chapters", "timelineGroup", "sortOrder", "createdAt", "updatedAt"))
+        .values(all("id", "episodeId", "role", "mediaType", "mimeType", "fileName", "filePath", "fileSize", "duration", "chapters", "timelineGroup", "sortOrder", "scope", "isBook", "createdAt", "updatedAt"))
         .prepare(),
       updateFile: this.db.update(libraryFiles).set(all("libraryId", "relPath", "size", "mtimeMs", "devIno", "workId", "episodeId", "missingSince", "probedAt")).where(byId(libraryFiles.id)).prepare(),
-      updateEpisode: this.db.update(episodes).set(all("workId", "index", "title", "libraryKey", "deletedAt", "updatedAt")).where(byId(episodes.id)).prepare(),
+      updateEpisode: this.db.update(episodes).set(all("workId", "index", "title", "libraryKey", "role", "deletedAt", "updatedAt")).where(byId(episodes.id)).prepare(),
       updateAsset: this.db
         .update(assets)
-        .set(all("episodeId", "role", "mediaType", "mimeType", "fileName", "filePath", "fileSize", "duration", "chapters", "timelineGroup", "sortOrder", "deletedAt", "updatedAt"))
+        .set(all("episodeId", "role", "mediaType", "mimeType", "fileName", "filePath", "fileSize", "duration", "chapters", "timelineGroup", "sortOrder", "scope", "isBook", "deletedAt", "updatedAt"))
         .where(byId(assets.id))
         .prepare(),
     });
@@ -66,6 +67,27 @@ export class UnitWriter {
     return this.prepared as ReturnType<typeof build>;
   }
   private prepared?: unknown;
+
+  /**
+   * 每个资源挂在哪一集、属于整部还是这一集。管理员改过归属的（pinned），已有的文档照旧，新出现的按规则、但不当电子书；
+   * 归到的那一集不在了，就回到它自己那一集
+   */
+  private layout(db: DB, u: Unit, p: ImportPlan, state: State, pinned: boolean): Layout {
+    const { places } = plannedLayout(u, p);
+    if (pinned) {
+      const episodeIds = new Set(u.episodeIds.values());
+      for (const [id, place] of places) {
+        const row = state.assets.get(id);
+        if (!isDocument(place.mediaType)) continue;
+        if (row && episodeIds.has(row.episodeId)) Object.assign(place, { episodeId: row.episodeId, role: row.role, sortOrder: row.sortOrder, scope: row.scope, isBook: Boolean(row.isBook) });
+        else place.isBook = false;
+      }
+      for (const list of groupBy(places.values(), (x) => x.episodeId).values()) settleRoles(list.sort((a, b) => a.sortOrder - b.sortOrder));
+    }
+    const epubs = [...places].flatMap(([id, x]) => (x.mediaType === "epub" ? [id] : []));
+    if (epubs.length > 0) keepConvertedBook(places, convertedDocuments(db, epubs));
+    return { places, roles: rolesOf(places) };
+  }
 
   /** 按计划写作品、集、资源；本作品里不再有的集和资源软删除。有变化时刷新作品的 updatedAt */
   writeUnit(db: DB, lib: LibraryRow, u: Unit, state: State, metaOf: (rel: string) => MediaMetadata | null, covers: CoverCache, now: number, losers: Set<string>): boolean {
@@ -117,12 +139,16 @@ export class UnitWriter {
       if (coverFile && coverFile.mtimeMs > existing.updatedAt && coverFile.mtimeMs <= now) changed = true;
     }
 
+    const layout = u.fresh ? plannedLayout(u, p) : this.layout(db, u, p, state, overrides.has(DOCUMENTS_OVERRIDE));
     const keepEpisodes = new Set<string>();
     const keepAssets = new Set<string>();
     p.episodes.forEach((ep, i) => {
       const id = u.episodeIds.get(ep.key)!;
+      const role = layout.roles.get(id);
+      // 里面的文档都被管理员归到别的集了
+      if (!role) return;
       keepEpisodes.add(id);
-      const values = { workId: u.workId, index: i + 1, title: ep.title, libraryKey: ep.key };
+      const values = { workId: u.workId, index: i + 1, title: ep.title, libraryKey: ep.key, role };
       const row = state.episodes.get(id);
       if (row && row.workId !== u.workId) losers.add(row.workId);
       if (!row) {
@@ -134,14 +160,18 @@ export class UnitWriter {
         Object.assign(row, values, { deletedAt: null });
         changed = true;
       }
-      ep.assets.forEach((a, j) => {
+    });
+    for (const ep of p.episodes) {
+      for (const a of ep.assets) {
         const assetId = u.assetIds.get(a.path)!;
         keepAssets.add(assetId);
         const e = u.files.get(a.path)!;
         const name = basename(a.path);
+        const place = layout.places.get(assetId)!;
+        const id = place.episodeId;
         const values = {
           episodeId: id,
-          role: a.role,
+          role: place.role,
           mediaType: a.mediaType,
           mimeType: detectType(name).mime,
           fileName: name,
@@ -150,7 +180,9 @@ export class UnitWriter {
           duration: a.duration,
           chapters: chaptersText(a.chapters),
           timelineGroup: a.timelineGroup,
-          sortOrder: j,
+          sortOrder: place.sortOrder,
+          scope: place.scope,
+          isBook: Number(place.isBook),
         };
         const row = state.assets.get(assetId);
         if (row && row.episodeId !== id) {
@@ -165,8 +197,8 @@ export class UnitWriter {
           Object.assign(row, values, { deletedAt: null });
           changed = true;
         }
-      });
-    });
+      }
+    }
 
     // 本作品里不再有的集和资源
     const dropEpisodes = (state.episodesOf.get(u.workId) ?? []).filter((e) => e.workId === u.workId && e.deletedAt == null && !keepEpisodes.has(e.id)).map((e) => e.id);
@@ -185,6 +217,19 @@ export class UnitWriter {
     if (changed) db.update(works).set({ updatedAt: now }).where(eq(works.id, u.workId)).run();
     return changed;
   }
+}
+
+type Place = Pick<PlanAsset, "role" | "mediaType" | "scope" | "isBook"> & { episodeId: string; sortOrder: number };
+type Layout = { places: Map<string, Place>; roles: Map<string, EpisodeRole> };
+
+const rolesOf = (places: Map<string, Place>) => new Map([...groupBy(places.values(), (x) => x.episodeId)].map(([id, list]) => [id, episodeRole(list)]));
+
+function plannedLayout(u: Unit, p: ImportPlan): Layout {
+  const places = new Map<string, Place>();
+  for (const ep of p.episodes) {
+    ep.assets.forEach((a, j) => places.set(u.assetIds.get(a.path)!, { episodeId: u.episodeIds.get(ep.key)!, role: a.role, mediaType: a.mediaType, scope: a.scope, isBook: a.isBook, sortOrder: j }));
+  }
+  return { places, roles: rolesOf(places) };
 }
 
 /** 媒体库在扫描途中被删除了：之后什么都不写（否则会把作品写回一个不存在的媒体库） */
@@ -210,10 +255,10 @@ export function softDeleteWork(db: DB, workId: string, now: number) {
 
 /** 资源被别的作品认领走之后：空了的集、空了的作品软删除 */
 export function pruneWork(db: DB, workId: string, now: number) {
-  const eps = db.select({ id: episodes.id }).from(episodes).where(and(eq(episodes.workId, workId), isNull(episodes.deletedAt))).all();
+  const eps = db.select({ id: episodes.id }).from(episodes).where(and(eq(episodes.workId, workId), eq(episodes.origin, "library"), isNull(episodes.deletedAt))).all();
   let alive = 0;
   for (const e of eps) {
-    const live = db.select({ id: assets.id }).from(assets).where(and(eq(assets.episodeId, e.id), isNull(assets.deletedAt))).get();
+    const live = db.select({ id: assets.id }).from(assets).where(and(eq(assets.episodeId, e.id), isNull(assets.deletedAt), eq(assets.origin, "library"))).get();
     if (live) alive++;
     else db.update(episodes).set({ deletedAt: now, updatedAt: now }).where(eq(episodes.id, e.id)).run();
   }

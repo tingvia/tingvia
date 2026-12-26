@@ -10,7 +10,8 @@ import type { Featured, Notice, WorkSummary } from "../types";
 import { LoadError } from "../ui/LoadError";
 import { Section, ShelfSkeleton } from "../ui/Section";
 import { useProgressList, type Progress } from "../player/progress";
-import { getPlayer, playEpisode } from "../player/store";
+import { resumeWork } from "../player/resume";
+import { getPlayer, toggle } from "../player/store";
 import { api } from "../api";
 import type { WorkDetail } from "../types";
 import { useQueryClient } from "@tanstack/react-query";
@@ -140,12 +141,14 @@ function NoticeCard({ notice, work }: { notice: Notice; work?: WorkSummary }) {
 }
 
 /** 继续收听：书封 + 进度条，点一下从上次的位置接着放 */
-function useResume(progress: Progress, work: WorkSummary) {
+function useResume(work: WorkSummary) {
   const qc = useQueryClient();
   return async () => {
-    if (getPlayer().work?.id === work.id) return void playEpisode(getPlayer().work!, progress.episodeId);
+    const { work: loaded, playing } = getPlayer();
+    // 播放器里装着的就是它（听到哪、看到哪都跟上了）：接着放
+    if (loaded?.id === work.id) return playing ? undefined : toggle();
     const detail = await qc.fetchQuery({ queryKey: keys.work(work.id), queryFn: () => api<WorkDetail>(`/works/${encodeURIComponent(work.id)}`) }).catch(() => null);
-    if (detail) playEpisode(detail, progress.episodeId);
+    if (detail) await resumeWork(detail);
   };
 }
 
@@ -153,7 +156,7 @@ const pctOf = (p: Progress) => (p.duration ? Math.min(100, (p.position / p.durat
 
 /** 最近听的一部：大书封、书名、进度和一个大播放键；背景是书封本身虚化后的颜色 */
 function ContinueHero({ progress, work }: { progress: Progress; work: WorkSummary }) {
-  const resume = useResume(progress, work);
+  const resume = useResume(work);
   const prefetch = usePrefetchWork();
   const pct = pctOf(progress);
   return (
@@ -189,7 +192,7 @@ function ContinueHero({ progress, work }: { progress: Progress; work: WorkSummar
 }
 
 function ContinueCard({ progress, work }: { progress: Progress; work: WorkSummary }) {
-  const resume = useResume(progress, work);
+  const resume = useResume(work);
   const pct = pctOf(progress);
   return (
     <div data-cover-id={work.id} className="group flex w-[280px] shrink-0 snap-start items-center gap-4 rounded-[14px] border border-line bg-surface/80 p-3 pr-4 transition hover:border-gilt/50">

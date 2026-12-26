@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { loadConfig } from "../src/config";
 import { createContext, PROTOCOL_VERSION, type AppContext } from "../src/context";
 import { createApp } from "../src/app";
+import { authError, FakeSynth, makeEpub, SAMPLE_CHAPTERS } from "./tts-fixtures";
+import { FakeRecognizer, makeSentences } from "./follow-fixtures";
 
 // 协议一致性：客户端接口的真实响应按 spec/openapi.yaml 的 schema 校验。
 // 响应里出现文档没写的字段也算失败，免得实现加了字段、文档没跟上，第三方客户端 / 服务端照着文档做不对。
@@ -218,6 +220,59 @@ describe("协议一致性（spec/openapi.yaml）", () => {
     await conforms(partial, "/assets/{id}/stream");
     await conforms(await client(`/assets/${asset.id}/stream`, { headers: { range: "bytes=99999-" } }), "/assets/{id}/stream");
     await conforms(await client(`/assets/${asset.id}/download`), "/assets/{id}/download");
+  });
+
+  (Bun.which("ffmpeg") ? test : test.skip)("电子书转成有声书：目录、进度、每章一集、/assets/{id}/timeline", async () => {
+    const w: any = await (await admin("/works", { method: "POST", body: JSON.stringify({ title: "有声版" }) })).json();
+    const ep: any = await (await admin(`/works/${w.id}/episodes`, { method: "POST", body: JSON.stringify({ title: "全文" }) })).json();
+    // 两章在同一个文件里：第二章带分界的那句话
+    const oneFile = { file: "all.xhtml", title: "第一章 雨夜", body: SAMPLE_CHAPTERS.map((c) => c.body).join("") };
+    const up: any = await (await admin(`/episodes/${ep.episodes[0].id}/assets?fileName=book.epub`, { method: "PUT", body: makeEpub([oneFile, SAMPLE_CHAPTERS[1]!]) })).json();
+    const epub = up.episodes[0].assets[0];
+    const synth = new FakeSynth();
+    synth.failWith = (n) => (n > 0 ? authError() : null);
+    ctx.tts.synthFactory = () => synth;
+    const source: any = await (await admin("/tts/sources", { method: "POST", body: JSON.stringify({ name: "fake", baseUrl: "http://fake.local/v1", voice: "v" }) })).json();
+    const job: any = await (await admin("/tts/jobs", { method: "POST", body: JSON.stringify({ assetId: epub.id, sourceId: source.id }) })).json();
+    await ctx.tts.idle();
+    const stopped = await conforms(await client(`/works/${w.id}`), "/works/{id}");
+    expect(stopped.conversion).toMatchObject({ status: "error", worker: "fake", voice: "v", done: 0 });
+    expect(stopped.contents[0].state).toBe("waiting");
+
+    synth.failWith = null;
+    await admin(`/tts/jobs/${job.id}/resume`, { method: "POST" });
+    await ctx.tts.idle();
+    const detail = await conforms(await client(`/works/${w.id}`), "/works/{id}");
+    expect(detail.conversion).toBeNull();
+    expect(detail.episodes[0].assets.map((a: any) => [a.role, a.isBook])).toEqual([["primary", true]]);
+    expect(detail.itemCount).toBe(detail.contents.length);
+    const audio = detail.episodes[1].assets[0];
+    const timeline = await conforms(await client(audio.timelineUrl.replace("/api/v1", "")), "/assets/{id}/timeline");
+    expect(timeline.segments.length).toBeGreaterThan(0);
+    expect((await client(audio.streamUrl.replace("/api/v1", ""), { headers: { range: "bytes=0-9" } })).status).toBe(206);
+    await conforms(await client(`/assets/${epub.id}/timeline`), "/assets/{id}/timeline");
+    await conforms(await client("/works"), "/works");
+  });
+
+  test("自己的录音和电子书对上：contents[].recorded、带版本的 timelineUrl", async () => {
+    const chapters = [makeSentences(12, 1), makeSentences(12, 2)];
+    const w: any = await (await admin("/works", { method: "POST", body: JSON.stringify({ title: "真人念的" }) })).json();
+    const ep: any = await (await admin(`/works/${w.id}/episodes`, { method: "POST", body: JSON.stringify({ title: "全本" }) })).json();
+    const upload = (name: string, body: Uint8Array | string) => admin(`/episodes/${ep.episodes[0].id}/assets?fileName=${name}`, { method: "PUT", body });
+    await upload("all.mp3", chapters.flat().join("\n"));
+    await upload("book.epub", makeEpub(chapters.map((c, i) => ({ file: `c${i}.xhtml`, title: `第${i + 1}章`, body: c.map((s) => `<p>${s}</p>`).join("") }))));
+    ctx.follow.recognizer = new FakeRecognizer();
+    const ffmpeg = ctx.tts.ffmpeg;
+    ctx.tts.ffmpeg = () => "ffmpeg";
+    expect((await admin(`/works/${w.id}/follow`, { method: "POST" })).status).toBe(200);
+    await ctx.tts.idle();
+    ctx.tts.ffmpeg = ffmpeg;
+    const detail = await conforms(await client(`/works/${w.id}`), "/works/{id}");
+    expect(detail.contents.map((c: any) => c.recorded.length)).toEqual([1, 1]);
+    const audio = detail.episodes[0].assets.find((a: any) => a.mediaType === "audio");
+    expect(audio.timelineUrl).toContain("?v=");
+    const timeline = await conforms(await client(audio.timelineUrl.replace("/api/v1", "")), "/assets/{id}/timeline");
+    expect(timeline.segments).toHaveLength(24);
   });
 
   test("服务端返回的错误码都在文档的列表里", async () => {

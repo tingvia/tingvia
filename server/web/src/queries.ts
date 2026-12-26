@@ -29,8 +29,11 @@ async function allWorks(): Promise<WorkSummary[]> {
 }
 
 export const useWorks = () => useQuery({ queryKey: keys.works, queryFn: allWorks, staleTime: 60_000 });
-const workQuery = (id: string) => ({ queryKey: keys.work(id), queryFn: () => api<WorkDetail>(`/works/${encodeURIComponent(id)}`) });
-export const useWork = (id: string) => useQuery(workQuery(id));
+export const workQuery = (id: string) => ({ queryKey: keys.work(id), queryFn: () => api<WorkDetail>(`/works/${encodeURIComponent(id)}`) });
+/** 电子书正在转成有声书时每 30 秒刷新一次，转好一章就出现一章 */
+const CONVERTING_MS = 30_000;
+export const useWork = (id: string | undefined) =>
+  useQuery({ ...workQuery(id ?? ""), enabled: id != null, refetchInterval: (q) => (q.state.data?.conversion ? CONVERTING_MS : false) });
 /** 鼠标移到作品卡片上（或手指按下）时先把详情拉下来，点进去就是现成的 */
 export function usePrefetchWork() {
   const qc = useQueryClient();

@@ -1,5 +1,5 @@
 // 文档阅读：PDF 用浏览器自带的阅读器（同源 iframe），Markdown 在页面里排版，TXT 原样显示，图片直接显示。
-// 第一版不记阅读位置；EPUB 以后再做
+// 不记阅读位置。整部作品的电子书是 EPUB 时在 EpubReader.tsx 里看
 import { useQuery } from "@tanstack/react-query";
 import { Marked } from "marked";
 import { cx, Empty } from "../../../admin/src/ui/kit";

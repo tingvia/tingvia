@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { and, asc, eq, gt, gte, isNull, or, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
-import { assets, devices, episodes, invites, works } from "../db/schema";
+import { assets, devices, episodes, generatedAudio, invites, works } from "../db/schema";
 import { getAccessMode, getAddresses, getDevicePairing, getServerName, PROTOCOL_VERSION, SERVER_VERSION, type AppContext } from "../context";
 import { clientAuth, deviceByToken, requestToken, WEB_COOKIE, WEB_COOKIE_PATH, type ClientEnv } from "../auth";
 import { deleteCookie, setCookie } from "hono/cookie";
@@ -9,15 +9,18 @@ import { describeBrowser, isHttps, isSameOrigin } from "../lib/browser";
 import { inviteCode, newId, normalizeCode, randomToken, sha256 } from "../lib/crypto";
 import { apiError, rateLimited } from "../lib/errors";
 import { langOf, t } from "../i18n";
-import { withCharset } from "../lib/charset";
 import { fileResponse } from "../lib/range";
 import { jsonBody } from "../lib/body";
 import { RateLimiter } from "../lib/rate-limit";
 import { behindUntrustedProxy, clientIp, isLanClient, rateKey } from "../lib/client-ip";
 import { servablePath } from "../lib/safe-path";
+import { join } from "node:path";
 import { storedToAbsolute } from "../lib/managed-path";
 import { episodeCounts, workDetail, workSummary } from "../serialize";
+import { assetResponse } from "./asset-file";
 import { homeFeed } from "./home";
+import { chapterFile } from "../tts/attach";
+import { linkedDocuments, notPaired, pairedTargets, withLinkedEpisodes } from "../agents/links";
 import { WebLoginStore } from "../lib/web-login";
 
 const PAGE_DEFAULT = 100;
@@ -253,7 +256,7 @@ export function clientRoutes(ctx: AppContext) {
     const conds = [];
     // 用 >=：同一毫秒内的变更宁可重复下发也不能漏
     if (Number.isFinite(sinceMs)) conds.push(gte(works.updatedAt, sinceMs));
-    else conds.push(isNull(works.deletedAt));
+    else conds.push(isNull(works.deletedAt), notPaired);
     if (cursor) {
       conds.push(or(gt(works.updatedAt, cursor.t), and(eq(works.updatedAt, cursor.t), gt(works.id, cursor.id))));
     }
@@ -267,24 +270,26 @@ export function clientRoutes(ctx: AppContext) {
       .limit(limit + 1)
       .all();
     const page = rows.slice(0, limit);
-    const counts = episodeCounts(ctx.db, page.map((w) => w.id));
+    const counts = withLinkedEpisodes(ctx.db, episodeCounts(ctx.db, page.map((w) => w.id)));
+    // 配给了有声书的电子书作品：对客户端等于删除，下发墓碑
+    const paired = pairedTargets(ctx.db);
     const last = page.at(-1);
 
     return c.json({
-      items: page.map((w) => workSummary(w, counts.get(w.id) ?? 0)),
+      items: page.map((w) => workSummary(paired.has(w.id) ? { ...w, deletedAt: w.updatedAt } : w, counts.get(w.id))),
       nextCursor: rows.length > limit && last ? encodeCursor(last.updatedAt, last.id) : null,
       serverTime,
     });
   });
 
-  app.get("/works/:id", auth, (c) => {
+  app.get("/works/:id", auth, async (c) => {
     const w = ctx.db
       .select()
       .from(works)
-      .where(and(eq(works.id, c.req.param("id")), isNull(works.deletedAt)))
+      .where(and(eq(works.id, c.req.param("id")), isNull(works.deletedAt), notPaired))
       .get();
     if (!w) return apiError(c, 404, "not_found", "作品不存在");
-    return c.json(workDetail(ctx.db, w));
+    return c.json(await workDetail(ctx, w, langOf(c), linkedDocuments(ctx.db, w.id)));
   });
 
   app.get("/works/:id/cover", mediaAuth, async (c) => {
@@ -306,31 +311,41 @@ export function clientRoutes(ctx: AppContext) {
     const rows = ctx.db
       .select()
       .from(works)
-      .where(and(isNull(works.deletedAt), or(esc(works.title), esc(works.subtitle), esc(works.author), esc(works.narrator))))
+      .where(and(isNull(works.deletedAt), notPaired, or(esc(works.title), esc(works.subtitle), esc(works.author), esc(works.narrator))))
       .orderBy(asc(works.title))
       .limit(limit)
       .all();
-    const counts = episodeCounts(ctx.db, rows.map((w) => w.id));
-    return c.json({ items: rows.map((w) => workSummary(w, counts.get(w.id) ?? 0)) });
+    const counts = withLinkedEpisodes(ctx.db, episodeCounts(ctx.db, rows.map((w) => w.id)));
+    return c.json({ items: rows.map((w) => workSummary(w, counts.get(w.id))) });
   });
 
-  const serveAsset = (download: boolean) =>
-    async (c: Context<ClientEnv>) => {
-      // 作品、集也要还在：隐藏的媒体库作品只标记了作品，资源行本身没有删除
-      const a = ctx.db
-        .select({ filePath: assets.filePath, mimeType: assets.mimeType, fileName: assets.fileName })
-        .from(assets)
-        .innerJoin(episodes, eq(episodes.id, assets.episodeId))
-        .innerJoin(works, eq(works.id, episodes.workId))
-        .where(and(eq(assets.id, c.req.param("id") ?? ""), isNull(assets.deletedAt), isNull(episodes.deletedAt), isNull(works.deletedAt)))
-        .get();
-      const path = a && (await servablePath(ctx, storedToAbsolute(ctx.config.mediaDir, a.filePath)));
-      if (!a || !path) return apiError(c, 404, "not_found", "资源不存在");
-      return fileResponse(c.req.raw, path, { mime: await withCharset(a.mimeType, path), downloadName: download ? a.fileName : undefined });
-    };
+  app.on(["GET", "HEAD"], "/assets/:id/stream", mediaAuth, (c) => assetResponse(ctx, c));
+  app.on(["GET", "HEAD"], "/assets/:id/download", mediaAuth, (c) => assetResponse(ctx, c, { download: true }));
 
-  app.on(["GET", "HEAD"], "/assets/:id/stream", mediaAuth, serveAsset(false));
-  app.on(["GET", "HEAD"], "/assets/:id/download", mediaAuth, serveAsset(true));
+  /**
+   * 时间轴（格式见 spec/openapi.yaml 的 Timeline）：播放位置 → 书里的位置。转好的一章，或者和电子书对上了的自己的录音。
+   * 带 ETag（没变回 304），客户端支持就 gzip。地址里的 v 只用来让客户端换缓存，这里不看，总是给最新的
+   */
+  app.get("/assets/:id/timeline", mediaAuth, async (c) => {
+    const a = ctx.db
+      .select({ id: assets.id, dir: generatedAudio.dir, chapter: generatedAudio.chapter })
+      .from(assets)
+      .leftJoin(generatedAudio, eq(assets.id, generatedAudio.assetId))
+      .innerJoin(episodes, eq(episodes.id, assets.episodeId))
+      .innerJoin(works, eq(works.id, episodes.workId))
+      .where(and(eq(assets.id, c.req.param("id")), isNull(assets.deletedAt), isNull(episodes.deletedAt), isNull(works.deletedAt)))
+      .get();
+    const stored = a && (a.dir != null ? chapterFile(a.dir, a.chapter!, "json") : ctx.follow.timeline(a.id));
+    const path = stored && (await servablePath(ctx, stored));
+    if (!path) return apiError(c, 404, "not_found", "这个资源没有时间轴");
+    const file = Bun.file(path);
+    const etag = `"${file.size.toString(36)}-${Math.round(file.lastModified).toString(36)}"`;
+    const headers: Record<string, string> = { "Content-Type": "application/json; charset=utf-8", ETag: etag, "Cache-Control": "no-cache", Vary: "Accept-Encoding" };
+    if (c.req.header("if-none-match") === etag) return new Response(null, { status: 304, headers });
+    const body = await file.bytes();
+    if (!/\bgzip\b/.test(c.req.header("accept-encoding") ?? "")) return new Response(body, { headers });
+    return new Response(Bun.gzipSync(body), { headers: { ...headers, "Content-Encoding": "gzip" } });
+  });
 
   return app;
 }

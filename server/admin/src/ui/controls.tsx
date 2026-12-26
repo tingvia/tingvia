@@ -1,5 +1,5 @@
 // 交互控件：更多操作菜单、开关、拖动排序列表、拖放上传区
-import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { DropdownMenu, Switch as RSwitch } from "radix-ui";
@@ -53,6 +53,15 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
   );
 }
 
+/** 落到上沿离得最近的那一行。按中心算的话，展开了的一行很高，用键盘往上移一格还是离自己原来的位置近，移不动 */
+const closestTop: CollisionDetection = ({ collisionRect, droppableContainers, droppableRects }) =>
+  droppableContainers
+    .flatMap((container) => {
+      const rect = droppableRects.get(container.id);
+      return rect ? [{ id: container.id, data: { droppableContainer: container, value: Math.abs(rect.top - collisionRect.top) } }] : [];
+    })
+    .sort((a, b) => a.data.value - b.data.value);
+
 /**
  * 可拖动排序的列表。每行通过 renderItem 的 handle 参数拿到拖动把手（也能用键盘：聚焦把手按空格，方向键移动）。
  * 拖完调用 onReorder(新顺序)。
@@ -83,7 +92,7 @@ export function SortableList<T extends { id: string }>({
   return (
     <DndContext
       sensors={sensors}
-      collisionDetection={closestCenter}
+      collisionDetection={closestTop}
       onDragEnd={onDragEnd}
       accessibility={{
         screenReaderInstructions: { draggable: t("按空格键拿起，用上下方向键移动，再按空格键放下；按 Esc 取消。") },

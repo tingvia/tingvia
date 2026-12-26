@@ -6,8 +6,11 @@ import { getSetting, openDatabase, setSetting, type DB } from "./db";
 import { isLoopback, lanFallbackUrls } from "./lib/lan";
 import { newId, randomToken } from "./lib/crypto";
 import { LibraryManager } from "./library";
+import { TtsManager } from "./tts";
+import { FollowManager } from "./follow";
 import { adminSessions } from "./db/schema";
 import { relativizeManagedPaths } from "./lib/managed-path";
+import { backfillDocuments } from "./library/documents";
 import { backfillMediaTypes } from "./media/backfill";
 
 /** 文档和 docker-compose 示例里的占位密码（去掉首尾空白后小写比较）。NAS 安装向导和套件脚本拒绝同一份名单（test/wizard.test.ts 对照） */
@@ -21,9 +24,12 @@ export type AppContext = {
   db: DB;
   serverId: string;
   libraries: LibraryManager;
+  tts: TtsManager;
+  /** 文字跟着录音走 */
+  follow: FollowManager;
 };
 
-export const PROTOCOL_VERSION = "1.3";
+export const PROTOCOL_VERSION = "1.4";
 /** 服务端实现版本，和 package.json 一致（单文件二进制里也能读到：编译时内联） */
 export const SERVER_VERSION: string = pkg.version;
 
@@ -35,6 +41,13 @@ export async function createContext(config: Config, log: (msg: string) => void =
   if (relativized > 0) log(`[tingvia] Changed ${relativized} uploaded file path(s) to be relative to the data directory`);
   const retyped = backfillMediaTypes(db);
   if (retyped > 0) log(`[tingvia] Updated the type of ${retyped} uploaded Word, text or subtitle file(s)`);
+
+  // 1.2 以前上传的作品还没标记哪些文档属于整部作品：升级后补一次。媒体库的作品由启动时的扫描补
+  if (!getSetting(db, "documentsBackfilled")) {
+    const placed = backfillDocuments(db);
+    setSetting(db, "documentsBackfilled", "1");
+    if (placed > 0) log(`[tingvia] Sorted out the documents of ${placed} uploaded title(s)`);
+  }
 
   let serverId = getSetting(db, "serverId");
   if (!serverId) {
@@ -75,8 +88,12 @@ export async function createContext(config: Config, log: (msg: string) => void =
   });
   libraries.syncEnv();
   libraries.importPending(join(config.dataDir, "pending-libraries"));
+  // 任务不在这里开始跑（index.ts 启动后调用 tts.start()），测试里创建上下文不会自己跑起来
+  const tts = new TtsManager(db, { dataDir: config.dataDir, ffmpeg: config.ffmpeg, launcher: config.ttsLauncher, log });
+  const follow = new FollowManager(db, tts, { dataDir: config.dataDir, launcher: config.ttsLauncher, log });
+  libraries.onScanned = () => follow.sync();
 
-  return { config, db, serverId, libraries };
+  return { config, db, serverId, libraries, tts, follow };
 }
 
 export function getServerName(ctx: AppContext): string {

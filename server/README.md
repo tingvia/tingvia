@@ -29,7 +29,7 @@ If you don't want to install Bun or Docker (for example, for a native NAS packag
 
 ```bash
 scripts/build-server.sh                 # outputs to server/dist/: linux-x64 (baseline, no AVX2 required), linux-arm64, darwin-arm64
-TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/Audiobooks ./tingvia-server-0.11.0-linux-x64
+TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/Audiobooks ./tingvia-server-0.12.0-linux-x64
 ```
 
 - Each binary is about 90 MB (Linux) / 60 MB (macOS), roughly a third of that when gzipped. The Linux builds run on any system with glibc 2.17 or later.
@@ -70,7 +70,7 @@ For NAS deployment (Synology / QNAP packages, Unraid, TrueNAS, CasaOS, Umbrel, f
 | `TINGVIA_TRUST_PROXY` | off | `1`: the server is behind a reverse proxy. Rate limiting uses the last hop of `X-Forwarded-For` as the client IP, and the session cookie is marked `Secure` when `X-Forwarded-Proto: https`. **Don't turn this on if you're not behind a proxy**, or anyone can spoof their IP. See "Access from the internet" |
 | `TINGVIA_NAS_DESKTOP_PORTS` | `5666,5667` | fnOS native app only: the ports of the fnOS desktop, which may embed the admin console (for its folder picker). Set this if you changed the fnOS desktop ports (the fnOS package sets it through "fnOS desktop port" in App settings instead) |
 | `TINGVIA_FFPROBE` | `ffprobe` on `PATH` | Optional. Fills in duration / chapters when the built-in metadata reader (music-metadata) can't |
-| `TINGVIA_FFMPEG` | `ffmpeg` on `PATH` | Grabs a video frame when a library item has no cover. Included in the Docker image; install it yourself for other setups |
+| `TINGVIA_FFMPEG` | `ffmpeg` on `PATH` | Grabs a video frame when a library item has no cover. Also used to generate audiobooks. Included in the Docker image; for other setups, the server downloads one when it generates the first audiobook |
 | `TINGVIA_OPEN_BROWSER` | on | Windows exe only: `0` stops it opening the admin console after starting |
 | `TINGVIA_FIREWALL` | on | Windows exe only: `0` stops it adding the firewall rule on first run |
 
@@ -95,6 +95,38 @@ The Featured and Announcements pages in the admin console edit what appears on t
 - **Announcements**: a heading, body (optional, up to 500 characters), an optional link to a title in your library (the app shows "Listen") and start / end times. You can withdraw and republish them. They show at the very top of Home in the app. Once a device has seen and dismissed one, it doesn't appear again on that device (not even if the content changes). When several are active, the app shows the newest one first.
 
 The app fetches all of it on each sync via `GET /api/v1/home` (protocol 1.1, see `spec/openapi.yaml`).
+
+## Generate audiobooks
+
+Turn an EPUB into an audiobook with a natural AI voice. It's free and part of the server, and it runs in the background: a long book can take many hours on a NAS, and meanwhile the app reads aloud with the phone's own voice. Each chapter becomes an episode with its own m4a, ready to play as soon as it's done. The files are stored in the server's data folder; the media folder stays read-only.
+
+1. **Choose a voice source**:
+   - **This server** (nothing to set up): the server speaks by itself, using Kokoro on the CPU. The first time, it downloads the voice model (about 400 MB). It needs about 1 GB of free memory (2 GB in total) and runs at the lowest priority. Expect roughly 1.5 times the length of the audio on an Intel N100, so a 10-hour book takes about 15 hours; faster computers take less.
+   - **Your own Mac** (best quality; add it under Settings → Read aloud in the admin console): run the worker in [`tts-worker/`](tts-worker/README.md) on a Mac with an Apple chip. It uses CosyVoice2, which sounds natural in Chinese and English, and the text never leaves your network. The server itself can run anywhere, such as on your NAS. The Mac connects to the server, and carries on by itself after network trouble or sleep.
+   - **The computer your AI agent runs on**: an agent that may convert books can take one and make the audio with any speech program on its computer.
+   - **OpenAI-compatible API** (`POST {address}/audio/speech`; added in the same place): OpenAI, or something you host yourself such as Kokoro-FastAPI. The text is sent to that address, and any cost is between you and the provider.
+2. **Generate**: open a title, choose Generate audiobook next to the EPUB, pick a voice and listen to the beginning first.
+3. **Follow progress** on the Audio jobs page. You can pause, resume and cancel; each source generates one book at a time, different sources work side by side, and a restart picks up where it stopped. While a computer is offline the job waits for it and continues by itself. If a sentence keeps failing, the job stops with the reason, and Resume continues from there.
+
+- **Listening**: every client plays the chapters like any other episodes, older versions of the app too. In the protocol, the title's `contents` lists the ebook's chapters with their state, `conversion` has the progress, and each audio asset has a `timelineUrl` with the times of every sentence (see `spec/openapi.yaml`, 1.4).
+- Only the title's ebook can be turned into an audiobook, and only if the title has no audio or video of its own. Cover, copyright page and table of contents are skipped.
+- There is one generated audiobook at a time. Generating again keeps the old one until the new one is complete, then replaces it; your place is kept. If the EPUB disappears from the media folder, its audiobook goes with it, and comes back if the file returns within 30 days.
+- The audio is labeled as AI-generated in the file's metadata, in the admin console and in the web player.
+- ffmpeg is required. The Docker image includes it; for other setups the server downloads a static build the first time (about 30 MB) unless one is on `PATH` or set in `TINGVIA_FFMPEG`.
+- "This server" works on Linux (x64, arm64), macOS and Windows x64. On Linux it needs glibc; the Docker image brings its own copy. On Alpine without Docker, use another voice source.
+- What "This server" downloads is third-party software under its own license: Kokoro-82M v1.1-zh and sherpa-onnx (Apache-2.0), espeak-ng pronunciation data and the ffmpeg static build (GPL-3.0). They are fetched from their original sites or a mirror and checked against fixed checksums; none of them is included in the packages (the Docker image does include Alpine's ffmpeg).
+- Only generate audio from books you have the right to use this way.
+
+## Follow along with your own recordings
+
+If a title has its own audio or video and an EPUB ebook (its own, or paired with it), the server can listen to the recordings and work out where each sentence of the book is read. The text then follows the playback, sentence by sentence, as it does with generated audiobooks.
+
+- Open the title in the admin console and start it there, or ask an agent that may convert books. Nothing starts by itself. It runs in the background at the lowest priority and shares a queue with "This server" above: a 10-hour book takes a bit over an hour on an Intel N100. You can pause it, and a restart continues where it stopped.
+- Files, chapters and order don't have to line up: one file can hold several chapters, a chapter can span files. Introductions, ads and passages that differ from the book stay blank. Sentences the server isn't sure about are left out, and a recording that doesn't match the book isn't used at all.
+- Once a title is done it stays up to date: when recordings are added or replaced, or the ebook changes, only the affected files are redone.
+- Your files aren't changed, and neither audio nor text leaves the server. Results are stored in the data folder and can be deleted in the admin console.
+- Only books in Chinese and English for now. It needs at least 2 GB of memory in total (up to about 1.3 GB is used while it runs) and works on the same systems as "This server" above.
+- The first time, it downloads third-party models, checked against fixed checksums and not included in the packages: for Chinese, [Zipformer CTC](https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03) (Apache-2.0, about 370 MB); for English, [Parakeet TDT-CTC 110M](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m) by NVIDIA and Suno.ai, licensed under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/) (converted to ONNX and quantized to 8 bits, about 130 MB); and [Silero VAD](https://github.com/snakers4/silero-vad) (MIT). They run on sherpa-onnx (Apache-2.0). The built-in pronunciation table is derived from [pinyin-data](https://github.com/mozillazg/pinyin-data) and [pypinyin](https://github.com/mozillazg/python-pinyin) (MIT) and [OpenCC](https://github.com/BYVoid/OpenCC) (Apache-2.0).
 
 ## Access modes
 

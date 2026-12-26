@@ -6,7 +6,10 @@ import { parsePorts, type Config } from "./config";
 import type { AppContext } from "./context";
 import { clientRoutes } from "./routes/client";
 import { adminRoutes } from "./routes/admin";
+import { mcpRoutes } from "./routes/mcp";
+import { WORKER_PATH, workerRoutes } from "./routes/worker";
 import { apiError } from "./lib/errors";
+import { programRoutes } from "./tts/program";
 import { ADMIN_FILES, WEB_FILES } from "./embedded.js";
 
 const STATIC_TYPES: Record<string, string> = {
@@ -27,7 +30,7 @@ const COMPRESSED = /\.(webp|png|woff2)$/;
 
 /** 后台页面的 CSP：只加载自己的脚本和样式（app.js 里有内联 style 属性），不允许被别的站点嵌进 iframe */
 const ADMIN_CSP =
-  "default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; " +
+  "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; " +
   "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 
 /**
@@ -94,6 +97,9 @@ export function createApp(ctx: AppContext) {
     }
   });
 
+  // 帮忙转有声书的电脑、Agent：只认自己的令牌，自己限制请求体大小；排在客户端 API 的跨域、大小限制前面
+  app.route(WORKER_PATH, workerRoutes(ctx));
+
   // 客户端 API 允许跨域，给第三方客户端用；跨域请求只能用 Bearer。
   // 网页收听和服务端同源，用 Cookie；Access-Control-Allow-Origin: * 不允许带 Cookie 的跨域请求读响应，写请求另有同源校验
   // 放在请求体上限前面，413 也带上跨域头，浏览器才能读到错误
@@ -112,6 +118,8 @@ export function createApp(ctx: AppContext) {
 
   app.route("/api/v1", clientRoutes(ctx));
   app.route("/admin/api", adminRoutes(ctx));
+  // Agent（MCP）：自己查令牌和来源，不走上面的跨域设置和 Cookie
+  app.route("/mcp", mcpRoutes(ctx));
 
   app.get("/admin", (c) => c.redirect("/admin/"));
   // 前端静态文件：开发时读仓库里的文件（重新打包后刷新就是新的），单文件二进制里读嵌入的文件。
@@ -142,6 +150,7 @@ export function createApp(ctx: AppContext) {
     return new Response(entry.zipped, { headers: { ...headers, "Content-Encoding": "gzip" } });
   };
   app.get("/admin/*", async (c, next) => (await serveFile(c, ADMIN_FILES, c.req.path.replace(/^\/admin\//, "") || "index.html")) ?? next());
+  programRoutes(app);
   // 网页收听挂在根路径；/admin、/api 之外的地址都归它
   app.get("*", async (c, next) => {
     if (/^\/(api|admin)(\/|$)/.test(c.req.path)) return next();

@@ -3,9 +3,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { t } from "./i18n";
-import { keys, useLibraries, useServerInfo, useSettings, useWorks } from "./queries";
+import { keys, useLibraries, useServerInfo, useSettings, useTtsJobs, useWorks } from "./queries";
 import { Art, hasArt } from "./ui/Art";
-import { IconBooks, IconDevices, IconFolder, IconLogout, IconMegaphone, IconSliders } from "./ui/icons";
+import { IconBooks, IconDevices, IconFolder, IconLogout, IconMegaphone, IconSliders, IconSpark, IconWave } from "./ui/icons";
 import { cx } from "./ui/kit";
 import { Pill } from "./ui/Pill";
 
@@ -13,6 +13,8 @@ const NAV = [
   { href: "/works", label: "作品", icon: IconBooks },
   { href: "/home", label: "首页运营", icon: IconMegaphone },
   { href: "/libraries", label: "媒体库", icon: IconFolder },
+  { href: "/tts", label: "有声版", icon: IconWave },
+  { href: "/agents", label: "Agent", icon: IconSpark },
   { href: "/access", label: "设备与邀请", icon: IconDevices },
   { href: "/settings", label: "设置", icon: IconSliders },
 ] as const;
@@ -24,6 +26,7 @@ export function Layout({ children, onLogout }: { children: ReactNode; onLogout: 
   const works = useWorks().data;
   const libraries = useLibraries().data;
   const scanning = libraries?.some((l) => l.status === "scanning");
+  const generating = useTtsJobs().data?.items.some((j) => j.status === "running");
   // 媒体库扫完一次（上次扫描时间变了），作品列表和打开过的作品详情跟着刷新；第一次拿到媒体库不算
   const qc = useQueryClient();
   const scannedAt = libraries?.map((l) => l.lastScanAt).join();
@@ -35,6 +38,15 @@ export function Layout({ children, onLogout }: { children: ReactNode; onLogout: 
     qc.invalidateQueries({ queryKey: keys.works });
     qc.invalidateQueries({ queryKey: keys.workDetails });
   }, [qc, scannedAt]);
+
+  // 手机上导航是横着滑的一行：当前这一项滑进来
+  const nav = useRef<HTMLElement>(null);
+  const page = location.split("/")[1];
+  useEffect(() => {
+    const el = nav.current;
+    const link = el?.querySelector<HTMLElement>("[aria-current=page]");
+    if (el && link && el.scrollWidth > el.clientWidth) el.scrollLeft = link.offsetLeft - (el.clientWidth - link.offsetWidth) / 2;
+  }, [page]);
 
   return (
     <div className="flex min-h-screen flex-col bg-bg md:flex-row">
@@ -48,7 +60,7 @@ export function Layout({ children, onLogout }: { children: ReactNode; onLogout: 
           {info?.version && <span className="hidden text-[11px] tracking-[0.12em] text-faint md:block">{info.version}</span>}
         </div>
         <div aria-hidden className="mx-6 -mt-2 hidden border-t border-gilt/40 md:block" />
-        <nav aria-label={t("主导航")} className="relative -mx-1 flex gap-0.5 overflow-x-auto px-1 md:mx-0 md:flex-col md:overflow-visible md:px-0">
+        <nav ref={nav} aria-label={t("主导航")} className="relative -mx-1 flex gap-0.5 overflow-x-auto px-1 md:mx-0 md:flex-col md:overflow-visible md:px-0">
           {/* 描金选中底：切换页面时滑到新的一项 */}
           <Pill className="rounded-[10px] border border-gilt/45 bg-amber-soft shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]" />
           {NAV.map(({ href, label, icon: Icon }) => {
@@ -67,6 +79,7 @@ export function Layout({ children, onLogout }: { children: ReactNode; onLogout: 
                 <span className="md:flex-1">{t(label)}</span>
                 {href === "/works" && works && <span className={cx("text-xs", !active && "text-muted")}>{works.length}</span>}
                 {href === "/libraries" && scanning && <span role="img" aria-label={t("正在扫描")} className="size-2 rounded-full bg-scan" />}
+                {href === "/tts" && generating && <span role="img" aria-label={t("正在生成")} className="size-2 rounded-full bg-scan" />}
               </Link>
             );
           })}

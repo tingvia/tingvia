@@ -1,6 +1,6 @@
 {
   "name": "tingvia-server",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "type": "module",
   "private": true,
   "license": "AGPL-3.0-only",
@@ -16,10 +16,12 @@
     "esbuild": "^0.25.12"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.28",
     "music-metadata": "^12.2.1",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "zod": "^4.2.0"
   },
   "devDependencies": {
     "@dnd-kit/core": "6.3.1",

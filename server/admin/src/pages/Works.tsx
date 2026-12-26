@@ -36,7 +36,8 @@ export function WorksPage() {
   }, [works, filter, query]);
 
   if (!works) return <QueryError queries={[worksQuery]} />;
-  const episodes = works.reduce((n, w) => n + w.episodeCount, 0);
+  // 电子书转出来的叫章，不和录音的集加在一起
+  const episodes = works.reduce((n, w) => n + (w.kind === "ebook" ? 0 : w.itemCount), 0);
   const fromLibrary = works.filter((w) => w.origin === "library").length;
 
   return (
@@ -64,7 +65,7 @@ export function WorksPage() {
         title={t("作品")}
         subtitle={
           works.length
-            ? [t("{n} 部", { n: works.length }), t("{n} 集", { n: episodes }), fromLibrary ? t("{n} 部来自媒体库", { n: fromLibrary }) : null]
+            ? [t("{n} 部", { n: works.length }), episodes > 0 && t("{n} 集", { n: episodes }), fromLibrary ? t("{n} 部来自媒体库", { n: fromLibrary }) : null]
                 .filter(Boolean)
                 .join(" · ")
             : undefined
@@ -130,7 +131,7 @@ export function WorksPage() {
                         <span className="sr-only">{t("媒体库|单个")}</span>
                       </span>
                     )}
-                    <span data-testid="work-meta">{[t(KIND_LABEL[w.kind]), t("{n} 集", { n: w.episodeCount })].join(" · ")}</span>
+                    <span data-testid="work-meta">{[t(KIND_LABEL[w.kind]), w.itemCount > 0 && t(w.kind === "ebook" ? "{n} 章" : "{n} 集", { n: w.itemCount })].filter(Boolean).join(" · ")}</span>
                   </span>
                 </div>
               </Link>

@@ -1,20 +1,24 @@
+// 作品页：资料、声音 / 电子书 / 附件三块（WorkParts）、目录表
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useLocation } from "wouter";
 import { api, holdPage, upload, coverSrc } from "../api";
-import { fmtDur, fmtSize, fmtTotal, KIND_LABEL, MEDIA_LABEL, ROLE_LABEL, swap } from "../format";
+import { fmtDur, fmtSize, fmtTotal, fmtNum, KIND_LABEL, ROLE_LABEL, swap } from "../format";
 import { t, type Key } from "../i18n";
 import { keys, useAct, useLibraries, useWork } from "../queries";
-import type { Asset, AssetRole, Episode, MediaType, WorkDetail, WorkKind } from "../types";
+import type { Asset, AssetRole, BookChapter, Episode, WorkDetail, WorkKind } from "../types";
 import { DropZone, Menu, SortableList } from "../ui/controls";
 import { Cover } from "../ui/Cover";
 import { useConfirm, useToast } from "../ui/feedback";
 import { QueryError, StaleNotice } from "../ui/LoadError";
 import { isComposing, useSubmit } from "../ui/submit";
-import { IconBack, IconChevron, IconPlus, IconTrash } from "../ui/icons";
+import { IconBack, IconChevron, IconPause, IconPlay, IconPlus, IconTrash } from "../ui/icons";
 import { Badge, Button, Card, cx, Field, IconButton, Input, inputClass, Mono, Progress, Select, Textarea } from "../ui/kit";
+import { chapterSrc, useListen } from "./ttsShared";
+import { MediaTag, WorkParts } from "./WorkParts";
+import { useSetWork } from "./workCache";
 
-const OVERRIDE_LABEL: Record<string, Key> = { title: "标题", author: "作者", kind: "类型", series: "系列", cover: "封面" };
+const OVERRIDE_LABEL: Record<string, Key> = { title: "标题", author: "作者", kind: "类型", series: "系列", cover: "封面", documents: "电子书和附件" };
 
 export function WorkPage({ id }: { id: string }) {
   const query = useWork(id);
@@ -25,20 +29,11 @@ export function WorkPage({ id }: { id: string }) {
     <>
       <StaleNotice query={query} />
       <MetaSection work={work} />
-      <EpisodesSection work={work} />
+      <WorkParts work={work} />
+      <ContentsSection work={work} />
       <DangerZone work={work} />
     </>
   );
-}
-
-/** 把服务端返回的作品放进缓存，作品列表也跟着刷新 */
-function useSetWork() {
-  const qc = useQueryClient();
-  return (w: WorkDetail | null | undefined) => {
-    if (!w) return;
-    qc.setQueryData(keys.work(w.id), w);
-    qc.invalidateQueries({ queryKey: keys.works });
-  };
 }
 
 // ───────────── 元数据 ─────────────
@@ -87,6 +82,7 @@ function MetaSection({ work }: { work: WorkDetail }) {
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
   const coverInput = useRef<HTMLInputElement>(null);
   const [busy, submit] = useSubmit();
+  const [editing, setEditing] = useState(false);
 
   const save = async () => {
     if (!draft.title.trim()) return toast.error(new Error(t("标题不能为空")));
@@ -115,9 +111,11 @@ function MetaSection({ work }: { work: WorkDetail }) {
       setDraft(draftOf(saved));
       setBase(draftOf(saved));
       setWork(saved);
+      setEditing(false);
     }
   };
 
+  if (!editing) return <WorkHeader work={work} onEdit={() => setEditing(true)} />;
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -127,6 +125,15 @@ function MetaSection({ work }: { work: WorkDetail }) {
         </Link>
         <div className="flex items-center gap-3">
           {dirty && <span className="text-[13px] text-muted">{t("有未保存的修改")}</span>}
+          <Button
+            onClick={() => {
+              setDraft(base);
+              setEditing(false);
+            }}
+            data-testid="cancel-edit"
+          >
+            {t("取消")}
+          </Button>
           <Button variant="primary" onClick={() => void submit(save)} disabled={busy || !dirty} data-testid="save-work">
             {t("保存")}
           </Button>
@@ -140,7 +147,7 @@ function MetaSection({ work }: { work: WorkDetail }) {
             <Mono className="text-muted">{work.libraryPath}</Mono>
           </div>
           <p className="text-[13px] text-muted">
-            {t("集和文件由文件夹决定，要增删请直接改媒体目录里的文件，Tingvia 会自动重新扫描。这里可以改标题、作者、简介等信息，改过的不会被扫描覆盖。")}
+            {t("这里改过的不会被扫描覆盖，也不动你的文件。")}
           </p>
           {work.overrides.length > 0 && (
             <div className="mt-1 flex flex-wrap items-center gap-3 text-sm">
@@ -246,6 +253,49 @@ function MetaSection({ work }: { work: WorkDetail }) {
   );
 }
 
+/** 平时看的样子：书封、书名、一行信息；点「编辑资料」换成表单 */
+function WorkHeader({ work, onEdit }: { work: WorkDetail; onEdit: () => void }) {
+  const chapters = work.sound.kind !== "own" ? work.contents?.length : undefined;
+  const series = work.seriesName && [work.seriesName, work.seriesIndex != null && t("第 {n} 卷", { n: work.seriesIndex })].filter(Boolean).join(" · ");
+  const facts = [
+    work.author,
+    work.narrator && t("演播 {name}", { name: work.narrator }),
+    chapters ? t("{n} 章", { n: chapters }) : work.itemCount > 0 && t("{n} 集", { n: work.itemCount }),
+    // 没转完时只有前几章的时长，不写明会当成整本就这么长
+    work.sound.seconds > 0 &&
+      (work.sound.kind === "generated" && work.contents?.some((c) => c.state !== "ready") ? t("已转好 {duration}", { duration: fmtTotal(work.sound.seconds) }) : fmtTotal(work.sound.seconds)),
+  ].filter(Boolean);
+  return (
+    <>
+      <Link href="/works" className="-mb-2 inline-flex min-h-11 items-center gap-1.5 self-start text-sm font-medium text-amber-text">
+        <IconBack size={16} />
+        {t("全部作品")}
+      </Link>
+      <header className="flex flex-wrap items-center gap-x-6 gap-y-4" data-testid="work-header">
+        <div data-cover-hero className="w-[84px] shrink-0 sm:w-[112px]">
+          <Cover work={work} src={coverSrc(work)} size="sm" shape="book" />
+        </div>
+        <div className="flex min-w-0 flex-[1_1_200px] flex-col gap-1.5">
+          <h1 className="ink-title font-serif text-[28px] leading-tight tracking-[0.04em] break-words sm:text-[34px]">{work.title}</h1>
+          {work.subtitle && <p className="text-ink-2">{work.subtitle}</p>}
+          <p className="text-sm text-muted">{facts.join(" · ")}</p>
+          {series && <p className="text-sm text-muted">{series}</p>}
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            <Badge>{t(KIND_LABEL[work.kind])}</Badge>
+            {work.tags.map((tag) => (
+              <Badge key={tag}>{tag}</Badge>
+            ))}
+          </div>
+        </div>
+        <Button onClick={onEdit} data-testid="edit-work">
+          {t("编辑资料")}
+        </Button>
+        {work.description && <p className="line-clamp-3 basis-full text-sm leading-relaxed whitespace-pre-line text-ink-2">{work.description}</p>}
+      </header>
+    </>
+  );
+}
+
 function TagsInput({ tags, onChange }: { tags: string[]; onChange: (t: string[]) => void }) {
   const [text, setText] = useState("");
   const commit = () => {
@@ -287,43 +337,32 @@ function TagsInput({ tags, onChange }: { tags: string[]; onChange: (t: string[])
   );
 }
 
-// ───────────── 集 ─────────────
+// ───────────── 目录 ─────────────
 
 /** 没传上去的文件，留着让人重试。index：批量建集时它该排第几（重试后还在原来的位置）；ep：往已有的集里加的文件 */
 type FailedUpload = { file: File; error: string } & ({ kind: "bulk"; index: number } | { kind: "episode"; ep: { id: string; title: string } });
 
 type UploadState = { name: string; progress: number; index?: number; total?: number };
 
-const MEDIA_TONE: Record<MediaType, string> = {
-  video: "bg-[#1f2a3a] text-[#e9e1cf]",
-  audio: "bg-amber-soft text-amber-text",
-  pdf: "bg-danger-soft text-danger-text",
-  epub: "bg-ok-soft text-ok",
-  markdown: "bg-ok-soft text-ok",
-  docx: "bg-ok-soft text-ok",
-  text: "bg-ok-soft text-ok",
-  subtitle: "bg-chip text-muted",
-  image: "bg-chip text-muted",
-  other: "bg-chip text-muted",
-};
+/** 目录里自己的集：不含只装着整部作品的文档的容器，也不含转出来的章 */
+const ownItems = (w: WorkDetail) => w.episodes.filter((e) => e.origin === "library" && e.role === "item");
 
-function MediaTag({ type }: { type: MediaType }) {
-  return <span className={cx("inline-grid h-[22px] min-w-11 shrink-0 place-items-center rounded-md px-1.5 font-mono text-[11px] font-medium", MEDIA_TONE[type])}>{t(MEDIA_LABEL[type])}</span>;
-}
-
-function EpisodesSection({ work }: { work: WorkDetail }) {
+function ContentsSection({ work }: { work: WorkDetail }) {
   const qc = useQueryClient();
   const act = useAct();
   const toast = useToast();
   const setWork = useSetWork();
   const lib = work.origin === "library";
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(work.episodes.length <= 3 ? work.episodes.map((e) => e.id) : []));
+  const items = ownItems(work);
+  // 没有自己的录音时，目录直接用书里的章；书读不出目录，就列转好的章
+  const chapters = work.sound.kind !== "own" ? work.contents : null;
+  const made = chapters ? [] : work.episodes.filter((e) => e.origin === "generated");
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [adding, setAdding] = useState(false);
   const [bulk, setBulk] = useState<UploadState | null>(null);
   const [uploads, setUploads] = useState<Record<string, UploadState>>({});
   const [failed, setFailed] = useState<FailedUpload[]>([]);
   const [addingBusy, submitEpisode] = useSubmit();
-  const total = work.episodes.reduce((s, e) => s + (e.duration ?? 0), 0);
 
   const toggle = (id: string) =>
     setExpanded((s) => {
@@ -333,7 +372,7 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
     });
 
   const reorder = (eps: Episode[]) => {
-    setWork({ ...work, episodes: eps });
+    setWork({ ...work, episodes: [...eps, ...work.episodes.filter((e) => !eps.some((x) => x.id === e.id))] });
     // 先按新顺序显示；失败了重新拉取，退回服务端的顺序
     return act(() => api<WorkDetail>(`/works/${work.id}/episodes/reorder`, { method: "POST", body: { ids: eps.map((e) => e.id) } })).then((w) =>
       w ? setWork(w) : qc.invalidateQueries({ queryKey: keys.work(work.id) }),
@@ -361,7 +400,7 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
   const bulkUpload = (files: File[]) => {
     const list = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     // 序号先排好：中间有文件失败时给它留着位置，重试成功后还插在原来的地方
-    const first = Math.max(0, ...work.episodes.map((e) => e.index)) + 1;
+    const first = Math.max(0, ...work.episodes.filter((e) => e.origin === "library").map((e) => e.index)) + 1;
     // 之前失败、还没重试的也占着序号
     const start = Math.max(first, ...failed.map((f) => (f.kind === "bulk" ? f.index + 1 : 0)));
     return uploadEpisodes(list.map((file, i) => ({ file, index: start + i })));
@@ -428,12 +467,13 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
       work={work}
       ep={ep}
       index={i}
+      last={i === items.length - 1}
       handle={handle}
       expanded={expanded.has(ep.id)}
       onToggle={() => toggle(ep.id)}
       upload={uploads[ep.id]}
       onUpload={(files) => uploadTo(ep, files)}
-      onMove={(d) => reorder(swap(work.episodes, i, i + d))}
+      onMove={(d) => reorder(swap(items, i, i + d))}
     />
   );
 
@@ -441,10 +481,9 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
     <Card className="overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line-soft px-6 py-5">
         <div className="flex items-baseline gap-2.5">
-          <h2 className="ink-title font-serif text-[22px] tracking-[0.04em]">{t("集|标题")}</h2>
-          <span className="text-sm text-muted">
-            {t("{n} 集", { n: work.episodes.length })}
-            {total > 0 && " · " + t("共 {duration}", { duration: fmtTotal(total) })}
+          <h2 className="ink-title font-serif text-[22px] tracking-[0.04em]">{t("目录|内容")}</h2>
+          <span className="text-sm text-muted" data-testid="contents-count">
+            {[items.length > 0 && t("{n} 集", { n: items.length }), (chapters ?? made).length > 0 && t("{n} 章", { n: (chapters ?? made).length })].filter(Boolean).join(" · ")}
           </span>
         </div>
         {!lib && (
@@ -466,7 +505,7 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
                 const w = await submitEpisode(() => act(() => api<WorkDetail>(`/works/${work.id}/episodes`, { method: "POST", body: { title: input.value } })));
                 if (w) {
                   setWork(w);
-                  setExpanded((s) => new Set(s).add(w.episodes.at(-1)!.id));
+                  setExpanded((s) => new Set(s).add(ownItems(w).at(-1)!.id));
                   input.value = "";
                 }
               }}
@@ -487,7 +526,7 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
             </div>
           ) : (
             <DropZone onFiles={bulkUpload} testId="bulk-file">
-              {t("批量建集：拖入文件，或点击选择（每个文件一集，按文件名排序）")}
+              {t("拖入文件，或点击选择：音频和视频每个一集，按文件名排序；电子书和附件会放到上面")}
             </DropZone>
           )}
           {failed.length > 0 && (
@@ -513,14 +552,78 @@ function EpisodesSection({ work }: { work: WorkDetail }) {
         </div>
       )}
 
-      {work.episodes.length === 0 ? (
-        <p className="px-6 py-8 text-center text-sm text-muted">{t("还没有集。")}</p>
-      ) : lib ? (
-        <ol>{work.episodes.map((ep, i) => <li key={ep.id}>{row(ep, i)}</li>)}</ol>
+      {items.length + (chapters ?? made).length === 0 ? (
+        <p className="px-6 py-8 text-center text-sm text-muted">
+          {work.ebook ? (work.ebook.mediaType === "epub" ? t("还没读出这本书的目录。") : t("这份电子书没有分章的目录，打开就能读。")) : t("还没有内容。")}
+        </p>
       ) : (
-        <SortableList items={work.episodes} onReorder={reorder} renderItem={(ep, i, handle) => row(ep, i, handle)} />
+        <>
+          <TableHead sortable={!lib && items.length > 0} chapters={!!chapters && items.length === 0} />
+          {lib ? <ol>{items.map((ep, i) => <li key={ep.id} className="border-b border-line-soft last:border-b-0">{row(ep, i)}</li>)}</ol> : items.length > 0 && <SortableList items={items} onReorder={reorder} itemClassName="border-b border-line-soft last:border-b-0" renderItem={(ep, i, handle) => row(ep, i, handle)} />}
+          {chapters ? <ChapterRows work={work} chapters={chapters} /> : made.length > 0 && <ChapterRows work={work} chapters={made.map((e) => ({ title: e.title, chars: null, episodeId: e.id, state: "ready" }))} />}
+        </>
       )}
+      {lib && items.length > 0 && <p className="border-t border-line-soft px-5 py-3.5 text-[13px] text-muted">{t("目录由文件夹决定。要增删，直接改媒体目录里的文件，Tingvia 会自动重新扫描。")}</p>}
     </Card>
+  );
+}
+
+/** 宽屏上目录是一张表：标题、声音、附件（或字数）；窄屏上后两列排到标题下面 */
+const columns = "lg:grid lg:grid-cols-[minmax(0,1fr)_130px_minmax(0,230px)] lg:items-center lg:gap-x-4";
+
+function TableHead({ sortable, chapters }: { sortable: boolean; chapters: boolean }) {
+  return (
+    <div aria-hidden className={cx("hidden items-center gap-3 border-b border-line-soft bg-sunken py-2.5 pr-4 text-[13px] text-muted lg:flex", sortable ? "pl-[100px]" : "pl-[72px]")}>
+      <div className={cx("flex-1", columns)}>
+        <span>{t("标题")}</span>
+        <span>{t("声音")}</span>
+        <span>{chapters ? t("字数") : t("附件|标题")}</span>
+      </div>
+      <span className="w-9 shrink-0" />
+    </div>
+  );
+}
+
+/** 电子书的章：转好的有时长、能试听，没转的只有字数 */
+function ChapterRows({ work, chapters }: { work: WorkDetail; chapters: (Omit<BookChapter, "chars"> & { chars: number | null })[] }) {
+  const listen = useListen();
+  return (
+    <ol>
+      {chapters.map((c, i) => {
+        const ep = c.episodeId ? work.episodes.find((e) => e.id === c.episodeId) : undefined;
+        const src = ep && chapterSrc(work, ep.id);
+        const status = ep ? listen.status(ep.id) : "idle";
+        return (
+          <li key={i} className="flex items-center gap-3 border-b border-line-soft py-2 pr-4 pl-5 last:border-b-0" data-testid="chapter" data-state={c.state}>
+            <span className="w-10 shrink-0 font-mono text-[13px] text-muted">{i + 1}</span>
+            <div className={cx("flex min-h-9 min-w-0 flex-1 flex-col justify-center gap-x-4", columns)}>
+              <span className="min-w-0 break-words">{c.title}</span>
+              <span className="text-[13px]">
+                {ep ? (
+                  <span className="text-ink-2">{fmtDur(ep.duration)}</span>
+                ) : c.state === "working" ? (
+                  <Badge tone="scan">{t("正在转")}</Badge>
+                ) : c.state === "waiting" ? (
+                  <span className="text-muted">{t("还没转")}</span>
+                ) : (
+                  <span aria-hidden className="hidden text-faint lg:inline">
+                    —
+                  </span>
+                )}
+              </span>
+              <span className="text-[13px] text-muted">{c.chars != null && t("{n} 字", { n: fmtNum(c.chars) })}</span>
+            </div>
+            {src ? (
+              <IconButton label={status === "idle" ? t("试听「{name}」", { name: c.title }) : t("停下")} onClick={() => void listen.toggle(ep.id, () => src)} data-testid="listen-chapter" data-listening={status}>
+                {status === "idle" ? <IconPlay size={16} /> : <IconPause size={16} />}
+              </IconButton>
+            ) : (
+              <span className="w-9 shrink-0" />
+            )}
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -528,6 +631,7 @@ function EpisodeRow({
   work,
   ep,
   index,
+  last,
   handle,
   expanded,
   onToggle,
@@ -538,6 +642,7 @@ function EpisodeRow({
   work: WorkDetail;
   ep: Episode;
   index: number;
+  last: boolean;
   handle?: React.ReactNode;
   expanded: boolean;
   onToggle: () => void;
@@ -550,7 +655,11 @@ function EpisodeRow({
   const setWork = useSetWork();
   const lib = work.origin === "library";
   const [renaming, setRenaming] = useState(false);
-  const kinds = [...new Set(ep.assets.map((a) => a.mediaType))];
+  // 属于整部作品的文档虽然挂在这一集上，不在这里列
+  const files = ep.assets.filter((a) => a.scope !== "work");
+  const belongs = ep.assets.filter((a) => a.scope === "work");
+  const kinds = [...new Set(files.filter((a) => a.role !== "attachment").map((a) => a.mediaType))];
+  const extras = files.filter((a) => a.role === "attachment");
 
   // 回车、Esc 之后输入框被拿掉，浏览器还会再报一次失焦：一次改名只处理一回，Esc 也不能被失焦当成确认
   const renameDone = useRef(false);
@@ -568,10 +677,10 @@ function EpisodeRow({
   };
 
   return (
-    <div className="border-b border-line-soft last:border-b-0" data-testid="episode" data-episode-id={ep.id}>
+    <div data-testid="episode" data-episode-id={ep.id}>
       <div className={cx("flex items-center gap-3 py-2.5 pr-4", lib ? "pl-5" : "pl-2")}>
         {handle}
-        <span className="w-7 shrink-0 font-mono text-[13px] text-faint">{String(index + 1).padStart(2, "0")}</span>
+        <span className="w-10 shrink-0 font-mono text-[13px] text-muted">{index + 1}</span>
         {renaming ? (
           <input
             autoFocus
@@ -592,19 +701,22 @@ function EpisodeRow({
             onClick={onToggle}
             aria-expanded={expanded}
             data-testid="ep-toggle"
-            className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-left"
+            className={cx("flex min-h-11 min-w-0 flex-1 flex-col justify-center gap-x-4 text-left", columns)}
           >
-            <span className="font-semibold" data-testid="ep-title">
-              {ep.title}
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 break-words" data-testid="ep-title">
+                {ep.title}
+              </span>
+              <IconChevron size={13} className={cx("shrink-0 text-faint transition", expanded && "rotate-90")} />
             </span>
-            {ep.duration != null && <span className="text-[13px] text-muted">{fmtDur(ep.duration)}</span>}
-            <span className="flex gap-1.5">
-              {kinds.map((k) => (
+            <span className="flex items-center gap-2 text-[13px] text-ink-2">
+              {ep.duration != null && fmtDur(ep.duration)}
+              {kinds.filter((k) => k !== "audio" || ep.duration == null).map((k) => (
                 <MediaTag key={k} type={k} />
               ))}
+              {files.length === 0 && <span className="text-muted">{t("还没有文件")}</span>}
             </span>
-            {ep.assets.length === 0 && <span className="text-[13px] text-faint">{t("还没有文件")}</span>}
-            <IconChevron size={14} className={cx("ml-auto shrink-0 text-faint transition", expanded && "rotate-90")} />
+            <span className="truncate text-[13px] text-muted">{extras.map((a) => a.title ?? a.fileName).join(t("、"))}</span>
           </button>
         )}
         {upload && (
@@ -613,17 +725,19 @@ function EpisodeRow({
             {Math.round(upload.progress * 100)}%
           </span>
         )}
-        {!lib && (
+        {lib ? (
+          <span className="hidden w-9 shrink-0 lg:block" />
+        ) : (
           <Menu
             items={[
               { label: t("重命名"), onSelect: startRename },
               { label: t("上移"), onSelect: () => onMove(-1), disabled: index === 0 },
-              { label: t("下移"), onSelect: () => onMove(1), disabled: index === work.episodes.length - 1 },
+              { label: t("下移"), onSelect: () => onMove(1), disabled: last },
               {
                 label: t("删除这一集"),
                 danger: true,
                 onSelect: async () => {
-                  if (!(await confirm({ title: t("删除「{name}」？", { name: ep.title }), body: t("这一集和它的 {n} 个文件会一起删除，不能撤销。", { n: ep.assets.length }), action: t("删除"), danger: true }))) return;
+                  if (!(await confirm({ title: t("删除「{name}」？", { name: ep.title }), body: belongs.length ? t("这一集和它的 {n} 个文件会一起删除，包括整部作品的「{names}」，不能撤销。", { n: ep.assets.length, names: belongs.map((a) => a.fileName).join(t("、")) }) : t("这一集和它的 {n} 个文件会一起删除，不能撤销。", { n: ep.assets.length }), action: t("删除"), danger: true }))) return;
                   await act(() => api(`/episodes/${ep.id}`, { method: "DELETE" }), { invalidate: [keys.work(work.id), keys.works] });
                 },
               },
@@ -634,7 +748,7 @@ function EpisodeRow({
 
       {expanded && (
         <div className={cx("flex flex-col gap-2 pr-6 pb-5", lib ? "pl-16" : "pl-6 sm:pl-[76px]")}>
-          {ep.assets.map((a) => (lib ? <LibraryAssetRow key={a.id} asset={a} /> : <AssetRow key={a.id} work={work} asset={a} />))}
+          {files.map((a) => (lib ? <LibraryAssetRow key={a.id} asset={a} /> : <AssetRow key={a.id} work={work} asset={a} />))}
           {!lib && (
             <>
               <DropZone onFiles={onUpload} testId="episode-file">
@@ -738,7 +852,7 @@ function DangerZone({ work }: { work: WorkDetail }) {
         <span className="text-[13px] text-danger-text">
           {lib
             ? t("App 里将看不到它，媒体目录里的文件不会被删除。之后可以在「媒体库」页恢复。")
-            : t("连同 {episodes} 集和全部 {files} 个文件一起删除，不能撤销。", { episodes: work.episodes.length, files })}
+            : t("连同全部 {n} 个文件一起删除，不能撤销。", { n: files })}
         </span>
       </div>
       <Button

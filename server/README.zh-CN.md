@@ -29,7 +29,7 @@ bun run dev        # 先打包管理后台再启动，改了后台源码会自�
 
 ```bash
 scripts/build-server.sh                 # 输出到 server/dist/：linux-x64（baseline，不要求 AVX2）、linux-arm64、darwin-arm64
-TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia-server-0.11.0-linux-x64
+TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia-server-0.12.0-linux-x64
 ```
 
 - 每个约 90 MB（linux）/ 60 MB（macOS），gzip 后约三分之一；在 glibc 2.17 起的系统上都能运行。
@@ -70,7 +70,7 @@ NAS（群晖 / 威联通套件、Unraid、TrueNAS、CasaOS、Umbrel、飞牛）�
 | `TINGVIA_TRUST_PROXY` | 关 | `1`：服务端在反向代理后面。限流按 `X-Forwarded-For` 的最后一跳算客户端 IP，`X-Forwarded-Proto: https` 时会话 Cookie 带 `Secure`。**不在代理后面时不要开**，否则任何人都能伪造 IP。见「从外网访问」 |
 | `TINGVIA_NAS_DESKTOP_PORTS` | `5666,5667` | 只用于飞牛原生应用：飞牛桌面的端口，允许它把后台嵌进页面（用飞牛的文件夹选择框）。改过飞牛桌面端口时设置（飞牛套件改用「应用设置」里的「飞牛桌面端口」） |
 | `TINGVIA_FFPROBE` | `PATH` 里的 `ffprobe` | 可选。内置的元数据读取（music-metadata）读不出时长 / 章节时用它补 |
-| `TINGVIA_FFMPEG` | `PATH` 里的 `ffmpeg` | 媒体库缺少封面时从视频取帧。Docker 镜像内置，其他部署可自行安装 |
+| `TINGVIA_FFMPEG` | `PATH` 里的 `ffmpeg` | 媒体库缺少封面时从视频取帧。Docker 镜像内置，其他部署第一次生成有声版时会自动下载 |
 | `TINGVIA_OPEN_BROWSER` | 开 | 仅 Windows exe：`0` 启动后不自动打开管理后台 |
 | `TINGVIA_FIREWALL` | 开 | 仅 Windows exe：`0` 第一次运行时不添加防火墙规则 |
 
@@ -95,6 +95,38 @@ NAS（群晖 / 威联通套件、Unraid、TrueNAS、CasaOS、Umbrel、飞牛）�
 - **公告**：标题、正文（可选，最多 500 字）、可选的链接作品（App 里显示「去听」）和开始 / 结束时间，可以撤下、重新发布。显示在 App 首页最上面，每台设备看过收起后同一条不再出现（改了内容也不会再弹出）；同时有几条时 App 先显示最新的一条。
 
 App 每次同步时通过 `GET /api/v1/home` 整份拉取（协议 1.1，见 `spec/openapi.yaml`）。
+
+## 生成有声版
+
+用自然的 AI 声音把 EPUB 变成有声书。免费，服务端自带，在后台慢慢生成：NAS 上一本长书可能要十几个小时，没生成好的时候 App 先用手机自己的声音朗读。每一章就是一集（一个 m4a），转好一章就能听一章。文件存在服务端的数据目录里，媒体目录始终只读。
+
+1. **选合成来源**：
+   - **这台服务器**（不用设置）：服务端自己用 CPU 合成（Kokoro）。第一次用时下载语音模型，约 400 MB。需要约 1 GB 空闲内存（总内存 2 GB 以上），以最低优先级运行。Intel N100 上大约是成品时长的 1.5 倍，10 小时的书要 15 小时左右；更快的电脑用时更短。
+   - **自己的 Mac**（音质最好，在后台「设置 → 朗读」里添加）：在 Apple 芯片的 Mac 上运行 [`tts-worker/`](tts-worker/README.md) 里的语音服务。用的是 CosyVoice2，中英文都自然，文字不出你的网络。服务端本身跑在哪里都行，比如 NAS。Mac 主动连服务器，断网、睡眠之后自己接着转。
+   - **AI Agent 所在的电脑**：接了 Agent 并给了「转书」权限时，可以让它领一本，用那台电脑上的任何语音程序转。
+   - **OpenAI 兼容 API**（`POST {地址}/audio/speech`，也在那里添加）：OpenAI，或自己部署的 Kokoro-FastAPI 等。文字会发给这个地址，费用按对方的价格算。
+2. **生成**：打开作品，在 EPUB 旁边点「生成有声版」，选声音，可以先试听开头。
+3. 在「有声版任务」页**看进度**，可以暂停、继续、取消。每个来源一次生成一本，不同来源可以同时进行，服务端重启后从断点继续。电脑离线时显示在等它，连回来自动接着转。某一句一直失败时任务会停下并写明原因，点「继续」接着做。
+
+- **收听**：每一章和普通的一集一样播放，老版本 App 也能听。协议里作品的 `contents` 是电子书的目录和每章状态，`conversion` 是整体进度，每章音频的 `timelineUrl` 是逐句的时间（见 `spec/openapi.yaml`，1.4）。
+- 只有作品的电子书能转，而且作品里没有自己的音频、视频。封面、版权页、目录页会跳过。
+- 同时只有一份有声书。重新生成时旧的留到新的全部完成再换掉，听到哪不会丢。EPUB 从媒体目录里消失时有声版一起消失，30 天内放回来会一起恢复。
+- 文件元数据、后台和网页收听里都注明 AI 合成。
+- 需要 ffmpeg：Docker 镜像自带；其他部署方式，`PATH` 里没有、也没用 `TINGVIA_FFMPEG` 指定时，第一次用会自动下载一份静态版（约 30 MB）。
+- 「这台服务器」支持 Linux（x64、arm64）、macOS 和 Windows x64。Linux 上需要 glibc，Docker 镜像自带一份；不用 Docker 的 Alpine 请选别的来源。
+- 「这台服务器」下载的是第三方软件，各有自己的许可证：Kokoro-82M v1.1-zh 和 sherpa-onnx（Apache-2.0）、espeak-ng 发音数据和 ffmpeg 静态版（GPL-3.0）。从官方地址或镜像下载，核对固定的校验值；安装包里都不带（Docker 镜像里有 Alpine 的 ffmpeg）。
+- 只为你有权这样使用的书生成。
+
+## 文字跟着录音走
+
+作品有自己的音频或视频，又有 EPUB 电子书（自带的，或者配对来的），服务端可以把录音听一遍，找出书里每句话念在哪里。之后播放时文字一句句跟着走，和生成的有声书一样。
+
+- 在后台打开作品，从那里开始；也可以让有「转书」权限的 Agent 开始。不会自己开始。在后台以最低优先级运行，和上面的「这台服务器」排一个队：10 小时的书在 Intel N100 上一个多小时。可以暂停，服务端重启后接着做。
+- 文件、章节、顺序不用对齐：一个文件可以有好几章，一章也可以分在几个文件里。片头、广告、和书不一样的段落留空。没把握的句子不标，和书对不上的录音整个不用。
+- 做过的作品会一直保持最新：加了、换了录音，或者电子书变了，只重做受影响的文件。
+- 不改你的文件，声音和文字都不出服务器。结果存在数据目录里，可以在后台删除。
+- 现在只支持中文和英文的书。总内存至少 2 GB（运行时最多用约 1.3 GB），支持的系统和上面的「这台服务器」一样。
+- 第一次用时下载第三方模型，核对固定的校验值，安装包里都不带：中文用 [Zipformer CTC](https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03)（Apache-2.0，约 370 MB）；英文用 NVIDIA 和 Suno.ai 的 [Parakeet TDT-CTC 110M](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m)，许可证是 [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/)（转换成 ONNX 并量化成 8 位，约 130 MB）；还有 [Silero VAD](https://github.com/snakers4/silero-vad)（MIT）。运行库是 sherpa-onnx（Apache-2.0）。内置的读音表来自 [pinyin-data](https://github.com/mozillazg/pinyin-data)、[pypinyin](https://github.com/mozillazg/python-pinyin)（MIT）和 [OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）。
 
 ## 访问模式
 

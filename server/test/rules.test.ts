@@ -3,6 +3,7 @@ import { join } from "node:path";
 import {
   applying,
   AUDIO_EXTENSIONS,
+  BOOK_FALLBACK,
   chineseNumber,
   COVER_NAMES,
   DOCUMENT_EXTENSIONS,
@@ -40,6 +41,7 @@ type PlanCase = {
     author?: string;
     embeddedCover?: string | null;
     files?: string[];
+    documents?: { book: string | null; work: string[]; containers: string[] };
     episodes?: {
       key: string;
       title: string;
@@ -60,6 +62,7 @@ test("常量和 rules.json 一致", () => {
   expect(SUBTITLE_LANGUAGES).toEqual(new Set(rules.subtitleLanguages));
   expect(IMAGE_EXTENSIONS).toEqual(rules.imageExtensions);
   expect(COVER_NAMES).toEqual(rules.coverNames);
+  expect(BOOK_FALLBACK as string[]).toEqual(rules.bookFallbackTypes);
   expect(TIMELINE_GROUP).toBe(rules.timelineGroup);
   expect(IGNORED_NAMES).toEqual(new Set(rules.ignoredNames));
   for (const ext of ["ogg", "opus", "webp", "doc", "mkv"]) expect(mediaType(`x.${ext}`)).toBeNull();
@@ -121,6 +124,19 @@ describe("导入计划", () => {
         expect(p!.embeddedCover ? new TextDecoder().decode(p!.embeddedCover) : null).toBe(e.embeddedCover);
       }
       if (e.files) expect(planFiles(p!)).toEqual(e.files);
+      if (e.documents) {
+        const all = p!.episodes.flatMap((x) => x.assets);
+        // 只比有哪些，不比先后：纯中文文件名的排序两边可能不同
+        expect({
+          book: all.filter((a) => a.isBook).map((a) => a.path),
+          work: all.filter((a) => a.scope === "work").map((a) => a.path).sort(),
+          containers: p!.episodes.filter((x) => x.role === "documents").map((x) => x.key).sort(),
+        }).toEqual({
+          book: e.documents.book == null ? [] : [e.documents.book],
+          work: [...e.documents.work].sort(),
+          containers: [...e.documents.containers].sort(),
+        });
+      }
       if (!e.episodes) return;
       expect(p!.episodes.length).toBe(e.episodes.length);
       p!.episodes.forEach((actual, i) => {

@@ -30,6 +30,10 @@ export type Config = {
   nasDesktopPorts: number[];
   /** 飞牛套件的「应用设置」里填的桌面端口（每次现读，填了就加上），见 nasDesktopPortsNow */
   nasDesktopPortsFile: string | null;
+  // 「生成有声版」合并音频用的 ffmpeg（TINGVIA_FFMPEG）；没设置就在 PATH 里找
+  ffmpeg: string | null;
+  // 内置语音的合成进程用什么启动（TINGVIA_TTS_LAUNCHER，Docker 镜像里设好了）
+  ttsLauncher: string | null;
 };
 
 export type NasKind = "synology" | "fnos";
@@ -60,6 +64,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     nas: env.TINGVIA_NAS === "synology" || env.TINGVIA_NAS === "fnos" ? env.TINGVIA_NAS : null,
     nasDesktopPorts: parsePorts(env.TINGVIA_NAS_DESKTOP_PORTS) ?? [5666, 5667],
     nasDesktopPortsFile: env.TINGVIA_NAS_DESKTOP_PORTS_FILE || null,
+    ffmpeg: env.TINGVIA_FFMPEG || null,
+    ttsLauncher: env.TINGVIA_TTS_LAUNCHER || null,
   };
 }
 

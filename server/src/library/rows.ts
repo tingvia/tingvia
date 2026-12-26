@@ -1,4 +1,4 @@
-import { inArray, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, eq, inArray, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import type { DB } from "../db";
 import { assets, episodes, libraryFiles, works, type Chapter } from "../db/schema";
 import type { FileRow } from "./types";
@@ -6,9 +6,9 @@ import { groupBy } from "./util";
 
 // 批量读库：扫描一次要比对几万行，逐条查、逐列转换都会长时间占住事件循环
 
-export type EpisodeRow = Pick<typeof episodes.$inferSelect, "id" | "workId" | "index" | "title" | "libraryKey" | "deletedAt">;
-/** chapters 是没解析的 JSON，和 chaptersText() 比 */
-export type AssetRow = Omit<typeof assets.$inferSelect, "title" | "chapters" | "createdAt" | "updatedAt"> & { chapters: string | null };
+export type EpisodeRow = Pick<typeof episodes.$inferSelect, "id" | "workId" | "index" | "title" | "libraryKey" | "role" | "deletedAt">;
+/** chapters 是没解析的 JSON，和 chaptersText() 比；isBook 是 0 / 1 */
+export type AssetRow = Omit<typeof assets.$inferSelect, "title" | "chapters" | "isBook" | "createdAt" | "updatedAt"> & { chapters: string | null; isBook: number };
 
 /** 要写的作品在库里现在的样子：一次读出来，逐集逐资源查库的话几万集要好几秒 */
 export type State = {
@@ -23,15 +23,16 @@ export const EMPTY_STATE: State = { works: new Map(), episodes: new Map(), episo
 /** 这些作品连同它们的集和资源，外加指定的集（和集里的资源）、资源（可能还挂在别的作品下面） */
 export function loadState(db: DB, workIds: string[], episodeIds: string[], assetIds: string[]): State {
   if (workIds.length + episodeIds.length + assetIds.length === 0) return EMPTY_STATE;
-  const episodeColumns = pickColumns(episodes, ["id", "workId", "index", "title", "libraryKey", "deletedAt"]);
-  const assetColumns = pickColumns(assets, ["id", "episodeId", "role", "mediaType", "mimeType", "fileName", "filePath", "fileSize", "duration", "chapters", "timelineGroup", "sortOrder", "deletedAt"]);
+  const episodeColumns = pickColumns(episodes, ["id", "workId", "index", "title", "libraryKey", "role", "deletedAt"]);
+  const assetColumns = pickColumns(assets, ["id", "episodeId", "role", "mediaType", "mimeType", "fileName", "filePath", "fileSize", "duration", "chapters", "timelineGroup", "sortOrder", "scope", "isBook", "deletedAt"]);
   const episodesById = new Map<string, EpisodeRow>();
   const assetsById = new Map<string, AssetRow>();
+  // 服务端生成的集和资源（origin = generated）不归扫描器管：不读进来，就不会当成「消失的文件」删掉（去留见 tts/attach.ts）
   const addEpisodes = (where: SQL) => {
-    for (const r of rawRows<EpisodeRow>(db, episodes, episodeColumns, where)) episodesById.set(r.id, r);
+    for (const r of rawRows<EpisodeRow>(db, episodes, episodeColumns, and(where, eq(episodes.origin, "library")))) episodesById.set(r.id, r);
   };
   const addAssets = (where: SQL) => {
-    for (const r of rawRows<AssetRow>(db, assets, assetColumns, where)) assetsById.set(r.id, r);
+    for (const r of rawRows<AssetRow>(db, assets, assetColumns, and(where, eq(assets.origin, "library")))) assetsById.set(r.id, r);
   };
   addEpisodes(inList(episodes.workId, workIds));
   addAssets(inArray(assets.episodeId, db.select({ id: episodes.id }).from(episodes).where(inList(episodes.workId, workIds))));

@@ -6,6 +6,7 @@ import type { AppContext } from "../context";
 import { newId } from "../lib/crypto";
 import { apiError } from "../lib/errors";
 import { msg } from "../i18n";
+import { pairedTargets } from "../agents/links";
 
 // 首页推荐和服务器公告：后台编辑，客户端从 /home 一次拿到（spec/openapi.yaml `/home`）。
 
@@ -42,12 +43,23 @@ const noticeDto = (n: NoticeRow, workLive: boolean) => ({
 
 /** 客户端 /home：没结束的推荐（作品还在的）和没撤下、没结束的公告 */
 export function homeFeed(db: DB, now = Date.now()) {
-  const fs = db.select().from(featured).orderBy(asc(featured.sortOrder)).all().filter((f) => notEnded(f.endsAt, now));
+  // 电子书配给了有声书：客户端看不到电子书那部了，推荐和公告改指有声书；有声书自己也在推荐里就不重复
+  const pairs = pairedTargets(db);
+  const all = db.select().from(featured).orderBy(asc(featured.sortOrder)).all().filter((f) => notEnded(f.endsAt, now));
+  const shown = new Set(all.map((f) => f.workId));
+  const fs = all.flatMap((f) => {
+    const target = pairs.get(f.workId);
+    if (!target) return [f];
+    if (shown.has(target)) return [];
+    shown.add(target);
+    return [{ ...f, workId: target }];
+  });
   const ns = db
     .select()
     .from(notices)
     .where(isNull(notices.withdrawnAt))
     .all()
+    .map((n) => ({ ...n, workId: n.workId && (pairs.get(n.workId) ?? n.workId) }))
     .filter((n) => notEnded(n.endsAt, now))
     .sort((a, b) => (b.startsAt ?? b.createdAt) - (a.startsAt ?? a.createdAt));
   const live = liveWorkIds(db, [...fs.map((f) => f.workId), ...ns.map((n) => n.workId)]);

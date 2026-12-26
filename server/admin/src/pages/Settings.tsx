@@ -11,6 +11,7 @@ import { IconLock } from "../ui/icons";
 import { QueryError, StaleNotice } from "../ui/LoadError";
 import { isComposing, useSubmit } from "../ui/submit";
 import { Button, Card, cx, Field, Input, Mono, PageHeader, Segmented, Textarea } from "../ui/kit";
+import { TtsSection } from "./TtsSettings";
 
 const MODES: { value: AccessMode; title: Key; desc: Key }[] = [
   { value: "invite", title: "邀请|访问模式", desc: "推荐。邀请码可以用几次、可以设有效期，适合家人朋友一起用。" },
@@ -189,6 +190,10 @@ function SettingsForm({ settings: s }: { settings: Settings }) {
             <Switch checked={draft.devicePairing} onChange={(v) => set("devicePairing", v)} label={t("允许设备配对")} />
           </div>
         )}
+      </Section>
+
+      <Section title={t("朗读|设置")}>
+        <TtsSection />
       </Section>
 
       <Section title={t("后台外观")}>

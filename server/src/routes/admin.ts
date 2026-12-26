@@ -21,12 +21,21 @@ import { RateLimiter } from "../lib/rate-limit";
 import { clientIp, isLanClient, rateKey } from "../lib/client-ip";
 import { jsonBody } from "../lib/body";
 import { servablePath } from "../lib/safe-path";
+import { followAdminRoutes } from "./follow";
 import { managedRelative, storedToAbsolute } from "../lib/managed-path";
 import { detectType, probeMedia, type MediaType } from "../media/probe";
-import { isIgnored } from "../library/rules";
+import { isDocument, isIgnored } from "../library/rules";
+import { assignDocuments, convertibleWorks, documentPlacements, DOCUMENTS_OVERRIDE, resetDocuments, settleDocuments, type DocumentChange } from "../library/documents";
 import { directoryReadError } from "../library/scanner";
-import { workDetail, workSummary, episodeCounts } from "../serialize";
+import { workDetail, workSummary, episodeCounts, type EpisodeCount } from "../serialize";
+import { assetResponse } from "./asset-file";
 import { homeAdminRoutes } from "./home";
+import { jobSourceKind, ttsAdminRoutes } from "./tts";
+import { agentAdminRoutes } from "./agents";
+import { noteDocumentEdits, noteManualEdits } from "../agents/changes";
+import { pairingOf, syncPairs } from "../agents/links";
+import { isOffline } from "../tts";
+import { generatedInfo, syncGenerated } from "../tts/attach";
 
 const SESSION_TTL_MS = 30 * 24 * 3600_000;
 const LOGIN_WINDOW_MS = 15 * 60_000;
@@ -90,17 +99,85 @@ export function adminRoutes(ctx: AppContext) {
   /** 换封面：同一部作品排队 */
   const coverQueue = keyedQueue();
   const isLibrary = (workId: string) => db.select({ origin: works.origin }).from(works).where(eq(works.id, workId)).get()?.origin === "library";
+  const generatedLocked = (c: Context) => apiError(c, 409, "generated_episode", "转好的章跟着有声书一起管理，不能单独修改");
   const libraryLocked = (c: Context) =>
     apiError(c, 409, "library_work", "媒体库作品的集和资源由文件夹决定，请直接修改媒体目录里的文件");
   /** 后台用的作品摘要：多带来源（媒体库 / 上传） */
-  const adminSummary = (w: typeof works.$inferSelect, count: number) => ({
+  const adminSummary = (w: typeof works.$inferSelect, count: EpisodeCount | undefined) => ({
     ...workSummary(w, count),
     origin: w.origin,
     libraryId: w.libraryId,
     libraryPath: w.libraryPath,
     overrides: w.overrides,
   });
-  const adminDetail = (w: typeof works.$inferSelect) => ({ ...workDetail(db, w), origin: w.origin, libraryId: w.libraryId, libraryPath: w.libraryPath, overrides: w.overrides });
+  /**
+   * 后台的作品详情：在客户端的详情上多带来源；每个资源多带 origin，转好的音频带来源和声音（后台注明「AI 合成」），
+   * 文档带进行中的任务。sound / ebook / attachments 是作品页「声音、电子书、附件」三块
+   */
+  const adminDetail = async (c: Context, w: typeof works.$inferSelect) => {
+    const lang = langOf(c);
+    const d = await workDetail(ctx, w, lang);
+    const ids = d.episodes.flatMap((e) => e.assets.map((a) => a.id));
+    const gen = generatedInfo(db, ids);
+    const jobs = new Map(ctx.tts.activeFor(ids).map((j) => [j.documentAssetId, j]));
+    const files = d.episodes.flatMap((e) => e.assets.map((a) => ({ ...a, episodeId: e.id, episodeTitle: e.title })));
+    const audio = files.filter((a) => a.mediaType === "audio" || a.mediaType === "video");
+    const own = audio.filter((a) => !gen.has(a.id));
+    const made = audio.filter((a) => gen.has(a.id));
+    const seconds = (list: typeof audio) => Math.round(list.filter((a) => a.role === "primary").reduce((n, a) => n + (a.duration ?? 0), 0));
+    const size = (list: typeof audio) => list.reduce((n, a) => n + a.fileSize, 0);
+    const docs = files.filter((a) => isDocument(a.mediaType));
+    const book = docs.find((a) => a.isBook);
+    const bookDoc = book && ctx.tts.document(book.id);
+    const blocker = bookDoc ? ctx.tts.blocker(bookDoc) : null;
+    const job = book && jobs.get(book.id);
+    const g = made[0] && gen.get(made[0].id);
+    const documentDto = (a: (typeof docs)[number]) => ({ assetId: a.id, fileName: a.fileName, title: a.title, mediaType: a.mediaType, fileSize: a.fileSize, episodeId: a.episodeId, episodeTitle: a.episodeTitle });
+    return {
+      ...d,
+      episodes: d.episodes.map((e) => ({
+        ...e,
+        origin: e.assets.some((a) => gen.has(a.id)) ? ("generated" as const) : ("library" as const),
+        assets: e.assets.map((a) => {
+          const g = gen.get(a.id);
+          const j = jobs.get(a.id);
+          return {
+            ...a,
+            origin: g ? ("generated" as const) : ("library" as const),
+            generated: g ? { jobId: g.jobId, documentAssetId: g.documentAssetId, sourceName: ctx.tts.labels(g, lang).worker, model: g.model, voice: ctx.tts.labels(g, lang).voice, createdAt: new Date(g.createdAt).toISOString() } : null,
+            ttsJob: j ? { id: j.id, status: j.status, offline: isOffline(j) } : null,
+          };
+        }),
+      })),
+      /** 多带 sourceKind：转它的那台已经断开时（null）界面请人换一台，不写「在等电脑」 */
+      conversion: d.conversion && job ? { ...d.conversion, sourceKind: jobSourceKind(ctx.tts, job) } : d.conversion && { ...d.conversion, sourceKind: null },
+      sound: {
+        /** own：自己的录音；generated：转出来的；none：还没有 */
+        kind: own.length > 0 ? "own" : made.length > 0 ? "generated" : "none",
+        files: own.length || made.length,
+        seconds: seconds(own.length > 0 ? own : made),
+        bytes: size(own.length > 0 ? own : made),
+        generated: g ? { jobId: g.jobId, model: g.model, ...ctx.tts.labels(g, lang), createdAt: new Date(g.createdAt).toISOString() } : null,
+        /** 现在能不能转成有声书（或换个声音重新转），不能的话为什么 */
+        convertible: convertibleWorks(db, w.id).has(w.id),
+        reason: blocker ? { code: blocker.code, message: blocker.msg.render(lang) } : null,
+        jobId: job?.id ?? null,
+      },
+      ebook: book ? documentDto(book) : null,
+      /** Agent 配对的：pairedEbook 这部有声书配的电子书，pairedInto 这部电子书配给了谁 */
+      ...pairingOf(db, w.id),
+      attachments: {
+        work: docs.filter((a) => a.scope === "work" && !a.isBook).map(documentDto),
+        episode: docs.filter((a) => a.scope === "episode").map(documentDto),
+      },
+      /** 归属是手动定的，规则不再改 */
+      documentsPinned: w.overrides.includes(DOCUMENTS_OVERRIDE),
+      origin: w.origin,
+      libraryId: w.libraryId,
+      libraryPath: w.libraryPath,
+      overrides: w.overrides,
+    };
+  };
 
   // ───────────── 会话 ─────────────
 
@@ -124,6 +201,8 @@ export function adminRoutes(ctx: AppContext) {
     if (!password || !hash || !(await Bun.password.verify(password, hash))) {
       return apiError(c, 401, "wrong_password", "密码错误");
     }
+    loginLimiter.refund(ipKey);
+    if (!isLanClient(c, ctx.config.trustProxy)) loginGlobal.refund("all");
     const token = randomToken();
     const now = Date.now();
     db.delete(adminSessions).where(lte(adminSessions.expiresAt, now)).run();
@@ -149,11 +228,25 @@ export function adminRoutes(ctx: AppContext) {
   app.get("/login-hint", (c) => c.json({ nas: ctx.config.nas }));
 
   app.use("*", adminAuth(ctx));
+  // 后台删了、隐藏了、改了作品：配对的电子书跟着生效或失效
+  app.use("*", async (c, next) => {
+    await next();
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+      syncPairs(db);
+      ctx.follow.sync();
+    }
+  });
 
   app.get("/session", (c) => c.json({ ok: true }));
 
   // 推荐、公告（routes/home.ts）
   app.route("/", homeAdminRoutes(ctx));
+  // 生成有声版（routes/tts.ts）
+  app.route("/", ttsAdminRoutes(ctx));
+  // 文字跟着录音走（routes/follow.ts）
+  app.route("/", followAdminRoutes(ctx));
+  // Agent 的令牌、改动记录（routes/agents.ts）
+  app.route("/", agentAdminRoutes(ctx));
 
   // ───────────── 设置 ─────────────
 
@@ -261,7 +354,8 @@ export function adminRoutes(ctx: AppContext) {
       .orderBy(desc(works.updatedAt))
       .all();
     const counts = episodeCounts(db, rows.map((w) => w.id));
-    return c.json({ items: rows.map((w) => adminSummary(w, counts.get(w.id) ?? 0)) });
+    const convertible = convertibleWorks(db);
+    return c.json({ items: rows.map((w) => ({ ...adminSummary(w, counts.get(w.id)), convertible: convertible.has(w.id) })) });
   });
 
   app.post("/works", async (c) => {
@@ -287,12 +381,12 @@ export function adminRoutes(ctx: AppContext) {
         updatedAt: now,
       })
       .run();
-    return c.json(adminDetail(liveWork(id)!), 201);
+    return c.json(await adminDetail(c, liveWork(id)!), 201);
   });
 
-  app.get("/works/:id", (c) => {
+  app.get("/works/:id", async (c) => {
     const w = liveWork(c.req.param("id"));
-    return w ? c.json(adminDetail(w)) : apiError(c, 404, "not_found", "作品不存在");
+    return w ? c.json(await adminDetail(c, w)) : apiError(c, 404, "not_found", "作品不存在");
   });
 
   app.patch("/works/:id", async (c) => {
@@ -317,7 +411,10 @@ export function adminRoutes(ctx: AppContext) {
       patch.overrides = [...new Set([...w.overrides, ...owned])];
     }
     db.update(works).set(patch).where(eq(works.id, w.id)).run();
-    return c.json(adminDetail(liveWork(w.id)!));
+    // 电子书先取和作品同名的
+    if (patch.title !== undefined && patch.title !== w.title) settleDocuments(db, w.id);
+    noteManualEdits(db, w, liveWork(w.id));
+    return c.json(await adminDetail(c, liveWork(w.id)!));
   });
 
   app.delete("/works/:id", async (c) => {
@@ -367,9 +464,43 @@ export function adminRoutes(ctx: AppContext) {
     const w = liveWork(c.req.param("id"));
     if (!w || w.origin !== "library") return apiError(c, 404, "not_found", "作品不存在");
     if (w.overrides.includes("cover")) await removeManaged(w.coverPath);
+    const documents = documentPlacements(db, w.id);
     db.update(works).set({ overrides: [] }).where(eq(works.id, w.id)).run();
     if (w.libraryId && ctx.libraries.get(w.libraryId)) await ctx.libraries.scan(w.libraryId);
-    return c.json(adminDetail(liveWork(w.id)!));
+    noteManualEdits(db, w, liveWork(w.id));
+    noteDocumentEdits(db, w, documents);
+    return c.json(await adminDetail(c, liveWork(w.id)!));
+  });
+
+  /**
+   * 改文档的归属：{ changes: [{ assetId, place: "book" | "work" | "episode", episodeId? }] }，一次改几份，有一份不对就都不改。
+   * 媒体库作品也能改（不动文件），之后扫描不再覆盖
+   */
+  app.put("/works/:id/documents", async (c) => {
+    const w = liveWork(c.req.param("id"));
+    if (!w) return apiError(c, 404, "not_found", "作品不存在");
+    const body = await jsonBody<{ changes?: DocumentChange[] }>(c, { changes: "array" });
+    if (body instanceof Response) return body;
+    const changes = body.changes ?? [];
+    if (changes.some((x) => typeof x?.assetId !== "string" || !["book", "work", "episode"].includes(x.place) || (x.episodeId !== undefined && typeof x.episodeId !== "string"))) {
+      return apiError(c, 400, "invalid_request", "place 需为 book、work 或 episode");
+    }
+    const result = assignDocuments(db, w.id, changes);
+    if (result instanceof Msg) return apiError(c, 409, "conflict", result);
+    noteDocumentEdits(db, w, result.before);
+    return c.json(await adminDetail(c, liveWork(w.id)!));
+  });
+
+  /** 归属恢复成自动判断 */
+  app.delete("/works/:id/documents", async (c) => {
+    const w = liveWork(c.req.param("id"));
+    if (!w) return apiError(c, 404, "not_found", "作品不存在");
+    const documents = documentPlacements(db, w.id);
+    resetDocuments(db, w.id);
+    if (w.libraryId && ctx.libraries.get(w.libraryId)) await ctx.libraries.scan(w.libraryId);
+    noteDocumentEdits(db, w, documents);
+    const now = liveWork(w.id);
+    return now ? c.json(await adminDetail(c, now)) : apiError(c, 404, "not_found", "作品不存在");
   });
 
   // 客户端封面接口走设备令牌，后台预览需要单独的 Cookie 鉴权入口
@@ -403,10 +534,11 @@ export function adminRoutes(ctx: AppContext) {
       // 存相对 media 的路径（见 lib/managed-path.ts）
       const coverPath = managedRelative(ctx.config.mediaDir, path);
       db.update(works).set({ coverPath, coverMime: mime, overrides, updatedAt: Date.now() }).where(eq(works.id, w.id)).run();
+      noteManualEdits(db, now, liveWork(w.id));
       return liveWork(w.id) ?? null;
     }).finally(() => rm(tmp, { force: true }).catch(() => {}));
     if (!saved) return apiError(c, 404, "not_found", "作品不存在");
-    return c.json(adminDetail(saved));
+    return c.json(await adminDetail(c, saved));
   });
 
   // ───────────── 集 ─────────────
@@ -421,18 +553,19 @@ export function adminRoutes(ctx: AppContext) {
     if (!title) return apiError(c, 400, "invalid_request", "标题不能为空");
     const now = Date.now();
     const maxIndex =
-      db.select({ m: max(episodes.index) }).from(episodes).where(and(eq(episodes.workId, w.id), isNull(episodes.deletedAt))).get()?.m ?? 0;
+      db.select({ m: max(episodes.index) }).from(episodes).where(and(eq(episodes.workId, w.id), eq(episodes.origin, "library"), isNull(episodes.deletedAt))).get()?.m ?? 0;
     const id = newId();
     db.insert(episodes)
       .values({ id, workId: w.id, index: body.index ?? maxIndex + 1, title, description: body.description ?? null, createdAt: now, updatedAt: now })
       .run();
     touchWork(w.id, now);
-    return c.json(adminDetail(liveWork(w.id)!), 201);
+    return c.json(await adminDetail(c, liveWork(w.id)!), 201);
   });
 
   app.patch("/episodes/:id", async (c) => {
     const e = liveEpisode(c.req.param("id"));
     if (!e) return apiError(c, 404, "not_found", "集不存在");
+    if (e.origin === "generated") return generatedLocked(c);
     if (isLibrary(e.workId)) return libraryLocked(c);
     const body = await jsonBody<{ title?: string; description?: string | null; index?: number }>(c, { title: "string", description: "string|null", index: "number" });
     if (body instanceof Response) return body;
@@ -448,7 +581,7 @@ export function adminRoutes(ctx: AppContext) {
       .where(eq(episodes.id, e.id))
       .run();
     touchWork(e.workId, now);
-    return c.json(adminDetail(liveWork(e.workId)!));
+    return c.json(await adminDetail(c, liveWork(e.workId)!));
   });
 
   /** 按给定顺序重排（index 从 1 开始） */
@@ -463,24 +596,30 @@ export function adminRoutes(ctx: AppContext) {
     const now = Date.now();
     db.transaction((tx) => {
       ids.forEach((id, i) =>
-        tx.update(episodes).set({ index: i + 1, updatedAt: now }).where(and(eq(episodes.id, id), eq(episodes.workId, w.id))).run(),
+        tx.update(episodes).set({ index: i + 1, updatedAt: now }).where(and(eq(episodes.id, id), eq(episodes.workId, w.id), eq(episodes.origin, "library"))).run(),
       );
       tx.update(works).set({ updatedAt: now }).where(eq(works.id, w.id)).run();
     });
-    return c.json(adminDetail(liveWork(w.id)!));
+    return c.json(await adminDetail(c, liveWork(w.id)!));
   });
 
   app.delete("/episodes/:id", async (c) => {
     const e = liveEpisode(c.req.param("id"));
     if (!e) return apiError(c, 404, "not_found", "集不存在");
+    if (e.origin === "generated") return generatedLocked(c);
     if (isLibrary(e.workId)) return libraryLocked(c);
     const now = Date.now();
+    const files = db.select({ path: assets.filePath }).from(assets).where(and(eq(assets.episodeId, e.id), isNull(assets.deletedAt))).all();
     db.transaction((tx) => {
       tx.update(assets).set({ deletedAt: now, updatedAt: now }).where(and(eq(assets.episodeId, e.id), isNull(assets.deletedAt))).run();
       tx.update(episodes).set({ deletedAt: now, updatedAt: now }).where(eq(episodes.id, e.id)).run();
       tx.update(works).set({ updatedAt: now }).where(eq(works.id, e.workId)).run();
+      // 里面有电子书的话，转好的有声书一起删除
+      syncGenerated(tx as unknown as typeof db, now);
     });
-    await removeManaged(join(ctx.config.mediaDir, e.workId, e.id));
+    settleDocuments(db, e.workId, { now });
+    // 逐个删：目录里可能还有归到别的集的文档，归过来的文档也不在这个目录里
+    for (const f of files) await removeManaged(f.path);
     return c.body(null, 204);
   });
 
@@ -494,6 +633,7 @@ export function adminRoutes(ctx: AppContext) {
   app.put("/episodes/:id/assets", async (c) => {
     const e = liveEpisode(c.req.param("id"));
     if (!e) return apiError(c, 404, "not_found", "集不存在");
+    if (e.origin === "generated") return generatedLocked(c);
     if (isLibrary(e.workId)) return libraryLocked(c);
     const fileName = c.req.query("fileName")?.trim();
     if (!fileName) return apiError(c, 400, "invalid_request", "缺少 fileName");
@@ -540,12 +680,17 @@ export function adminRoutes(ctx: AppContext) {
       .run();
     db.update(episodes).set({ updatedAt: now }).where(eq(episodes.id, e.id)).run();
     touchWork(e.workId, now);
-    return c.json(adminDetail(liveWork(e.workId)!), 201);
+    settleDocuments(db, e.workId, { added: id, now });
+    return c.json(await adminDetail(c, liveWork(e.workId)!), 201);
   });
+
+  /** 后台试听转好的章。只给服务端自己生成的音频：用户的书和录音不从后台放 */
+  app.on(["GET", "HEAD"], "/assets/:id/stream", (c) => assetResponse(ctx, c, { generatedOnly: true }));
 
   app.patch("/assets/:id", async (c) => {
     const a = liveAsset(c.req.param("id"));
     if (!a) return apiError(c, 404, "not_found", "资源不存在");
+    if (a.origin === "generated") return apiError(c, 409, "generated_asset", "生成的有声版不能修改用途和进度组");
     if (isLibrary(liveEpisode(a.episodeId)!.workId)) return libraryLocked(c);
     const body = await jsonBody<{ role?: string; timelineGroup?: string | null; title?: string | null; sortOrder?: number }>(c, {
       role: "string",
@@ -579,16 +724,27 @@ export function adminRoutes(ctx: AppContext) {
         .run();
       tx.update(works).set({ updatedAt: now }).where(eq(works.id, ep.workId)).run();
     });
-    return c.json(adminDetail(liveWork(ep.workId)!));
+    return c.json(await adminDetail(c, liveWork(ep.workId)!));
   });
 
   app.delete("/assets/:id", async (c) => {
     const a = liveAsset(c.req.param("id"));
     if (!a) return apiError(c, 404, "not_found", "资源不存在");
+    // 生成的有声版：媒体库作品里也可以删（它不在媒体目录里）。删一章就是删整本，还在生成的先取消
+    if (a.origin === "generated") {
+      const g = generatedInfo(db, [a.id]).get(a.id);
+      if (g) await ctx.tts.remove(g.jobId);
+      return c.body(null, 204);
+    }
     const ep = liveEpisode(a.episodeId)!;
     if (isLibrary(ep.workId)) return libraryLocked(c);
     const now = Date.now();
-    db.update(assets).set({ deletedAt: now, updatedAt: now }).where(eq(assets.id, a.id)).run();
+    db.transaction((tx) => {
+      tx.update(assets).set({ deletedAt: now, updatedAt: now }).where(eq(assets.id, a.id)).run();
+      // 删的是电子书：转好的有声书一起删除（产物目录留到保留期后清理）
+      syncGenerated(tx as unknown as typeof db, now);
+    });
+    settleDocuments(db, ep.workId, { now });
     touchWork(ep.workId, now);
     await removeManaged(a.filePath);
     return c.body(null, 204);

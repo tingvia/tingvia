@@ -12,6 +12,10 @@ import { HomePage } from "./pages/Home";
 import { LibrariesPage } from "./pages/Libraries";
 import { AccessPage } from "./pages/Access";
 import { SettingsPage } from "./pages/Settings";
+import { AgentsPage } from "./pages/Agents";
+import { ChangesPage } from "./pages/Changes";
+import { ConvertPage } from "./pages/Convert";
+import { TtsJobsPage } from "./pages/TtsJobs";
 import { t, useLang } from "./i18n";
 import { applyTheme, loadTheme } from "./theme";
 import { FeedbackProvider, useToast } from "./ui/feedback";
@@ -96,6 +100,10 @@ function App() {
           <Route path="/home/:tab?">{(p) => <HomePage tab={p.tab === "notices" ? "notices" : "featured"} />}</Route>
           <Route path="/libraries" component={LibrariesPage} />
           <Route path="/access" component={AccessPage} />
+          <Route path="/tts/new/:id?">{(p) => <ConvertPage key={p.id ?? ""} id={p.id ?? null} />}</Route>
+          <Route path="/tts" component={TtsJobsPage} />
+          <Route path="/agents" component={AgentsPage} />
+          <Route path="/agents/changes/:id?">{(p) => <ChangesPage id={p.id ?? null} />}</Route>
           <Route path="/settings" component={SettingsPage} />
           {/* 旧地址 */}
           <Route path="/featured"><Redirect to="/home" replace /></Route>

@@ -9,7 +9,7 @@ IMAGE="${1:-}"
 W=$(mktemp -d); PREFIX="tingvia-user-$$"
 asroot() { docker run --rm --entrypoint sh -v "$W:/w" "$IMAGE" -c "$1"; }
 cleanup() {
-  docker ps -aq --filter "name=^$PREFIX-" | xargs -r docker rm -f >/dev/null 2>&1 || true
+  docker ps -aq --filter "name=^$PREFIX-" | xargs -r docker rm -fv >/dev/null 2>&1 || true
   asroot 'rm -rf /w/*' || true; rm -rf "$W"
 }
 trap cleanup EXIT
