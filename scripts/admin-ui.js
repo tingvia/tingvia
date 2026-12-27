@@ -219,11 +219,24 @@ const exe = findBrowser();
     const ok = hasLan ? saved.lanSuggestions.includes(placeholder) : placeholder === new URL(base).origin;
     if (!ok) throw new Error(`对外地址的占位文字是 ${placeholder}`);
   });
+  await step("出门在外的说明：从邀请卡片点过来自动展开，填 http 的外网地址会提醒", async () => {
+    await nav("设备与邀请").click();
+    await page.getByRole("button", { name: "生成邀请" }).click();
+    await page.locator("[data-testid=home-only] a").click();
+    const help = page.locator("[data-testid=away-help][open]");
+    await help.waitFor();
+    if (!(await help.innerText()).includes(`tailscale serve --bg ${new URL(base).port}`)) throw new Error("命令里的端口不对");
+    await page.fill("[data-testid=settings-form] input[name=publicUrl]", "http://100.101.102.103:8080");
+    await page.click("[data-testid=save-settings]");
+    await page.waitForSelector("[data-testid=http-warn]");
+  });
+  await shot("6a-away");
   await step("设置对外地址和局域网地址，二维码带上两个地址", async () => {
     await page.fill("[data-testid=settings-form] input[name=publicUrl]", "https://audio.example.com");
     await page.fill("[data-testid=settings-form] textarea[name=lanUrls]", "http://192.168.1.10:8080");
     await page.click("[data-testid=save-settings]");
     await page.waitForFunction(() => /audio\.example\.com（外网）、http:\/\/192\.168\.1\.10:8080（局域网）/.test(document.querySelector("[data-testid=addresses]").textContent));
+    if (await page.locator("[data-testid=http-warn]").count()) throw new Error("https 地址不该再提醒");
   });
   await shot("6b-addresses");
   await step("切到公开模式并显示公开二维码", async () => {

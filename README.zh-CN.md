@@ -12,7 +12,7 @@
 [![CI](https://github.com/tingvia/tingvia/actions/workflows/ci.yml/badge.svg)](https://github.com/tingvia/tingvia/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-f0a640)](LICENSE)
 [![Protocol: 1.4](https://img.shields.io/badge/protocol-1.4-0b0c0f)](spec/openapi.yaml)
-![Status: beta](https://img.shields.io/badge/status-0.12%20beta-9a5a08)
+![Status: beta](https://img.shields.io/badge/status-0.13%20beta-9a5a08)
 
 [快速开始](#快速开始) · [功能](#功能) · [部署](#部署到-nas) · [常见问题](#常见问题)
 
@@ -155,7 +155,7 @@ TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia
 
 x64 版本不要求 AVX2，J4125 处理器的群晖、威联通赛扬 / 凌动机型都能运行。
 
-Windows 10 / 11：下载 `tingvia-server-*-windows-x64.exe` 双击运行，会在浏览器打开管理后台；第一次运行会请求一次权限，让家里局域网的设备能连上。数据放在 exe 旁边的 `data` 文件夹。详见[服务端说明](server/README.zh-CN.md#windows)。
+Windows 10 / 11：下载 `tingvia-server-*-windows-x64-setup.exe` 安装。Tingvia Server 小程序会让你选放有声书的文件夹、设管理员密码，之后在托盘里一直运行。安装包没有签名，Windows 可能会先提醒一次。另外也有不带小程序的独立 exe。详见[服务端说明](server/README.zh-CN.md#windows)。
 </details>
 
 ## 文件夹怎么放

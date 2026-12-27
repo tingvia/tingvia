@@ -1,0 +1,15 @@
+{
+  "bundle": {
+    "externalBin": ["bin/tingvia-server"],
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "installer.nsh"
+      }
+    }
+  }
+}

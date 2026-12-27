@@ -1,0 +1,7 @@
+{
+  // node_modules 是指向 server/node_modules 的链接，由 build.ts 建
+  "extends": "../../../server/tsconfig.json",
+  "compilerOptions": { "lib": ["ESNext", "DOM", "DOM.Iterable"], "types": [] },
+  "include": ["src", "../../../server/admin/src/assets.d.ts"],
+  "exclude": []
+}

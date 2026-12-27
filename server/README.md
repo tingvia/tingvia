@@ -29,7 +29,7 @@ If you don't want to install Bun or Docker (for example, for a native NAS packag
 
 ```bash
 scripts/build-server.sh                 # outputs to server/dist/: linux-x64 (baseline, no AVX2 required), linux-arm64, darwin-arm64
-TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/Audiobooks ./tingvia-server-0.12.0-linux-x64
+TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/Audiobooks ./tingvia-server-0.13.0-linux-x64
 ```
 
 - Each binary is about 90 MB (Linux) / 60 MB (macOS), roughly a third of that when gzipped. The Linux builds run on any system with glibc 2.17 or later.
@@ -39,14 +39,32 @@ TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/Audiobooks ./tingvi
 
 ### Windows
 
-Download `tingvia-server-<version>-windows-x64.exe` from [Releases](https://github.com/tingvia/tingvia/releases) (about 85 MB, 64-bit Windows 10 / 11), or build it with `scripts/build-server.sh windows-x64`.
+Two downloads on [Releases](https://github.com/tingvia/tingvia/releases), both for 64-bit Windows 10 / 11 and both unsigned:
 
-- Just double-click it. The command window that opens is the server; once it starts, it opens the admin console in your browser. The admin password for the first start is printed in this window. Closing the window stops the server.
+| File | For |
+|---|---|
+| `tingvia-server-<version>-windows-x64-setup.exe` (about 40 MB) | Most people. Installs the Tingvia Server app: a small window and a tray icon, no command window |
+| `tingvia-server-<version>-windows-x64.exe` (about 90 MB) | Running the server from a command window or a script, with environment variables |
+
+**The app** (source in [`deploy/windows`](../deploy/windows))
+
+- Windows may say "Windows protected your PC" because the installer isn't signed. Click "More info → Run anyway". It installs for the current user and doesn't need administrator rights.
+- The first time, pick the folders with your audiobooks (or skip this) and set the admin password. Windows then asks once to allow changes: this adds a firewall rule so phones and TVs on the local subnet can connect. If you choose "No", the server still runs. Windows may then show its own firewall prompt, where allowing access also works, and the window keeps an "Allow" button.
+- The window shows whether the server is running and the address for other devices, and opens the admin console and the invite page. Closing it leaves the server running with a tray icon; "Stop Server and Quit" in the tray menu stops it. "Start with Windows" is a switch in the window, off by default.
+- Used the standalone exe before? Choose "I've used it before, keep my data" and point to its `data` folder. The data is used where it is, so don't move or delete that folder. Close the old window first.
+- Data, settings and logs are in `%LOCALAPPDATA%\Tingvia Server Data`. Installing a newer version over the old one keeps them, and so does uninstalling (even with "Delete the application data" checked, which only clears the window's cache). To remove everything, delete that folder yourself. The firewall rule "Tingvia Server" also stays after uninstalling; remove it in Windows Defender Firewall if you like.
+- Port in use? The window offers a free one. The port, a new admin password, the data folder and the logs are under "More".
+- The window uses Microsoft Edge WebView2, which comes with Windows 11 and most Windows 10 computers. If it's missing, the installer downloads it from Microsoft (this needs an internet connection).
+
+**The standalone exe** (or build it with `scripts/build-server.sh windows-x64`)
+
+- Double-click it. The command window that opens is the server; once it starts, it opens the admin console in your browser. The admin password for the first start is printed in this window. Closing the window stops the server.
 - Data (database, uploaded files) goes in a `data` folder next to the exe; back up that folder. If `TINGVIA_DATA_DIR` is set, that takes precedence.
-- When adding a library, the folder picker starts from the drives under "This PC", or you can type a path like `D:\Audiobooks`.
 - If the port is in use, the window stays open showing the error; set the `PORT` environment variable to use another port. To stop it opening the browser, set `TINGVIA_OPEN_BROWSER=0`.
-- On first run Windows may say "Windows protected your PC" (the exe isn't signed). Click "More info → Run anyway". On first run it asks for administrator permission once (UAC) to add a firewall rule, so phones and TVs on your home network can connect; the rule only allows devices on the local subnet. If you click "No", allow access when Windows asks instead. The window lists the addresses other devices can use. Invites created in the admin console that opens automatically use this computer's local network address.
+- On first run it asks for administrator permission once (UAC) to add the same firewall rule. If you click "No", allow access when Windows asks instead. The window lists the addresses other devices can use.
 - An exe cross-compiled on Mac / Linux uses the default icon and has no version info (Bun can only set those when compiling on Windows).
+
+With both, the folder picker for libraries in the admin console starts from the drives under "This PC", or you can type a path like `D:\Audiobooks`. Invites created in the admin console on this computer use its local network address.
 
 For NAS deployment (Synology / QNAP packages, Unraid, TrueNAS, CasaOS, Umbrel, fnOS), see [`docs/deploy-nas.md`](../docs/deploy-nas.md).
 
@@ -148,7 +166,7 @@ With Docker's bridge network, the interface addresses the admin console sees are
 
 iOS requires HTTPS (except for local network addresses). Options:
 
-- **Tailscale**: the easiest. Install it on your phone and the server; no ports need to be exposed.
+- **Tailscale**: the easiest for your own devices, with no public IP and no exposed ports. Install it on your phone and the server, sign in with the same account, and run `tailscale serve --bg 8080` on the server (with `sudo` on Linux and NAS; the first time it gives you a link to approve HTTPS). Then set the `https://<machine>.<tailnet>.ts.net` address it shows as the public address in Settings. Don't use `http://100.x.x.x:8080` directly: the iPhone app can't connect to internet addresses over plain http. Once HTTPS is on, the machine name appears in public certificate logs. Tailscale isn't in the App Store in mainland China; there you need an Apple Account from another region.
 - **Caddy reverse proxy**: `audio.example.com { reverse_proxy localhost:8080 }`, with certificates obtained automatically.
 - **Cloudflare Tunnel**: works without a public IP. Note that large uploads are subject to Cloudflare's per-request size limit.
 

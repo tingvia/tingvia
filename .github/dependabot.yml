@@ -7,6 +7,13 @@ updates:
     groups:
       dependencies:
         patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /deploy/windows/src-tauri
+    schedule:
+      interval: monthly
+    groups:
+      windows-app:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

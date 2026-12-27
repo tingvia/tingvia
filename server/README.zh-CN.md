@@ -29,7 +29,7 @@ bun run dev        # 先打包管理后台再启动，改了后台源码会自�
 
 ```bash
 scripts/build-server.sh                 # 输出到 server/dist/：linux-x64（baseline，不要求 AVX2）、linux-arm64、darwin-arm64
-TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia-server-0.12.0-linux-x64
+TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia-server-0.13.0-linux-x64
 ```
 
 - 每个约 90 MB（linux）/ 60 MB（macOS），gzip 后约三分之一；在 glibc 2.17 起的系统上都能运行。
@@ -39,14 +39,32 @@ TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia
 
 ### Windows
 
-从 [Releases](https://github.com/tingvia/tingvia/releases) 下载 `tingvia-server-<版本>-windows-x64.exe`（约 85 MB，Windows 10 / 11 64 位），或者用 `scripts/build-server.sh windows-x64` 自己编译。
+[Releases](https://github.com/tingvia/tingvia/releases) 里有两个文件，都要 Windows 10 / 11 64 位，都没有代码签名：
 
-- 双击就能用：弹出的黑色窗口就是服务端，启动后自动在浏览器里打开管理后台；首次启动的管理员密码打印在这个窗口里。关掉窗口就停止服务。
+| 文件 | 给谁用 |
+|---|---|
+| `tingvia-server-<版本>-windows-x64-setup.exe`（约 40 MB） | 大多数人。安装 Tingvia Server 小程序：一个小窗口加托盘图标，没有命令行窗口 |
+| `tingvia-server-<版本>-windows-x64.exe`（约 90 MB） | 想在命令行窗口或脚本里运行、用环境变量配置的人 |
+
+**小程序**（源码在 [`deploy/windows`](../deploy/windows)）
+
+- 安装包没有签名，Windows 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」。只装给当前用户，不需要管理员权限。
+- 第一次打开时选放有声书的文件夹（可以跳过），再设管理员密码。然后 Windows 会问一次是否允许更改：这是在加防火墙规则，只放行本地子网，家里的手机、电视才连得上。点了「否」服务照样运行，Windows 可能再弹一次自己的防火墙询问，在那里点「允许」也行；窗口里还会留一个「允许连接」。
+- 窗口显示是否在运行、其他设备用的地址，可以打开管理后台和邀请页。关掉窗口后服务继续运行，图标在托盘里；托盘菜单「停止服务并退出」才会停。窗口里有「开机自动启动」开关，默认关。
+- 以前用过独立 exe 的，选「以前用过，接着用原来的数据」，指向它的 `data` 文件夹。数据留在原处使用，不要移动或删除那个文件夹；先把旧的黑色窗口关掉。
+- 数据、设置和日志在 `%LOCALAPPDATA%\Tingvia Server Data`。覆盖安装新版、卸载都不会删它（卸载时勾「删除应用程序数据」也只清窗口的缓存）；想彻底删掉，自己删这个文件夹。防火墙规则「Tingvia Server」卸载后也还在，需要的话到「Windows Defender 防火墙」里删。
+- 端口被占用时，窗口会给出一个能用的端口。改端口、重设管理员密码、数据文件夹和日志在「更多」里。
+- 窗口用的是 Microsoft Edge WebView2，Windows 11 和大多数 Windows 10 自带。没有的话安装包会从微软下载安装（要联网）。
+
+**独立 exe**（也可以用 `scripts/build-server.sh windows-x64` 自己编译）
+
+- 双击运行：弹出的黑色窗口就是服务端，启动后自动在浏览器里打开管理后台；首次启动的管理员密码打印在这个窗口里。关掉窗口就停止服务。
 - 数据（数据库、上传的文件）放在 exe 旁边的 `data` 文件夹，要备份就拷这个文件夹。设置了 `TINGVIA_DATA_DIR` 就以它为准。
-- 添加媒体库时目录选择器从「此电脑」的盘符开始选，也可以直接填 `D:\有声书` 这样的路径。
 - 端口被占用时窗口会停住显示报错，用环境变量 `PORT` 换个端口；不想自动打开浏览器设 `TINGVIA_OPEN_BROWSER=0`。
-- 第一次运行 Windows 可能提示「已保护你的电脑」（exe 没有签名），点「更多信息 → 仍要运行」；第一次运行会请求一次管理员权限（UAC）添加防火墙规则，家里的手机、电视才能连上；规则只放行本地子网的设备。点了「否」的话，Windows 弹窗询问时允许访问即可。窗口里会列出其他设备可用的地址。在自动打开的后台里生成邀请，二维码用的就是这台电脑的局域网地址。
+- 第一次运行会请求一次管理员权限（UAC），添加同样的防火墙规则。点了「否」的话，Windows 弹窗询问时允许访问即可。窗口里会列出其他设备可用的地址。
 - 在 Mac / Linux 上交叉编译出来的 exe 用默认图标，没有版本信息（Bun 只在 Windows 上编译时才能设置）。
+
+两种都一样：后台添加媒体库时，目录选择器从「此电脑」的盘符开始选，也可以直接填 `D:\有声书` 这样的路径；在这台电脑上打开后台生成的邀请，用的是它的局域网地址。
 
 NAS（群晖 / 威联通套件、Unraid、TrueNAS、CasaOS、Umbrel、飞牛）的部署方式见 [`docs/deploy-nas.md`](../docs/deploy-nas.zh-CN.md)。
 
@@ -148,7 +166,7 @@ App 每次同步时通过 `GET /api/v1/home` 整份拉取（协议 1.1，见 `sp
 
 iOS 要求 HTTPS（局域网地址除外）。可选方案：
 
-- **Tailscale**：最省事，手机和服务器装上即可，不需要暴露端口。
+- **Tailscale**：自己用最省事，不需要公网 IP，也不暴露端口。手机和服务器都装上、登录同一个账号，在服务器上运行 `tailscale serve --bg 8080`（Linux 和 NAS 上前面加 `sudo`；第一次会给一个网址，打开后同意启用 HTTPS），再把它显示的 `https://<机器名>.<网络名>.ts.net` 填成后台「设置」里的对外地址。不要直接填 `http://100.x.x.x:8080`：iPhone 上的 App 连不上 http 的外网地址。启用 HTTPS 后，机器名会出现在公开的证书记录里。中国大陆的 App Store 没有 Tailscale，要用其他地区的 Apple 账户下载。
 - **Caddy 反向代理**：`audio.example.com { reverse_proxy localhost:8080 }`，自动申请证书。
 - **Cloudflare Tunnel**：没有公网 IP 时可用。注意上传大文件受 Cloudflare 单请求大小限制。
 

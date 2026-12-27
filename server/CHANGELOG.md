@@ -5,6 +5,12 @@
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, a minor version bump (0.x) may include changes that need your attention; they are called out here.
 The client protocol has its own version (`protocolVersion`, see "Compatibility and versioning" in `spec/openapi.yaml`), independent of the server version.
 
+## 0.13.0 (beta update)
+
+**Features**
+- Windows app: `tingvia-server-<version>-windows-x64-setup.exe` installs Tingvia Server like any other program, with no command window. Pick your folders and set the admin password the first time; after that a small window shows the address for your phone and opens the admin console, and closing it leaves the server running in the tray. It can start with Windows, offers another port when one is taken, and can carry on with the `data` folder of the standalone exe. The installer isn't signed yet. The standalone exe is still available and works as before.
+- Settings in the admin console now explains how to listen away from home, step by step: Tailscale for your own devices, or your own domain for the family. Invites say so when they only work on your home network, and an internet address over plain http gets a warning, because the iPhone app can't connect to it.
+
 ## 0.12.0 (beta update)
 
 Protocol is now 1.4: titles gained `contents`, `conversion` and `itemCount`, episodes `role` and `text`, assets `scope`, `isBook`, `timelineUrl`, `aiGenerated` and `voice`, plus `/assets/{id}/timeline`. A title's own recordings can have a `timelineUrl` too, and `contents[].recorded` says where each chapter is in them. Only additions; older apps see generated chapters as ordinary episodes.

@@ -85,6 +85,7 @@ export async function toPcm(ffmpeg: string, input: Uint8Array): Promise<Uint8Arr
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
+    windowsHide: true,
   });
   proc.stdin.write(input);
   await proc.stdin.end();
@@ -129,7 +130,7 @@ export async function decodeUpload(ffmpeg: string | null, input: Uint8Array): Pr
       await Bun.write(file, input);
       const proc = Bun.spawn(
         [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file,pipe", "-f", format, "-i", `file:${file}`, "-map", "0:a:0", "-t", String(MAX_UPLOAD_SECONDS), "-f", "s16le", "-acodec", "pcm_s16le", "-ac", "1", "-ar", String(SAMPLE_RATE), "pipe:1"],
-        { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 30_000, killSignal: "SIGKILL" },
+        { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 30_000, killSignal: "SIGKILL", windowsHide: true },
       );
       const [out, code] = await Promise.all([new Response(proc.stdout).bytes(), proc.exited]);
       return code === 0 ? out : "the audio can't be decoded";
@@ -156,7 +157,7 @@ export function checkSpeech(pcm: Uint8Array, text: string): string | null {
 
 /** 跑 ffmpeg，失败时带上最后一行报错 */
 export async function runFfmpeg(ffmpeg: string, args: string[], signal?: AbortSignal): Promise<void> {
-  const proc = Bun.spawn([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", ...args], { stdout: "ignore", stderr: "pipe", signal });
+  const proc = Bun.spawn([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", ...args], { stdout: "ignore", stderr: "pipe", signal, windowsHide: true });
   const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
   if (code !== 0) throw new Error(`ffmpeg failed: ${err.trim().split("\n").at(-1) ?? `exit ${code}`}`);
 }

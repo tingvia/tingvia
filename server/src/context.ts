@@ -236,12 +236,18 @@ function removeResetFile(file: string, log: (msg: string) => void) {
   }
 }
 
+/** 设管理员密码、让所有后台登录失效；太短的、示例里的占位密码不用，返回 false */
+export async function setAdminPassword(db: DB, password: string): Promise<boolean> {
+  if (password.length < 8 || PLACEHOLDER_PASSWORDS.has(password.trim().toLowerCase())) return false;
+  setSetting(db, "adminPasswordHash", await Bun.password.hash(password));
+  db.delete(adminSessions).run();
+  return true;
+}
+
 async function resetAdminPassword(db: DB, password: string, file: string, log: (msg: string) => void): Promise<boolean> {
   if (password.length < 8) log(`[tingvia] The new password in ${file} is shorter than 8 characters; password not reset`);
   else if (PLACEHOLDER_PASSWORDS.has(password.trim().toLowerCase())) log(`[tingvia] ${file} still contains a placeholder password from the examples; password not reset`);
-  else {
-    setSetting(db, "adminPasswordHash", await Bun.password.hash(password));
-    db.delete(adminSessions).run();
+  else if (await setAdminPassword(db, password)) {
     log(`[tingvia] Admin password reset from ${basename(file)}; all admin sessions were signed out`);
     return true;
   }

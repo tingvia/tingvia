@@ -5,6 +5,7 @@ import { fmtAgo, fmtDay } from "../format";
 import { Art } from "../ui/Art";
 import { t, tr, type Key } from "../i18n";
 import { keys, useAct, useDevices, useInvites, useSettings } from "../queries";
+import { OPEN_AWAY } from "../ui/AwayHelp";
 import type { AccessMode, Device, Invite } from "../types";
 import { Menu } from "../ui/controls";
 import { useConfirm, useToast } from "../ui/feedback";
@@ -68,7 +69,7 @@ export function AccessPage() {
 
       <div className="flex flex-wrap items-stretch gap-5">
         <InviteForm private={settings.accessMode === "private"} onCreated={(i) => setShownId(i.id)} />
-        {shown ? <InviteCard invite={shown} /> : <InviteHint />}
+        {shown ? <InviteCard invite={shown} homeOnly={settings.addresses.length > 0 && settings.addresses.every((a) => a.scope === "lan")} /> : <InviteHint />}
       </div>
 
       <section className="flex flex-col gap-3">
@@ -212,7 +213,7 @@ function InviteHint() {
   );
 }
 
-function InviteCard({ invite: i }: { invite: Invite }) {
+function InviteCard({ invite: i, homeOnly }: { invite: Invite; homeOnly: boolean }) {
   const toast = useToast();
   const copy = async () => {
     try {
@@ -263,6 +264,17 @@ function InviteCard({ invite: i }: { invite: Invite }) {
             expires: i.expiresAt ? t("{date}到期", { date: fmtDay(i.expiresAt) }) : t("永久有效"),
           })}
         </p>
+        {homeOnly && (
+          <p className="text-[13px] text-muted print:hidden" data-testid="home-only">
+            {tr("现在只能在家里的网络用。{link}", {
+              link: (
+                <Link href="/settings" onClick={() => sessionStorage.setItem(OPEN_AWAY, "1")} className="font-medium text-amber-text">
+                  {t("在外面也想听？")}
+                </Link>
+              ),
+            })}
+          </p>
+        )}
         <span id={`join-${i.id}`} className="sr-only">
           {i.inviteUrl}
         </span>

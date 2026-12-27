@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "本地页面只能：调用 src/main.rs 里登记的命令、收状态事件、拖动窗口。选文件夹、打开网页、启停服务都在 Rust 里做，页面传不进路径和网址。",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-start-dragging"]
+}

@@ -11,7 +11,7 @@ Self-hosted server · works with the Tingvia app (iPhone / iPad / CarPlay / Appl
 [![CI](https://github.com/tingvia/tingvia/actions/workflows/ci.yml/badge.svg)](https://github.com/tingvia/tingvia/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-f0a640)](LICENSE)
 [![Protocol: 1.4](https://img.shields.io/badge/protocol-1.4-0b0c0f)](spec/openapi.yaml)
-![Status: beta](https://img.shields.io/badge/status-0.12%20beta-9a5a08)
+![Status: beta](https://img.shields.io/badge/status-0.13%20beta-9a5a08)
 
 [Quick start](#quick-start) · [Features](#features) · [Deploy](#deploy-to-a-nas) · [FAQ](#faq)
 
@@ -154,7 +154,7 @@ TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/audiobooks ./tingvi
 
 The x64 build doesn't require AVX2, so it runs on Synology models with a J4125 CPU and on QNAP Celeron / Atom models.
 
-On Windows 10 / 11, download `tingvia-server-*-windows-x64.exe` and double-click it: it opens the admin console in your browser and, the first time, asks once for permission to let devices on your home network connect. Data goes in a `data` folder next to the exe. See the [server README](server/README.md#windows) for details.
+On Windows 10 / 11, download `tingvia-server-*-windows-x64-setup.exe` and install it. The Tingvia Server app asks for your audiobook folders and an admin password, then keeps the server running from the tray. The installer isn't signed, so Windows may warn you first. There is also a standalone exe without the app. See the [server README](server/README.md#windows) for details.
 </details>
 
 ## Organizing your folders

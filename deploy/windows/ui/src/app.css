@@ -1,0 +1,60 @@
+/* 颜色、纸纹、字体、描金框都来自管理后台的主题 */
+@import "../../../../server/admin/src/app.css";
+
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  user-select: none;
+  cursor: default;
+}
+
+/* 画里的那盏灯：服务在运行就亮着，停了就暗下来 */
+.lamp {
+  transition: filter 1.2s var(--ease-out), opacity 1.2s var(--ease-out);
+}
+.lamp[data-lit="false"] {
+  filter: saturate(0.12) brightness(1.04);
+  opacity: 0.5;
+}
+@media (prefers-color-scheme: dark) {
+  .lamp[data-lit="false"] {
+    filter: saturate(0.35) brightness(0.55);
+    opacity: 1;
+  }
+}
+
+/* 卡片换一面时，新的一面浮上来 */
+.face {
+  animation: 420ms var(--ease-out) both motion-rise-in;
+}
+
+/* Windows 的窗口按钮：46×32，贴着右上角；关闭键悬停时是系统的红色 */
+.caption {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 32px;
+  color: var(--c-ink-2);
+  transition: background-color 120ms, color 120ms;
+}
+.caption:hover {
+  background: color-mix(in srgb, var(--c-ink) 9%, transparent);
+}
+.caption:active {
+  background: color-mix(in srgb, var(--c-ink) 15%, transparent);
+}
+.caption-close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+.caption-close:active {
+  background: #b2271a;
+  color: rgb(255 255 255 / 0.8);
+}
+.caption:focus-visible {
+  outline-offset: -3px;
+}

@@ -146,7 +146,7 @@ export async function readVideoCover(bin: string, path: string, duration: number
       bin, "-nostdin", "-loglevel", "error", "-ss", String(start), "-i", path,
       "-map", "0:V:0", "-an", "-vf", filter, "-frames:v", "1",
       "-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "pipe:1",
-    ], { stdout: "pipe", stderr: "ignore" });
+    ], { stdout: "pipe", stderr: "ignore", windowsHide: true });
     const timer = setTimeout(() => proc.kill(9), 30_000);
     try {
       const data = new Uint8Array(await new Response(proc.stdout).arrayBuffer());
@@ -190,6 +190,7 @@ async function ffprobe(path: string): Promise<ProbeResult> {
     const proc = Bun.spawn([bin, "-v", "quiet", "-print_format", "json", "-show_format", "-show_chapters", path], {
       stdout: "pipe",
       stderr: "ignore",
+      windowsHide: true,
     });
     const timer = setTimeout(() => proc.kill(9), FFPROBE_TIMEOUT_MS);
     const out = await new Response(proc.stdout).text().finally(() => clearTimeout(timer));

@@ -6,6 +6,7 @@ import { keys, useAct, useServerInfo, useSettings } from "../queries";
 import { applyTheme, loadTheme, type ThemeChoice } from "../theme";
 import type { AccessMode, Settings } from "../types";
 import { Switch } from "../ui/controls";
+import { AwayHelp, OPEN_AWAY } from "../ui/AwayHelp";
 import { useConfirm, useToast } from "../ui/feedback";
 import { IconLock } from "../ui/icons";
 import { QueryError, StaleNotice } from "../ui/LoadError";
@@ -53,6 +54,15 @@ function SettingsForm({ settings: s }: { settings: Settings }) {
   const base = draftOf(s);
   const changed = (Object.keys(base) as (keyof Draft)[]).filter((k) => draft[k] !== base[k]).length;
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
+  // 从邀请卡片的提示点过来时，直接展开说明
+  useEffect(() => {
+    if (!sessionStorage.getItem(OPEN_AWAY)) return;
+    sessionStorage.removeItem(OPEN_AWAY);
+    const el = document.getElementById("away") as HTMLDetailsElement | null;
+    if (!el) return;
+    el.open = true;
+    el.scrollIntoView({ block: "center" });
+  }, []);
   const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
   useEffect(() => applyTheme(theme), [theme]);
   const [langChoice, setLang] = useState<LangChoice>(getLangChoice);
@@ -113,6 +123,12 @@ function SettingsForm({ settings: s }: { settings: Settings }) {
               <Input name="publicUrl" value={draft.publicUrl} onChange={(e) => set("publicUrl", e.target.value)} placeholder={s.publicUrlDefault || "https://audio.example.com"} className="font-mono text-sm" />
             </Field>
           )}
+          {s.addresses.some((a) => a.scope === "internet" && a.url.startsWith("http://")) && (
+            <p role="alert" className="rounded-xl bg-danger-soft px-4 py-3 text-[13px] text-danger-text" data-testid="http-warn">
+              {t("iPhone 上的 App 连不上 http 开头的外网地址，要换成 https 的。做法见下面的「出门在外也想听？」。")}
+            </p>
+          )}
+          <AwayHelp />
           {s.lanUrlsLocked ? (
             <div className="flex flex-col gap-1.5 text-[13px] text-muted">
               <span>{t("局域网地址")}</span>

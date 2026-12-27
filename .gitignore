@@ -8,3 +8,9 @@ scripts/.admin-ui/
 deploy/qnap/x86_64/
 deploy/qnap/arm_64/
 deploy/qnap/build/
+deploy/windows/src-tauri/target/
+deploy/windows/src-tauri/gen/
+deploy/windows/src-tauri/bin/
+deploy/windows/ui/dist/
+deploy/windows/ui/dist-preview/
+deploy/windows/ui/node_modules
