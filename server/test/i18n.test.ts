@@ -6,6 +6,7 @@ import { loadConfig } from "../src/config";
 import { createContext, type AppContext } from "../src/context";
 import { createApp } from "../src/app";
 import { langFromHeader, Msg, msg, renderStored, t } from "../src/i18n";
+import { isOffline } from "../src/tts";
 
 // 接口报错的 message 按 Accept-Language 返回中文或英文
 
@@ -121,5 +122,9 @@ describe("词条", () => {
     // 词条后来改了键：用存下来的参数填中文原文
     expect(renderStored("en", JSON.stringify({ key: "旧的 {n} 条", params: { n: 3 } }))).toBe("旧的 3 条");
     expect(Msg.decode(stored)).toBeInstanceOf(Msg);
+    // 「合成来源」改叫「语音服务」之前存下的：照样双语，照样认得出是连不上
+    const old = JSON.stringify({ key: "连不上合成来源：{error}", params: { error: "x" } });
+    expect([renderStored("zh", old), renderStored("en", old)]).toEqual(["连不上语音服务：x", "Can't reach the speech service: x"]);
+    expect(isOffline({ status: "error", error: old })).toBe(true);
   });
 });

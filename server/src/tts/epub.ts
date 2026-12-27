@@ -1,9 +1,11 @@
 import { dirname, posix } from "node:path";
 import type { BookChapter, ChapterAnchor } from "../db/schema";
+import { msg } from "../i18n";
 import { yieldToEventLoop } from "../library/util";
 import { ZipReader } from "./zip";
 import { buildChapters, type BookFile, type Paragraph } from "./chapters";
 import { withoutGutenberg } from "./gutenberg";
+import { TtsError } from "./providers";
 import { charCount, guessLanguage } from "./text";
 
 // EPUB 文字提取：container.xml → OPF（清单、阅读顺序、语言）→ 目录（EPUB 3 的 nav 或 EPUB 2 的 NCX）取章节名，
@@ -64,6 +66,10 @@ export async function extractEpub(path: string): Promise<EpubText> {
     // 目录页（EPUB 3 的 nav）也在阅读顺序里时不读：念一遍目录没有意义
     .filter((x): x is { href: string; type: string; props: string } => x != null && /html|xml/.test(x.type) && !x.props.split(/\s+/).includes("nav"));
 
+  // 有版权保护的书：正文是密文，硬读出来是乱码。只加密字体的（混淆字体，很常见）照常读
+  const locked = await encryptedFiles(zip);
+  if (spine.some((x) => locked.has(x.href))) throw new EncryptedBookError();
+
   const toc = await tocEntries(zip, opf, manifest, resolve);
   const meta = (tag: string) => decodeEntities(stripTags(opf.match(new RegExp(`<dc:${tag}\\b[^>]*>([\\s\\S]*?)</dc:${tag}>`, "i"))?.[1] ?? "")).trim() || null;
 
@@ -86,6 +92,19 @@ export async function extractEpub(path: string): Promise<EpubText> {
   const language = /^zh/.test(declared) ? "zh" : /^en/.test(declared) ? "en" : guessLanguage(sample);
   const totalChars = chapters.reduce((n, c) => n + c.sentences.reduce((m, s) => m + charCount(s.text), 0), 0);
   return { title: meta("title"), author: meta("creator"), language, spoken: spokenLanguage(declared, sample), chapters, totalChars };
+}
+
+export class EncryptedBookError extends TtsError {
+  constructor() {
+    super(msg("这本电子书有加密，打不开"), false, "encrypted");
+  }
+}
+
+/** META-INF/encryption.xml 里列着的加密文件，路径从 EPUB 根目录算起 */
+async function encryptedFiles(zip: ZipReader): Promise<Set<string>> {
+  const xml = (await zip.text("META-INF/encryption.xml")) ?? "";
+  const uris = [...xml.matchAll(/<(?:\w+:)?CipherReference\b[^>]*>/gi)].flatMap((m) => attr(m[0], "URI") ?? []);
+  return new Set(uris.map((u) => posix.normalize(safeDecode(u.split("#")[0]!)).replace(/^\/+/, "")));
 }
 
 /** 书里写的语言经常是错的（中文书写着 en）：先看文字本身，看不出来的（各种拉丁字母的语言）才信书里写的 */

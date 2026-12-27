@@ -1,0 +1,209 @@
+{
+  "$comment": "分句规则的共享用例：服务端（网页用同一份代码）的 bun test 和 App 的 swift test 都跑这一份。改规则先改这里。格式见 README.md。",
+  "cases": [
+    {
+      "name": "中文：收尾的引号跟着前一句，连续标点算一处",
+      "input": "「那条船每年都会来一次。」老陈说，「它在等一个人。」窗外的雨渐渐小了！真的吗？！好吧……没有回答",
+      "expect": [
+        "「那条船每年都会来一次。」",
+        "老陈说，「它在等一个人。」",
+        "窗外的雨渐渐小了！",
+        "真的吗？！",
+        "好吧……",
+        "没有回答"
+      ]
+    },
+    {
+      "name": "换行断句，只有标点的不算一句",
+      "input": "第一章 · 雨夜\n那天夜里雨下得很大。\n……\n  \n",
+      "expect": [
+        "第一章 · 雨夜",
+        "那天夜里雨下得很大。"
+      ]
+    },
+    {
+      "name": "全角「．」当句号，夹在字母、数字中间的不断",
+      "input": "次日．寶玉來了，長１．５尺，見Ａ．Ｂ．．．好｡走罷",
+      "expect": [
+        "次日．",
+        "寶玉來了，長１．５尺，見Ａ．Ｂ．．．",
+        "好｡",
+        "走罷"
+      ]
+    },
+    {
+      "name": "英文句点后面要有空白，下一个字不是小写",
+      "input": "Pi is about 3.14 today. It rained, e.g. all day. He said \"Stop.\" Then left.",
+      "expect": [
+        "Pi is about 3.14 today.",
+        "It rained, e.g. all day.",
+        "He said \"Stop.\"",
+        "Then left."
+      ]
+    },
+    {
+      "name": "称谓后面是大写：不断",
+      "input": "Mr. and Mrs. Hall met Dr. Watson, Prof. Moriarty and Capt. Ahab at St. Paul's. MESSRS. Frick and Gary left. Brig.-Gen. Cutler stayed with Mme. Defarge.",
+      "expect": [
+        "Mr. and Mrs. Hall met Dr. Watson, Prof. Moriarty and Capt. Ahab at St. Paul's.",
+        "MESSRS. Frick and Gary left.",
+        "Brig.-Gen. Cutler stayed with Mme. Defarge."
+      ]
+    },
+    {
+      "name": "称谓后面不是大写、隔着引号：照旧断",
+      "input": "He asked for the Dr. “Who?” she said. “Fetch the Dr.” Then he left.",
+      "expect": [
+        "He asked for the Dr.",
+        "“Who?”",
+        "she said.",
+        "“Fetch the Dr.”",
+        "Then he left."
+      ]
+    },
+    {
+      "name": "不在表里的词照旧断",
+      "input": "He met the doctor. Watson sat down. The lamps. They burned. Best. Prost. Then etc. The end.",
+      "expect": [
+        "He met the doctor.",
+        "Watson sat down.",
+        "The lamps.",
+        "They burned.",
+        "Best.",
+        "Prost.",
+        "Then etc.",
+        "The end."
+      ]
+    },
+    {
+      "name": "单个大写字母不断，I 除外",
+      "input": "J. Smith met John F. Kennedy and U. S. Grant. So did I. Then M. Morrel left, and J.R.R. Tolkien stayed.",
+      "expect": [
+        "J. Smith met John F. Kennedy and U. S. Grant.",
+        "So did I.",
+        "Then M. Morrel left, and J.R.R. Tolkien stayed."
+      ]
+    },
+    {
+      "name": "单个小写字母、紧跟在汉字后面的字母照旧断",
+      "input": "Solve for x. Then stop. 他选了A. Then stop.",
+      "expect": [
+        "Solve for x.",
+        "Then stop.",
+        "他选了A.",
+        "Then stop."
+      ]
+    },
+    {
+      "name": "No.、vol.、fig.、pp. 后面是数字才不断",
+      "input": "No. 5 is on the left. See Vol. 2, fig. 3 and pp. 12 to 14. Nos. 7 and 8 are gone. He said no. Then he left. Was it no. ７?",
+      "expect": [
+        "No. 5 is on the left.",
+        "See Vol. 2, fig. 3 and pp. 12 to 14.",
+        "Nos. 7 and 8 are gone.",
+        "He said no.",
+        "Then he left.",
+        "Was it no. ７?"
+      ]
+    },
+    {
+      "name": "不到上限不切",
+      "input": "The rabbit-hole went straight on like a tunnel for some way, and then dipped suddenly down, so suddenly that Alice had not a moment to think about stopping herself before she found herself falling down a very deep well.",
+      "expect": [
+        "The rabbit-hole went straight on like a tunnel for some way, and then dipped suddenly down, so suddenly that Alice had not a moment to think about stopping herself before she found herself falling down a very deep well."
+      ]
+    },
+    {
+      "name": "英文长句切在标点后面，两段差不多长",
+      "input": "The rabbit-hole went straight on like a tunnel for some way, and then dipped suddenly down, so suddenly that Alice had not a moment to think about stopping herself before she found herself falling down a very deep well, and either the well was very deep, or she fell very slowly, for she had plenty of time as she went down to look about her and to wonder what was going to happen next.",
+      "expect": [
+        "The rabbit-hole went straight on like a tunnel for some way, and then dipped suddenly down, so suddenly that Alice had not a moment to think about stopping herself before she found herself falling down a very deep well,",
+        "and either the well was very deep, or she fell very slowly, for she had plenty of time as she went down to look about her and to wonder what was going to happen next."
+      ]
+    },
+    {
+      "name": "冒号、破折号比逗号优先",
+      "input": "There was nothing so very remarkable in that, nor did Alice think it so very much out of the way to hear the Rabbit say to itself, Oh dear, I shall be late: but when the Rabbit actually took a watch out of its waistcoat-pocket, and looked at it, and then hurried on, Alice started to her feet, for it flashed across her mind.",
+      "expect": [
+        "There was nothing so very remarkable in that, nor did Alice think it so very much out of the way to hear the Rabbit say to itself, Oh dear, I shall be late:",
+        "but when the Rabbit actually took a watch out of its waistcoat-pocket, and looked at it, and then hurried on, Alice started to her feet, for it flashed across her mind."
+      ]
+    },
+    {
+      "name": "逗号后面的引号跟着前面，空格后面的引号归下一段",
+      "input": "“I have been waiting for you in this very room since the clock in the hall struck seven this evening without a word from anybody,” said the old man who had been sitting quietly by the window all that time, \"and I should very much like to know what on earth you have been doing with yourself in the meantime.\"",
+      "expect": [
+        "“I have been waiting for you in this very room since the clock in the hall struck seven this evening without a word from anybody,”",
+        "said the old man who had been sitting quietly by the window all that time, \"and I should very much like to know what on earth you have been doing with yourself in the meantime.\""
+      ]
+    },
+    {
+      "name": "没有逗号切在空格上，不切在缩写后面",
+      "input": "It was only then that all of the people who had been standing in the long corridor outside the room where the meeting was being held understood that the man Mr. Blackwood had never once in all of his ninety years set foot upon the island that he had spent so many evenings telling them about in such detail and so lovingly",
+      "expect": [
+        "It was only then that all of the people who had been standing in the long corridor outside the room where the meeting was being held understood that the man",
+        "Mr. Blackwood had never once in all of his ninety years set foot upon the island that he had spent so many evenings telling them about in such detail and so lovingly"
+      ]
+    },
+    {
+      "name": "1,000、3:20、1914–1918 里面不切",
+      "input": "The company reported that during the years 1914–1918 it had produced exactly 1,234,567,890 units and that the train which left the station at 3:20 every single morning had carried no fewer than 9,876,543 of them to the harbour without so much as one of them ever being lost or broken or stolen along the way to the ships",
+      "expect": [
+        "The company reported that during the years 1914–1918 it had produced exactly 1,234,567,890 units and that the train which left the station at 3:20 every single",
+        "morning had carried no fewer than 9,876,543 of them to the harbour without so much as one of them ever being lost or broken or stolen along the way to the ships"
+      ]
+    },
+    {
+      "name": "中文长句切在逗号后面",
+      "input": "不必说碧绿的菜畦，光滑的石井栏，高大的皂荚树，紫红的桑椹；也不必说鸣蝉在树叶里长吟，肥胖的黄蜂伏在菜花上，轻捷的叫天子忽然从草间直窜向云霄里去了，单是周围的短短的泥墙根一带，就有无限趣味，油蛉在这里低唱，蟋蟀们在这里弹琴，翻开断砖来，有时会遇见蜈蚣，还有斑蝥，倘若用手指按住它的脊梁，便会拍的一声，从后窍喷出一阵烟雾。",
+      "expect": [
+        "不必说碧绿的菜畦，光滑的石井栏，高大的皂荚树，紫红的桑椹；",
+        "也不必说鸣蝉在树叶里长吟，肥胖的黄蜂伏在菜花上，轻捷的叫天子忽然从草间直窜向云霄里去了，单是周围的短短的泥墙根一带，就有无限趣味，",
+        "油蛉在这里低唱，蟋蟀们在这里弹琴，翻开断砖来，有时会遇见蜈蚣，还有斑蝥，倘若用手指按住它的脊梁，便会拍的一声，从后窍喷出一阵烟雾。"
+      ]
+    },
+    {
+      "name": "破折号后面是汉字数字照样能切",
+      "input": "他一个人站在自己家的门口想了很久很久也没有想明白这件事情究竟是从什么时候开始变成现在这个样子的只记得那天晚上的雨下得很大——一直到第二天早上也没有停下来的意思而她就那样头也不回地走进了雨里再也没有回来过从此以后每到下雨的夜晚他都会站在门口等着她回来",
+      "expect": [
+        "他一个人站在自己家的门口想了很久很久也没有想明白这件事情究竟是从什么时候开始变成现在这个样子的只记得那天晚上的雨下得很大——",
+        "一直到第二天早上也没有停下来的意思而她就那样头也不回地走进了雨里再也没有回来过从此以后每到下雨的夜晚他都会站在门口等着她回来"
+      ]
+    },
+    {
+      "name": "中文破折号不拆开",
+      "input": "他站在门口想了很久很久也没有想明白这件事情究竟是从什么时候开始变成现在这个样子的，他只记得那天晚上的雨下得很大——大得像是要把整座城市都冲进海里去似的——而她就那样头也不回地走进了雨里，再也没有回来过，从此以后每到下雨的夜晚他都会站在门口等着她回来",
+      "expect": [
+        "他站在门口想了很久很久也没有想明白这件事情究竟是从什么时候开始变成现在这个样子的，他只记得那天晚上的雨下得很大——",
+        "大得像是要把整座城市都冲进海里去似的——而她就那样头也不回地走进了雨里，再也没有回来过，从此以后每到下雨的夜晚他都会站在门口等着她回来"
+      ]
+    },
+    {
+      "name": "一个标点都没有：到上限硬切",
+      "input": "他们在园子里慢慢地走着看着想着他们在园子里慢慢地走着看着想着他们在园子里慢慢地走着看着想着他们在园子里慢慢地走着看着想着他们在园子里慢慢地走着看着想着他们在园子里慢慢地走着看着想着他们在园子里慢慢地走着看着想着他们在园子里慢慢地走着看着想着他们在园子里慢慢地走着看着想着。",
+      "expect": [
+        "他们在园子里慢慢地走着看着想着他们在园子里慢慢地走着看着想着他们在园子里慢慢地走着看着想着他们在园子里慢慢地走着看着想着他们在园子里慢慢地走着看着想着他们在园子里慢慢地走着看着想着他们在园子里慢慢地走着看着想着他们在园子里慢慢地走着看着想着",
+        "他们在园子里慢慢地走着看着想着。"
+      ]
+    },
+    {
+      "name": "𠀀、表情占两个 UTF-16 单元，位置照样对",
+      "input": "👋 你好𠀀。Hello there! 再见",
+      "expect": [
+        "👋 你好𠀀。",
+        "Hello there!",
+        "再见"
+      ]
+    },
+    {
+      "name": "上限可以改短",
+      "max": 20,
+      "input": "这是一个很长的句子，里面有很多很多的字，后面还有一些，然后又有一些，最后终于说完了。",
+      "expect": [
+        "这是一个很长的句子，",
+        "里面有很多很多的字，后面还有一些，",
+        "然后又有一些，最后终于说完了。"
+      ]
+    }
+  ]
+}

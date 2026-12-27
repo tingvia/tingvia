@@ -3,10 +3,10 @@ import { stat } from "node:fs/promises";
 import { pairedTargets } from "../agents/links";
 import type { DB } from "../db";
 import { assets, bookContents, episodes, libraryFiles, works, type BookChapter } from "../db/schema";
-import { bookChapters, extractEpub } from "./epub";
+import { bookChapters, EncryptedBookError, extractEpub } from "./epub";
 
-/** 取章节、拆章、跳过哪些页的规则变了就加一，老的缓存作废 */
-const PARSER_VERSION = 6;
+/** 取章节、拆章、跳过哪些页、分句的规则变了就加一，老的缓存作废，对过的录音重新对（不重新听） */
+const PARSER_VERSION = 7;
 /** 作品详情最多等解析这么久，超过就先不给目录，解析完刷新作品让客户端再来取 */
 const WAIT_MS = 4000;
 /** 文件暂时读不到（磁盘掉线）：过这么久再试，不记成坏文件 */
@@ -47,7 +47,13 @@ export class BookContents {
   /** 正文的语言，和目录一起记下来的；null：不是中文也不是英文，或者读不了；undefined：还没解析 */
   language(doc: Doc): "zh" | "en" | null | undefined {
     const row = this.db.select().from(bookContents).where(eq(bookContents.documentAssetId, doc.id)).get();
-    return row?.key === this.key(doc) ? row.language : undefined;
+    return row?.key === this.key(doc) ? (row.language === "encrypted" ? null : row.language) : undefined;
+  }
+
+  /** 解析过，知道它有加密 */
+  encrypted(doc: Doc): boolean {
+    const row = this.db.select().from(bookContents).where(eq(bookContents.documentAssetId, doc.id)).get();
+    return row?.key === this.key(doc) && row.language === "encrypted";
   }
 
   async get(doc: Doc): Promise<BookChapter[] | null> {
@@ -74,7 +80,7 @@ export class BookContents {
   private async parse(doc: Doc, key: string): Promise<BookChapter[] | null> {
     const path = this.resolvePath(doc.filePath);
     let chapters: BookChapter[] | null = null;
-    let language: "zh" | "en" | null = null;
+    let language: "zh" | "en" | "encrypted" | null = null;
     try {
       // 先看文件在不在：掉线和「不是 zip」要分得开
       await stat(path);
@@ -87,6 +93,7 @@ export class BookContents {
         this.failedAt.set(doc.id, Date.now());
         return null;
       }
+      if (e instanceof EncryptedBookError) language = "encrypted";
       this.log?.(`[tingvia] Couldn't read the contents of ${path}: ${(e as Error).message}`);
     }
     this.failedAt.delete(doc.id);

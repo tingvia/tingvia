@@ -1,6 +1,6 @@
 /**
  * 看电子书（EPUB）。一次显示书里的一个文件，上下滚动；和播放器是同一次播放：
- * 正在放时逐句高亮、跟着声音走，点一句从那里听；跳着看不改进度（状态机在 listenRead/browse.ts，换算在 listenRead/convert.ts）。
+ * 正在放时逐句高亮、跟着声音走，点一句从那里听（没在放时点了不出声）；跳着看不改进度（状态机在 listenRead/browse.ts，换算在 listenRead/convert.ts）。
  * 「一页」按滚过一屏算
  */
 import { useQuery } from "@tanstack/react-query";
@@ -11,14 +11,14 @@ import { IconBack } from "../../../admin/src/ui/icons";
 import { Button, cx, Empty } from "../../../admin/src/ui/kit";
 import { ApiError } from "../api";
 import { getLang, t } from "../i18n";
-import { alignRecording, lastCovered } from "../listenRead/align";
+import { alignRecording, type Spoken } from "../listenRead/align";
 import { newBrowse, reduceBrowse, savesPosition, settlesAt, type Browse, type BrowseAudio, type BrowseEvent } from "../listenRead/browse";
 import { bookSpot, chapterTarget, listenTarget, mayMoveTo, openingBookSpot, type ListenTarget, type AudioSpot } from "../listenRead/convert";
 import { hrefKey, matchSentence, type BookLocation } from "../listenRead/location";
 import { chapterAt, chapterOfReading, chapterOnAir, chapterStarts, chaptersOf, chapterStart, episodeOfChapter, followsBook, hasOwnRecording, hasSound, isGenerated, isLinked, lastChapterOnAir, nextUp, spansOf } from "../listenRead/structure";
 import { locationOf, nearestAt, speakingAt, type Timeline } from "../listenRead/timeline";
 import { loadTimeline, timelineSoon, timelineKey } from "../listenRead/timelines";
-import { getProgress, getReading, progressReady, readingReady, saveReading } from "../player/progress";
+import { getProgress, getReading, keepStorage, progressReady, readingReady, saveReading } from "../player/progress";
 import { cue, cueUnready, flushProgress, getPlayer, pause, playEpisode, readyEpisode, toggle, usePlayer } from "../player/store";
 import type { Asset, BookChapter, WorkDetail } from "../types";
 import { Equalizer } from "../ui/Equalizer";
@@ -26,7 +26,7 @@ import { IconClose, IconDownload, IconHeadphones, IconList, IconPlay } from "../
 import { LoadError } from "../ui/LoadError";
 import { PopMenu } from "../ui/PopMenu";
 import { RoundButton } from "../ui/RoundButton";
-import { openBook, type Book } from "./epub/book";
+import { EncryptedBook, MissingPage, openBook, type Book } from "./epub/book";
 import { pageSentences, rangeOf, type PageSentence } from "./epub/pageText";
 import type { ReadState } from "./path";
 
@@ -65,7 +65,7 @@ export function EpubReader({ work, asset }: { work: WorkDetail; asset: Asset }) 
           <LoadError error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
         ) : (
           <div className="flex flex-col items-center gap-4">
-            <Empty>{t("这本电子书打不开，文件可能不完整或者有加密")}</Empty>
+            <Empty>{q.error instanceof EncryptedBook ? t("这本电子书有加密，打不开") : t("这本电子书打不开，文件可能不完整或者有加密")}</Empty>
             <a href={asset.downloadUrl} className="flex items-center gap-1.5 text-sm text-amber-text hover:underline">
               <IconDownload size={16} />
               {t("下载")}
@@ -103,6 +103,7 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
   const audioAsset = usePlayer((s) => (s.work?.id === work.id ? s.asset : null));
   const playing = usePlayer((s) => s.playing && s.work?.id === work.id);
   const cued = usePlayer((s) => s.cued);
+  const elsewhere = usePlayer((s) => s.elsewhere);
   const waiting = usePlayer((s) => (s.work?.id === work.id && !s.cued ? s.waitingFor : null));
   const expanded = usePlayer((s) => s.expanded);
   const follows = episode != null && followsBook(work, episode.id);
@@ -117,7 +118,10 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
   const host = useRef<HTMLElement>(null);
   const page = useRef<Page | null>(null);
   const [href, setHref] = useState<string | null>(null);
-  const [error, setError] = useState<Error | null>(null);
+  /** 没打开的那一页；重试时去这里，不是停在原来的页 */
+  const [failed, setFailed] = useState<{ error: Error; to: BookLocation; chapter?: number } | null>(null);
+  /** 第一次就没打开：重试时整个重新打开（要接着上次的位置） */
+  const [attempt, setAttempt] = useState(0);
   const [visible, setVisible] = useState<number | null>(null);
   const [toc, setToc] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -167,11 +171,20 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
   // ───────────── 页面 ─────────────
 
   const ticket = useRef(0);
-  const load = async (target: string): Promise<Page | null> => {
-    const file = book.spine.find((h) => hrefKey(h) === hrefKey(target));
+  /** 上一次没打开是因为连不上服务器，不是书缺了这一页 */
+  const unreachable = useRef(false);
+  const fileOf = (target: string) => book.pages.find((h) => hrefKey(h) === hrefKey(target));
+  /** 正看着的是不是阅读顺序里的文件；不是的（注释）只是点过去看一眼，不记位置 */
+  const inOrder = () => page.current != null && book.spine.includes(page.current.href);
+  const load = async (to: BookLocation, chapter?: number): Promise<Page | null> => {
+    const file = fileOf(to.href);
     if (!file) return null;
     const mineTicket = ++ticket.current;
-    if (page.current?.href === file) return page.current;
+    unreachable.current = false;
+    if (page.current?.href === file) {
+      setFailed(null);
+      return page.current;
+    }
     try {
       const content = await book.page(file);
       if (mineTicket !== ticket.current || !host.current) return null;
@@ -180,10 +193,11 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
       page.current = { href: file, sentences: pageSentences(host.current, heads) };
       setLines([]);
       setHref(file);
-      setError(null);
+      setFailed(null);
       return page.current;
     } catch (e) {
-      if (mineTicket === ticket.current) setError(e as Error);
+      if (mineTicket === ticket.current) setFailed({ error: e as Error, to, chapter });
+      unreachable.current = e instanceof ApiError && !(e instanceof MissingPage);
       return null;
     }
   };
@@ -262,8 +276,8 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
   };
 
   /** 去书里的一个位置。对不上文字就停在这个文件开头 */
-  const goTo = async (location: BookLocation): Promise<boolean> => {
-    const p = await load(location.href);
+  const goTo = async (location: BookLocation, chapter?: number): Promise<boolean> => {
+    const p = await load(location, chapter);
     if (!p) return false;
     const i = location.text ? matchSentence(location.text, p.sentences) : null;
     if (i == null) scrollTo(0);
@@ -273,7 +287,7 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
 
   const goToChapter = async (chapter: number): Promise<boolean> => {
     const c = current.current.chapters[chapter];
-    if (!c || !(await goTo(chapterStart(c)))) return false;
+    if (!c || !(await goTo(chapterStart(c), chapter))) return false;
     const from = starts(page.current!)?.find((s) => s.chapter === chapter)?.from;
     if (from === 0) scrollTo(0);
     else if (from != null) scrollToSentence(from, 28);
@@ -299,24 +313,28 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
   /** 正在念第几句；没有逐句时间、落在空档里是 -1 */
   const n = usePlayer((s) => (lines_ ? speakingAt(lines_, s.time) : -1));
 
-  const aligned = useRef<{ page: Page; timeline: Timeline; map: number[] } | null>(null);
-  /** 第几句录音是页面上第几句 */
-  const onPage = (line: number): number | null => {
+  const aligned = useRef<{ page: Page; timeline: Timeline; map: (Spoken | null)[] } | null>(null);
+  /** 录音里的第几句在页面上的哪些字 */
+  const spokenAt = (line: number): Spoken | null => {
     const p = page.current;
     if (!p || !lines_ || line < 0 || !episode) return null;
     if (aligned.current?.page !== p || aligned.current.timeline !== lines_) {
       const from = (chapter: number) => starts(p)?.find((s) => s.chapter === chapter)?.from ?? 0;
       aligned.current = { page: p, timeline: lines_, map: alignRecording(lines_, p.href, p.sentences, (time) => chapterOnAir(work, episode.id, time), from) };
     }
-    const i = aligned.current.map[line]!;
-    return i < 0 ? null : i;
+    return aligned.current.map[line] ?? null;
   };
-  /** 正在念的那句；空档里没有 */
-  const heard = () => onPage(n);
+  /** 它在页面上第几句（从那句的中间开始也算） */
+  const onPage = (line: number): number | null => spokenAt(line)?.first ?? null;
   /** 空档里：最近的那句，用来找回原来的地方 */
   const lineNow = () => (n >= 0 || !lines_ ? n : nearestAt(lines_, getPlayer().time)!);
-  const inView = (i: number, margin = 0) => {
-    const y = top(i);
+  /** 它的开头比那句的开头低多少 */
+  const lowerBy = (line: number) => {
+    const s = spokenAt(line);
+    return s?.from ? rangeOf(page.current!.sentences[s.first]!, s.from).getBoundingClientRect().top - scroller.current!.getBoundingClientRect().top - top(s.first) : 0;
+  };
+  const inView = (i: number, margin = 0, lower = 0) => {
+    const y = top(i) + lower;
     return y >= -4 && y < scroller.current!.clientHeight * (1 - margin) - 20;
   };
 
@@ -340,12 +358,15 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
     const i = onPage(at);
     if (i == null) return;
     // 快到底了就往上推，正在读的一句停在上面三分之一的地方
-    if (force || !same || !inView(i, 0.15)) scrollToSentence(i, scroller.current!.clientHeight * 0.3, same);
+    const lower = lowerBy(at);
+    if (force || !same || !inView(i, 0.15, lower)) scrollToSentence(i, scroller.current!.clientHeight * 0.3 - lower, same);
     paint();
   };
 
   const opened = useRef(false);
   const lastSpot = useRef<string | null>(null);
+  /** 没在放的时候，用户自己翻过 */
+  const wandered = useRef(false);
   useEffect(() => {
     if (!opened.current) return;
     const spot = `${episode?.id}:${n}`;
@@ -353,7 +374,10 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
     const moved = spot !== lastSpot.current;
     lastSpot.current = spot;
     paint();
+    if (playing) wandered.current = false;
     if (state.current.browsing || cued || !episode) return;
+    // 别的标签页在放同一本：这边自己翻过了，就不拉回去
+    if (elsewhere && wandered.current) return;
     // 刚打开、暂停着：停在打开的地方，不拉过去
     if (playing || (moved && !first)) void follow();
   }, [episode?.id, n, cued, playing, href]);
@@ -361,13 +385,13 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
   // 高亮：句子每一行一块底色，垫在文字下面，不改动页面内容
   const [lines, setLines] = useState<Line[]>([]);
   const paint = () => {
-    const i = cued ? null : heard();
+    const s = cued ? null : spokenAt(n);
     const box = host.current?.getBoundingClientRect();
-    if (i == null || !box) return setLines((l) => (l.length ? [] : l));
+    if (!s || !box) return setLines((l) => (l.length ? [] : l));
     const merged: Line[] = [];
     const all = page.current!.sentences;
-    const end = lastCovered(lines_![n]!.text, all, i) ?? i;
-    for (const r of all.slice(i, end + 1).flatMap((s) => [...rangeOf(s).getClientRects()])) {
+    const ranges = all.slice(s.first, s.last + 1).map((x, k) => rangeOf(x, k ? 0 : s.from, k === s.last - s.first ? s.to : undefined));
+    for (const r of ranges.flatMap((x) => [...x.getClientRects()])) {
       if (r.width < 1) continue;
       const x = r.left - box.left;
       const y = r.top - box.top;
@@ -408,8 +432,13 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
   };
 
   const syncing = useRef(0);
+  /** 滚过、还没存的：离开阅读器、切到后台时马上存，不等停稳 */
+  const unsaved = useRef<(() => void) | null>(null);
   /** 把看到的地方存下来；播放器暂停着就跟过去，再按播放从这里开始 */
   const saveHere = () => {
+    unsaved.current = null;
+    if (!inOrder()) return;
+    keepStorage();
     const i = firstVisible();
     const location = locationAt(i);
     if (!location) return;
@@ -432,7 +461,19 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
   useEffect(() => void syncing.current++, [playing]);
 
   const idle = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(idle.current), []);
+  // useLayoutEffect：清理时页面还在，量得出看到哪句
+  useLayoutEffect(() => {
+    const flush = () => unsaved.current?.();
+    const onHide = () => document.visibilityState === "hidden" && flush();
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", flush);
+      clearTimeout(idle.current);
+      flush();
+    };
+  }, []);
   const userMoved = () => {
     auto.current = false;
   };
@@ -451,6 +492,7 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
       idle.current = setTimeout(updateVisible, IDLE_MS);
       return;
     }
+    if (!playing) wandered.current = true;
     const first = s.scrollTop > 0 ? firstVisible() : null;
     pin.current = first == null ? null : { page: page.current!, sentence: first, at: top(first) };
     const heardAt = cued ? null : onPage(lineNow());
@@ -471,9 +513,13 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
       send({ type: "turned", forward: s.scrollTop > pageTop.current });
       pageTop.current = s.scrollTop;
     }
+    unsaved.current = () => {
+      unsaved.current = null;
+      if (savesPosition(state.current) && away) saveHere();
+    };
     idle.current = setTimeout(() => {
       updateVisible();
-      if (savesPosition(state.current) && away) saveHere();
+      unsaved.current?.();
     }, IDLE_MS);
   };
 
@@ -504,7 +550,9 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
         origin.current = live ? null : { ...from, chapter: here };
         send({ type: "jumped" });
       }
-      const ok = (jumpTo != null ? await goToChapter(jumpTo) : await goTo(from)) || (await goToChapter(0)) || (await goTo({ href: book.spine[0]! }));
+      let ok = jumpTo != null ? await goToChapter(jumpTo) : await goTo(from);
+      // 书里没有这一页才换成第一章；连不上服务器时停在错误提示，不然翻一下就把原来的位置盖掉了
+      if (!ok && !unreachable.current) ok = (await goToChapter(0)) || (await goTo({ href: book.spine[0]! }));
       if (gone || !ok) return;
       if (spot && jumpTo == null && page.current) {
         const i = spot.location.text ? matchSentence(spot.location.text, page.current.sentences) : null;
@@ -519,15 +567,20 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
     return () => {
       gone = true;
     };
-  }, [book, wanted, history?.follow, history?.read]);
+  }, [book, wanted, history?.follow, history?.read, attempt]);
   // ───────────── 操作 ─────────────
 
   /** 跳到别处看一眼：不改进度 */
   const jumpTo = async (location: BookLocation, anchor?: string, chapter?: number) => {
     // 书里的死链接：不动，也不算跳走
-    if (!book.spine.some((h) => hrefKey(h) === hrefKey(location.href))) return;
-    jump();
+    const file = fileOf(location.href);
+    if (!file) return setNotice(t("这个链接指向的内容不在书里"));
+    // 从目录点的：焦点交给正文，接着就能用键盘翻
+    if (toc) scroller.current?.focus({ preventScroll: true });
     setToc(false);
+    setNotice(null);
+    if (!book.spine.includes(file) && inOrder()) aside.current = { ...locationAt(firstVisible())!, browsing: state.current.browsing };
+    jump();
     if (!(await (chapter != null ? goToChapter(chapter) : goTo(location)))) return;
     const el = anchor && host.current?.querySelector(`[data-id="${CSS.escape(anchor)}"]`);
     if (el) scrollTo(scroller.current!.scrollTop + el.getBoundingClientRect().top - scroller.current!.getBoundingClientRect().top - 28);
@@ -535,8 +588,20 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
     if (first != null) pin.current = { page: page.current!, sentence: first, at: top(first) };
     if (savesPosition(state.current)) saveHere();
   };
+  /** 看注释之前看到哪、那时是不是已经在看别处 */
+  const aside = useRef<(BookLocation & { browsing: boolean }) | null>(null);
+  /** 注释看完了，回到点它的地方 */
+  const leaveAside = async () => {
+    const to = aside.current;
+    if (!to) return void goTo({ href: book.spine[0]! });
+    if (!to.browsing && playing) return goBack();
+    if (!to.browsing) send({ type: "returned" });
+    await goTo(to);
+  };
   const goBack = async () => {
     const to = origin.current;
+    wandered.current = false;
+    unsaved.current = null;
     send({ type: "returned" });
     if (to && !playing) await goTo(to);
     else await follow(true);
@@ -549,6 +614,7 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
     const first = starts(page.current)?.[0];
     const chapter = dir < 0 && titleOf(page.current.href) && first ? first.chapter - 1 : -1;
     if (!state.current.browsing && playing) origin.current = null;
+    if (!playing) wandered.current = true;
     send({ type: "turned", forward: dir > 0 });
     if (!(await (chapter >= 0 ? goToChapter(chapter) : goTo({ href: to })))) return;
     if (savesPosition(state.current)) saveHere();
@@ -589,11 +655,12 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
     playEpisode(work, to.episodeId, { at: to.position, autoplay: to.playing, reveal: false });
   };
 
-  /** 点一句从那里听；点书里的链接是跳过去看 */
+  /** 正在放时点一句从那里听；点书里的链接是跳过去看 */
   const onClick = (e: ReactMouseEvent) => {
     const link = (e.target as Element).closest<HTMLElement>("a");
     if (link?.dataset.href) return void jumpTo({ href: link.dataset.href }, link.dataset.anchor);
-    if (link || !linked || !page.current || !getSelection()?.isCollapsed) return;
+    // 没在听这本书、暂停着的时候只是看：点一下不出声（和 App 一样），要听用「从这里听」
+    if (link || !linked || !playing || !page.current || !getSelection()?.isCollapsed) return;
     const at = caretAt(e.clientX, e.clientY);
     if (!at) return;
     const i = page.current.sentences.findIndex((s) => rangeOf(s).isPointInRange(at[0], at[1]));
@@ -612,9 +679,15 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
     requestAnimationFrame(() => keep != null && page.current && scrollToSentence(keep, 28));
   };
 
+  const retry = async () => {
+    if (!failed) return;
+    if (!opened.current) return setAttempt(attempt + 1);
+    if ((await (failed.chapter != null ? goToChapter(failed.chapter) : goTo(failed.to))) && savesPosition(state.current)) saveHere();
+  };
+
   const at = href ? book.spine.indexOf(href) : -1;
   /** 从这个文件开头开始的章。没有（一章拆成几个文件，后面几个；新的一章从中间开始）是 null */
-  const titleOf = (file: string | undefined) => {
+  const titleOf = (file: string | null | undefined) => {
     if (!file) return null;
     return (chapters.length ? chapters.find((c) => !c.anchor && hrefKey(c.href) === hrefKey(file)) : book.toc.find((c) => c.href === file))?.title ?? null;
   };
@@ -623,6 +696,7 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
   const visibleReady = visible != null && hasSound(work, visible);
   const visibleTimed = visible != null && (spansOf(work, visible).length > 0 || episodeOfChapter(work, visible)?.assets.some((a) => a.timelineUrl));
   const silent = visible == null ? t("这里没有对应的声音") : isGenerated(work) ? t("这一章还没有声音") : t("这一章没有录音");
+  const backTitle = hasOwnRecording(work) ? (n: number) => t("回到「{title}」", { title: chapters[n]!.title }) : (n: number) => t("回到第 {n} 章", { n: n + 1 });
   const back = origin.current && !playing ? origin.current.chapter : (listeningChapter ?? lastChapter);
   const upNext = waiting && episode ? nextUp(work, episode.id) : null;
   const readOnChapter = upNext?.kind === "unready" ? upNext.chapter : null;
@@ -631,7 +705,7 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
   return (
     <Frame
       work={work}
-      title={(shown != null && chapters[shown]?.title) || titleOf(href ?? undefined) || ""}
+      title={(shown != null && chapters[shown]?.title) || titleOf(href) || ""}
       actions={
         <>
           {linked && !mine && (
@@ -664,6 +738,7 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
           tabIndex={0}
           role="region"
           aria-label={t("正文")}
+          data-reading={work.id}
           onScroll={onScroll}
           onWheel={userMoved}
           onTouchMove={userMoved}
@@ -676,16 +751,21 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
           className="h-full overflow-y-auto overscroll-contain outline-none [overflow-anchor:none]"
         >
           <div className="mx-auto flex max-w-[calc(40em+3rem)] flex-col gap-10 px-6 pt-8 pb-40" style={{ fontSize: size }}>
-            {error && <LoadError error={error} onRetry={() => void (href ? goTo({ href }) : goTo({ href: book.spine[0]! }))} />}
+            {failed && !href && <LoadError error={failed.error} onRetry={() => void retry()} />}
             <div className="relative isolate">
               <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
                 {lines.map((l, i) => (
                   <span key={i} data-heard className="absolute rounded-[5px] bg-amber-soft" style={{ left: l.x - 2, top: l.y - 2, width: l.w + 4, height: l.h + 4 }} />
                 ))}
               </div>
-              <article ref={host} lang={getLang() === "zh" ? "zh-CN" : undefined} onClick={onClick} className={cx("book-doc", linked && "book-doc-listen")} />
+              <article ref={host} lang={getLang() === "zh" ? "zh-CN" : undefined} onClick={onClick} className={cx("book-doc", linked && playing && "book-doc-listen")} />
             </div>
-            {href && (
+            {href && at < 0 && (
+              <Button size="sm" className="self-start" onClick={() => void leaveAside()}>
+                {t("回到刚才的地方")}
+              </Button>
+            )}
+            {at >= 0 && (
               <nav aria-label={t("翻页")} className="flex justify-between gap-3 border-t border-line-soft pt-6 text-sm">
                 {at > 0 ? (
                   <Button size="sm" className="min-w-0" onClick={() => void turnFile(-1)}>
@@ -705,6 +785,11 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
         </div>
 
         <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex flex-col items-center gap-2 px-3">
+          {failed && href && (
+            <Card action={<BarAction onClick={() => void retry()}>{t("重试")}</BarAction>} onClose={() => setFailed(null)}>
+              {failed.error.message}
+            </Card>
+          )}
           {notice && <Card onClose={() => setNotice(null)}>{notice}</Card>}
           {browse.undo && !notice && (
             <Card action={<BarAction onClick={undo}>{t("撤销")}</BarAction>} onClose={() => send({ type: "undoGone" })}>
@@ -727,7 +812,7 @@ function Pages({ work, asset, book }: { work: WorkDetail; asset: Asset; book: Bo
           {browse.bar && (
             <div role="toolbar" aria-label={t("正在看别处")} className="menu-in pointer-events-auto flex w-full max-w-[420px] items-center gap-1 rounded-full border border-line bg-surface p-1.5 shadow-pop">
               <button type="button" onClick={() => void goBack()} className="press h-10 min-w-0 flex-1 truncate rounded-full bg-amber-soft px-4 text-sm font-semibold text-amber-text">
-                {back != null ? t("回到第 {n} 章", { n: back + 1 }) : t("回到刚才的地方")}
+                {back != null ? backTitle(back) : t("回到刚才的地方")}
               </button>
               <button type="button" disabled={!visibleReady} onClick={() => void listenFrom(firstVisible())} className="press h-10 min-w-0 flex-1 truncate rounded-full px-3 text-sm font-semibold text-ink hover:bg-sunken disabled:font-normal disabled:text-muted">
                 {!visibleReady ? silent : visibleTimed ? t("从这一段听") : t("从这一章听")}
@@ -807,6 +892,13 @@ function Toc({ book, chapters, sound, generated, onListen, visible, listening, f
   useLayoutEffect(() => {
     // 不能直接返回：新浏览器的 scrollIntoView 返回 Promise，会被 React 当成清理函数
     list.current?.querySelector("[aria-current=true]")?.scrollIntoView({ block: "center" });
+    // 焦点进目录，关掉时还回去（点了一章的，焦点已经在正文上了）
+    const before = document.activeElement;
+    const box = list.current?.parentElement;
+    (box?.querySelector<HTMLElement>("[aria-current=true]") ?? box?.querySelector<HTMLElement>("li button") ?? box)?.focus({ preventScroll: true });
+    return () => {
+      if (box?.contains(document.activeElement) && before instanceof HTMLElement) before.focus({ preventScroll: true });
+    };
   }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -820,7 +912,7 @@ function Toc({ book, chapters, sound, generated, onListen, visible, listening, f
   return (
     <>
       <div aria-hidden onClick={onClose} className="absolute inset-0 z-10 bg-black/20" />
-      <aside aria-label={t("目录")} className="menu-in absolute inset-y-0 right-0 z-20 flex w-[340px] max-w-[88%] flex-col border-l border-line bg-surface shadow-pop">
+      <aside aria-label={t("目录")} tabIndex={-1} className="outline-none menu-in absolute inset-y-0 right-0 z-20 flex w-[340px] max-w-[88%] flex-col border-l border-line bg-surface shadow-pop">
         <h2 className="px-5 pt-5 pb-3 font-serif text-lg tracking-[0.06em]">{t("目录")}</h2>
         {rows.length === 0 && <p className="px-5 text-sm text-muted">{t("这本书没有目录")}</p>}
         <ol ref={list} className="min-h-0 flex-1 overflow-y-auto pb-6">

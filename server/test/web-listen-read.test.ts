@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { alignRecording, alignSentences, lastCovered } from "../web/src/listenRead/align";
+import { alignRecording } from "../web/src/listenRead/align";
 import { newBrowse, reduceBrowse, savesPosition, settlesAt, type Browse, type BrowseEvent } from "../web/src/listenRead/browse";
 import { bookSpot, chapterTarget, listenTarget, openingBookSpot, openingListenTarget, relocate, resumeTarget, type Reading } from "../web/src/listenRead/convert";
-import { hrefKey, matchSentence } from "../web/src/listenRead/location";
+import { hrefKey, matchSentence, squash } from "../web/src/listenRead/location";
 import { bookOf, chapterAt, chapterOfReading, chapterOnAir, chapterStarts, contentsRows, hasSound, isLinked, items, nextUp, previousEpisode, workAttachments } from "../web/src/listenRead/structure";
 import { indexOfLocation, nearestAt, parseTimeline, sentenceAt, speakingAt, type Timeline } from "../web/src/listenRead/timeline";
 import type { Progress } from "../web/src/player/progressRule";
@@ -179,21 +179,43 @@ describe("逐句时间", () => {
     expect(hrefKey("/OEBPS/ch%201.xhtml#a")).toBe("OEBPS/ch 1.xhtml");
   });
 
+  /** 每句录音对到页面上哪些字 */
+  const onPage = (t: Timeline, href: string, page: { text: string; before?: string }[], from = 0) =>
+    alignRecording(t, href, page, () => 0, () => from).map((s) => s && page.slice(s.first, s.last + 1).map((x, k) => squash(x.text).slice(k ? 0 : s.from, k === s.last - s.first ? s.to : undefined)).join("|"));
+  const starts = (t: Timeline, href: string, page: { text: string; before?: string }[], from = 0) => alignRecording(t, href, page, () => 0, () => from).map((s) => s?.first ?? -1);
+
   test("对到页面上的句子：重复的话按顺序，缺一句不会跳到很远，从本章开头找起", () => {
     const page = [{ text: "他笑了。", before: "上一章" }, ...lines];
-    expect(alignSentences(lines, "c0.xhtml", page, 1)).toEqual([1, 2, 3, 4]);
-    expect(alignSentences(lines, "别的.xhtml", page)).toEqual([-1, -1, -1, -1]);
+    expect(starts(lines, "c0.xhtml", page, 1)).toEqual([1, 2, 3, 4]);
+    expect(starts(lines, "别的.xhtml", page)).toEqual([-1, -1, -1, -1]);
     const far = [lines[0]!, ...Array.from({ length: 60 }, (_, i) => ({ text: `别的${i}` })), { text: "他笑了。", before: "很远" }, lines[2]!];
-    expect(alignSentences(lines, "c0.xhtml", far)).toEqual([0, -1, 62, -1]);
+    expect(starts(lines, "c0.xhtml", far)).toEqual([0, -1, 62, -1]);
   });
 
-  test("分句规则升级以前转好的：旧的一句是现在的几句，照样对得上，高亮整段", () => {
-    const line = (text: string, before = "") => ({ start: 0, end: 1, text, href: "c0.xhtml", before });
-    const texts = ["第一回", "他笑了．", "她走了．", "天黑了。", "他笑了．", "門開著．"];
-    const page = texts.map((text, i) => ({ text, before: texts.slice(0, i).join("") }));
-    const old = [line("第一回"), line("他笑了．她走了．天黑了。", "第一回"), line("他笑了．門開著．", "第一回他笑了．她走了．天黑了。"), line("他笑了．門關著．")];
-    expect(alignSentences(old, "c0.xhtml", page)).toEqual([0, 1, 4, -1]);
-    expect([lastCovered(old[1]!.text, page, 1), lastCovered(old[2]!.text, page, 4), lastCovered("他笑", page, 1), lastCovered("他笑了．門", page, 4)]).toEqual([3, 5, null, null]);
+  test("分句规则升级以前转好的：旧的一句是现在的几句、半句，跨着两句，都照样对得上", () => {
+    const cut = (text: string, at: number[]) => at.map((a, i) => ({ start: i, end: i + 1, text: text.slice(a, at[i + 1]).trim(), href: "c0.xhtml", before: text.slice(Math.max(0, a - 40), a) }));
+    const merged = "他笑了．她走了．天黑了。他笑了．門開著．";
+    expect(onPage(cut(merged, [0, 12]), "c0.xhtml", cut(merged, [0, 4, 8, 12, 16]))).toEqual(["他笑了．|她走了．|天黑了。", "他笑了．|門開著．"]);
+    expect(onPage([{ start: 0, end: 1, text: "他笑了．門關著．", href: "c0.xhtml", before: "" }], "c0.xhtml", cut(merged, [0, 4, 8, 12, 16]))).toEqual([null]);
+    const long = "So she sat on, with closed eyes, and half believed herself in Wonderland, though she knew.";
+    expect(onPage(cut(long, [0, 41]), "c0.xhtml", cut(long, [0, 33, 73]))).toEqual(["Soshesaton,withclosedeyes,|andhalf", "believedherselfinWonderland,|thoughsheknew."]);
+    expect(onPage(cut(long, [0, 33, 73]), "c0.xhtml", cut(long, [0]))).toEqual(["Soshesaton,withclosedeyes,", "andhalfbelievedherselfinWonderland,", "thoughsheknew."]);
+  });
+
+  test("存的位置是旧切法的一句，跨着现在的两句：取它开头在的那句，有几处一样的看前文", () => {
+    const page = ["甲说，天色", "已经晚了，我们", "走吧。", "乙说，天色", "已经晚了，我们", "回家。"].map((text) => ({ text }));
+    expect(matchSentence({ highlight: "天色已经晚了，", before: "乙说，" }, page)).toBe(3);
+    expect(matchSentence({ highlight: "天色 已经晚了，" }, page)).toBe(0);
+    expect(matchSentence({ highlight: "天色已经亮了，" }, page)).toBeNull();
+    // 新切法的一句开头在旧的半句里：从那半句开始，不跳到里面第一个完整的旧句子
+    const old = ["甲说，今天晚上的天色", "已经很晚了，我们", "走吧。"].map((text) => ({ text }));
+    expect(matchSentence({ highlight: "今天晚上的天色已经很晚了，我们走吧。" }, old)).toBe(0);
+    // 旧切法单独成一句的「Mr.」，现在在一句中间：前文要连着句子里它前面的一起比
+    const mrs = ["I met Mr. Hall there.", "He saw Mr. Holmes today."].map((text) => ({ text, before: "" }));
+    expect(matchSentence({ highlight: "Mr.", before: "He saw " }, mrs)).toBe(1);
+    // 反过来：段落开头的「Mr. Holmes」，在旧的逐句时间里是「Mr.」加后半句，不能停在第一个「Mr.」
+    const cut = ["Mr.", "Hall left.", "Mr.", "Holmes stayed."].map((text) => ({ text, before: "" }));
+    expect(matchSentence({ highlight: "Mr. Holmes stayed.", before: "" }, cut)).toBe(2);
   });
 });
 
@@ -393,8 +415,8 @@ describe("自己的录音 + 电子书", () => {
   test("页面上的句子：一章一章地配，乱序也不串；一章隔成两段接着往下", () => {
     const page = ["甲。", "他点点头。", "乙。", "丙。", "他点点头。"].map((text, i, all) => ({ text, before: all[i - 1] ?? "" }));
     const t: Timeline = [s(0, 1, 0, "丙。", "乙。"), s(2, 3, 0, "他点点头。", "丙。"), s(10, 11, 0, "甲。"), s(20, 21, 0, "乙。", "他点点头。")];
-    expect(alignRecording(t, "c0.xhtml", page, (time) => (time < 5 ? 1 : 0), (c) => (c ? 3 : 0))).toEqual([3, 4, 0, 2]);
+    expect(alignRecording(t, "c0.xhtml", page, (time) => (time < 5 ? 1 : 0), (c) => (c ? 3 : 0))).toMatchObject([3, 4, 0, 2].map((first) => ({ first })));
     const twice: Timeline = [s(0, 1, 0, "乙。", "他点点头。"), s(5, 6, 9, "广告。"), s(9, 10, 0, "他点点头。")];
-    expect(alignRecording(twice, "c0.xhtml", page, (time) => (time > 3 && time < 8 ? null : 0), () => 0)).toEqual([2, -1, 4]);
+    expect(alignRecording(twice, "c0.xhtml", page, (time) => (time > 3 && time < 8 ? null : 0), () => 0).map((x) => x?.first)).toEqual([2, undefined, 4]);
   });
 });

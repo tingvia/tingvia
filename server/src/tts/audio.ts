@@ -6,7 +6,7 @@ import { Gate } from "../lib/gate";
 import { estimateSeconds } from "./text";
 
 // 音频处理：合成来源返回的音频统一成 24 kHz 单声道 16 位 PCM（时长按采样数算，精确到采样），
-// 每章拼成一个 FLAC（无损、比 PCM 小），全部完成后用 ffmpeg 一次编码成带章节的 m4a（AAC）。
+// 一章的句子拼成一个 PCM 文件，再用 ffmpeg 编成这一章自己的 m4a（AAC）。没有整本的大文件。
 
 export const SAMPLE_RATE = 24_000;
 const BYTES_PER_SECOND = SAMPLE_RATE * 2;
@@ -54,6 +54,7 @@ export function pcmFromWav(buf: Uint8Array): Uint8Array | null {
     const id = tag(p);
     const size = v.getUint32(p + 4, true);
     if (id === "fmt ") {
+      if (p + 24 > buf.length) return null;
       const format = v.getUint16(p + 8, true);
       const channels = v.getUint16(p + 10, true);
       const rate = v.getUint32(p + 12, true);
@@ -96,7 +97,7 @@ export async function toPcm(ffmpeg: string, input: Uint8Array): Promise<Uint8Arr
 
 // ───────────── 别的机器交来的声音 ─────────────
 
-/** 一句最长多少秒（一句至多 120 字）：解码到这里就停，几 MB 的压缩静音不会撑爆内存 */
+/** 一句最长多少秒（一句至多 120 个汉字或 300 个字母）：解码到这里就停，几 MB 的压缩静音不会撑爆内存 */
 const MAX_UPLOAD_SECONDS = 180;
 /** 同时最多解码几个：几台机器一起交时 NAS 也不卡 */
 const decoding = new Gate(2);

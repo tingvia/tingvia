@@ -26,6 +26,7 @@ bun run typecheck
 ```
 
 - Changing import rules: update the test cases in `spec/import-rules/cases.json` first, then the implementation (the app uses the same cases).
+- Changing how text is split into sentences: same, with `spec/sentences/cases.json`.
 - Adding a database migration: add it to `server/src/embedded.js` (the single-file binary only bundles the files listed there; `test/embedded.test.ts` checks this).
 - The admin console lives in `server/admin`: React + TypeScript + Tailwind CSS, bundled by `admin/build.ts` with Bun into `admin/dist` (not in git; built automatically before tests). Use only the semantic color tokens in `admin/src/app.css` so light and dark modes work automatically. API response types are hand-written in `admin/src/types.ts`; keep them in sync when you change the fields an admin endpoint returns.
 - Database migrations only add tables and columns — never drop or change existing ones — so older databases can upgrade directly.

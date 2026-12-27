@@ -11,12 +11,17 @@ const base: State = {
   addresses: ["http://192.168.1.23:8080"],
   autostart: true,
   networkDeclined: false,
+  dataAtRisk: null,
+  dataHint: false,
   closing: false,
 };
+const setup = { folders: [], oldData: null, oldDataAtRisk: false, autostart: true };
 const views: Record<string, Partial<State>> = {
-  setup: { setup: { folders: [], oldData: null } },
-  folders: { setup: { folders: ["D:\\有声书", "D:\\课程\\英语启蒙", "\\\\NAS\\media\\Audiobooks"], oldData: null } },
-  old: { setup: { folders: [], oldData: "D:\\下载\\tingvia\\data" } },
+  setup: { setup: { ...setup, folders: [] } },
+  folders: { setup: { ...setup, folders: ["D:\\有声书", "D:\\课程\\英语启蒙", "\\\\NAS\\media\\Audiobooks"] } },
+  old: { setup: { ...setup, oldData: "D:\\tingvia\\data" } },
+  oldrisk: { setup: { ...setup, oldData: "D:\\下载\\tingvia\\data", oldDataAtRisk: true } },
+  risk: { dataAtRisk: "C:\\Users\\Lin\\Downloads\\tingvia\\data", dataHint: true },
   running: {},
   declined: { networkDeclined: true, addresses: ["http://192.168.1.23:8080", "http://10.0.0.8:8080"], autostart: false },
   offline: { addresses: [] },
@@ -25,6 +30,7 @@ const views: Record<string, Partial<State>> = {
   stopped: { status: { kind: "stopped" }, autostart: false },
   port: { status: { kind: "failed", reason: "port", detail: "8081" } },
   another: { status: { kind: "failed", reason: "another", detail: "" } },
+  another2: { status: { kind: "failed", reason: "another", detail: "8081" } },
   data: { status: { kind: "failed", reason: "data", detail: "E:\\tingvia\\data" } },
   program: { status: { kind: "failed", reason: "program", detail: "" } },
   crashed: { status: { kind: "failed", reason: "crashed", detail: "" } },
@@ -42,6 +48,7 @@ const set = (s: Partial<State>) => push((state = { ...state, ...s }));
       if (cmd === "set_autostart") set({ autostart: args.on });
       if (cmd === "stop") set({ status: { kind: "stopped" } });
       if (cmd === "start" || cmd === "finish_setup") set({ setup: null, status: { kind: "running" } });
+      if (cmd === "acknowledge_data") set({ dataHint: false });
       if (cmd === "close") set({ closing: true });
     },
   },

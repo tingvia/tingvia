@@ -101,7 +101,7 @@ function App() {
           <Route path="/libraries" component={LibrariesPage} />
           <Route path="/access" component={AccessPage} />
           <Route path="/tts/new/:id?">{(p) => <ConvertPage key={p.id ?? ""} id={p.id ?? null} />}</Route>
-          <Route path="/tts" component={TtsJobsPage} />
+          <Route path="/tts/:add?">{(p) => <TtsJobsPage add={p.add === "add"} />}</Route>
           <Route path="/agents" component={AgentsPage} />
           <Route path="/agents/changes/:id?">{(p) => <ChangesPage id={p.id ?? null} />}</Route>
           <Route path="/settings" component={SettingsPage} />

@@ -15,6 +15,8 @@ export type ManagedEvent =
   /** 换了网络，局域网地址变了 */
   | { event: "addresses"; addresses: string[] }
   | { event: "password"; ok: boolean }
+  /** 有人在听、有转有声书或对齐的任务在跑（managed-busy.ts）。只在变化时报，一开始当作 false；旧的小程序不认识，只当日志记下 */
+  | { event: "busy"; busy: boolean }
   /** 启动失败。port：端口被占用或系统不让用 */
   | { event: "failed"; reason: "port" | "other"; message: string };
 

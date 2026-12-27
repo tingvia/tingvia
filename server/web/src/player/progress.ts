@@ -27,3 +27,14 @@ export const getReading = read.get;
 export const saveReading = read.save;
 /** 某本电子书看到哪，变化时重新渲染 */
 export const useReading = read.use;
+
+let asked = false;
+/**
+ * 第一次真正听、看时，请浏览器别自己清掉这里存的进度（Safari 会清很久没来的网站）。被拒绝、不支持（http 页面）就算了。
+ * Firefox 会弹窗问用户，不去打扰
+ */
+export function keepStorage() {
+  if (asked) return;
+  asked = true;
+  if (!("mozInnerScreenX" in window)) void navigator.storage?.persist?.().catch(() => {});
+}

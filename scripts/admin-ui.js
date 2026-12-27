@@ -26,7 +26,7 @@ const exe = findBrowser();
   const problems = [];
   // 未登录、错误密码产生的 401 / 403 是预期内的，故意让请求失败时的 500、合成来源 Key 不对时的 502 也是，其余控制台错误都算问题
   let failing = false;
-  page.on("console", (m) => m.type() === "error" && !/status of 40[13]/.test(m.text()) && !(failing && /status of 50[02]|net::ERR_/.test(m.text())) && problems.push(`console: ${m.text()}`));
+  page.on("console", (m) => m.type() === "error" && !/status of 40[13]/.test(m.text()) && !(failing && /status of (50[02]|422)|net::ERR_/.test(m.text())) && problems.push(`console: ${m.text()}`));
   page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
   // 新后台不再用浏览器自带的 alert / confirm / prompt
   page.on("dialog", async (d) => {
@@ -284,8 +284,18 @@ const exe = findBrowser();
     await nav("设置").click();
     await page.locator("[data-testid=tts-builtin]:has-text('这台服务器')").waitFor();
   });
-  await step("朗读：添加合成来源，Key 不对时测试连接说清楚原因", async () => {
+  await step("设置里的有声版：先推荐添加电脑；填地址和 Key 收在「高级」里，Key 不对时测试连接说清楚原因", async () => {
     await nav("设置").click();
+    await page.getByRole("heading", { name: "有声版" }).waitFor();
+    if (await page.locator("[data-testid=add-tts-source]").isVisible()) throw new Error("填地址和 Key 没有收起来");
+    await page.click("[data-testid=settings-add-computer]");
+    await page.waitForSelector("[data-testid=add-computer]");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("name") === "computer-name");
+    await page.locator("[data-testid=add-computer]").getByRole("button", { name: "取消" }).click();
+    await page.waitForFunction(() => location.hash === "#/tts" && !document.querySelector("[data-testid=add-computer]"));
+    await nav("设置").click();
+    await page.locator("[data-testid=tts-advanced] summary").click();
+    await shot("16-tts-settings");
     await page.click("[data-testid=add-tts-source]");
     const form = page.locator("[data-testid=tts-source-form]");
     // 默认是「自己的 Mac」，带运行说明；换成 OpenAI 兼容 API
@@ -355,8 +365,29 @@ const exe = findBrowser();
     await page.click("[data-testid=convert-new]");
     await page.locator("[data-testid=book-option]").first().waitFor();
     if ((await page.locator("[data-testid=book-option]").count()) !== 1) throw new Error("能选的书不止一本");
+    // 文字读不出来：只说原因，不让人接着选声音；网络不好是另一回事，能重试
+    failing = true;
+    for (const [code, text] of [["encrypted", "有加密"], ["no_text", "整本都是图片"], ["unreadable", "文件打不开，可能不完整"]]) {
+      await page.route("**/tts/estimate/*", (r) => r.fulfill({ status: 422, json: { error: { code, message: "读不了这个 EPUB：not a zip file" } } }));
+      await page.click("[data-testid=book-option]");
+      await page.locator("[data-testid=cannot-convert]").filter({ hasText: text }).waitFor();
+      if (await page.locator("[data-testid=source-option], [data-testid=start-convert]").count()) throw new Error("读不了的书还能选谁来转");
+      if (/not a zip/.test(await page.locator("main").textContent())) throw new Error("把内部报错给人看了");
+      await shot(`18-cannot-convert-${code}`);
+      await page.getByRole("link", { name: "换一本" }).click();
+      await page.locator("[data-testid=book-option]").waitFor();
+      await page.unroute("**/tts/estimate/*");
+      await page.reload(); // 估算的结果会留一分钟
+      await page.locator("[data-testid=book-option]").waitFor();
+    }
+    await page.route("**/tts/estimate/*", (r) => r.abort());
     await page.click("[data-testid=book-option]");
+    await page.locator("[data-testid=load-error]").filter({ hasText: "连不上服务器" }).waitFor();
+    await page.unroute("**/tts/estimate/*");
+    await page.locator("[data-testid=load-error]").getByRole("button", { name: "重试" }).click();
+    failing = false;
     await page.waitForSelector("[data-testid=estimate]:has-text('3 章')");
+    if (await page.locator("[data-testid=foreign-language]").count()) throw new Error("中文书也提醒不是中英文");
     // 这台服务器：没下载模型时说明第一次要下载、不能试听；不真的下（400 MB）
     await page.locator("[data-testid=source-option][data-source-id=builtin]").click();
     await page.locator("[data-testid=builtin-help]").waitFor();
@@ -401,7 +432,9 @@ const exe = findBrowser();
     await page.locator("[data-testid=tts-job][data-job-status=running], [data-testid=tts-job][data-job-status=queued]").locator("[data-testid=cancel-job]").click();
     await page.getByRole("alertdialog").filter({ hasText: "以前转好的那份有声书不受影响" }).waitFor();
     await confirmDialog();
-    await page.waitForSelector("[data-testid=tts-job][data-job-status=cancelled]");
+    // 取消了的不留在列表里
+    await page.locator("[data-testid=tts-job][data-job-status=running], [data-testid=tts-job][data-job-status=queued]").waitFor({ state: "detached" });
+    if (await page.locator("[data-testid=tts-job][data-job-status=cancelled]").count()) throw new Error("取消了的还列着");
     await page.locator("[data-testid=tts-job][data-job-status=done]").getByRole("link", { name: "转书测试" }).click();
     await page.click("[data-testid=delete-audiobook]");
     await page.getByRole("alertdialog").filter({ hasText: "转好的 3 章都会删掉" }).waitFor();
@@ -451,6 +484,14 @@ const exe = findBrowser();
   let stopFirst;
   await step("添加一台电脑：命令只给一次，连上后马上看得到；能改名", async () => {
     await nav("有声版").click();
+    // 手机上按钮在最下面、表单在最上面：点了要看得见，光标在名称里
+    await page.setViewportSize({ width: 390, height: 600 });
+    await page.click("[data-testid=open-add-computer]");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("name") === "computer-name");
+    if (!(await page.locator("input[name=computer-name]").evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }))) throw new Error("表单在屏幕外面");
+    await shot("30-add-computer-mobile");
+    await page.locator("[data-testid=add-computer]").getByRole("button", { name: "取消" }).click();
+    await page.setViewportSize({ width: 1280, height: 900 });
     const token = await addComputer("Old Mac");
     await row("Old Mac").filter({ hasText: "还没连过" }).waitFor();
     await page.waitForSelector("[data-testid=computer-status]:has-text('还没连上')");
@@ -1177,6 +1218,35 @@ const exe = findBrowser();
     if (bg !== "rgb(11, 12, 15)") throw new Error(`深色背景不对：${bg}`);
     await shot("13-dark");
     await page.emulateMedia({ colorScheme: "light" });
+  });
+
+  await step("不是中文、英文的书：提醒念出来可能不对，照样能转；桌面、手机宽度，中英文", async () => {
+    await nav("作品").click();
+    await page.getByRole("button", { name: "新建作品" }).click();
+    await page.fill("[data-testid=new-work-form] input[name=title]", "Le Phare");
+    await page.click("[data-testid=new-work-form] button[type=submit]");
+    await page.waitForSelector("[data-testid=work-header]");
+    await page.setInputFiles("[data-testid=bulk-file]", `${dir}/french.epub`);
+    await page.locator("[data-testid=convert-work]").click();
+    await page.locator("[data-testid=foreign-language]").waitFor();
+    const { href } = await page.evaluate(() => ({ href: location.href }));
+    const storageState = await page.context().storageState();
+    for (const [locale, text] of [["zh-CN", "这本书看着不是中文或英文，念出来可能不对"], ["en-US", "This book doesn't look like Chinese or English"]])
+      for (const width of [1280, 390]) {
+        const ctx = await browser.newContext({ viewport: { width, height: 844 }, locale, storageState, reducedMotion: "reduce" });
+        const p = await ctx.newPage();
+        await p.goto(href);
+        await p.locator("[data-testid=foreign-language]").filter({ hasText: text }).waitFor();
+        await p.locator("[data-testid=start-convert]:not([disabled])").waitFor();
+        await p.screenshot({ path: `${shots}/admin-19-foreign-${locale}-${width}.png`, fullPage: true });
+        const wide = await p.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+        await ctx.close();
+        if (wide) throw new Error(`${locale} ${width} 横向溢出`);
+      }
+    await page.goBack();
+    await page.click("[data-testid=delete-work]");
+    await confirmDialog();
+    await page.waitForFunction(() => location.hash === "#/works");
   });
 
   await step("手机宽度无横向滚动", async () => {

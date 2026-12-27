@@ -1,6 +1,6 @@
 /**
  * 页面上的文字分成句子，每句记住在 DOM 里的起止位置。分段、合并空白、分句和服务端转有声书时完全一样
- * （段落规则对应 src/tts/epub.ts 的 paragraphsOf，分句直接用同一份 src/tts/text.ts），所以逐句时间里的每一句都能对上
+ * （段落规则对应 src/tts/epub.ts 的 paragraphsOf，分句直接用同一份 src/tts/text.ts）
  */
 import { sentences } from "../../../../src/tts/text";
 
@@ -10,7 +10,8 @@ const BLOCK = new Set(
 const SKIP = new Set(["rt", "rp"]);
 const CONTEXT = 40;
 
-export type PageSentence = { text: string; before: string; after: string; from: [Text, number]; to: [Text, number] };
+/** block、start：在哪一段、从那一段的第几个字开始 */
+export type PageSentence = { text: string; before: string; after: string; block: Block; start: number };
 
 /** 一段：合并空白后的文字，和每个字在 DOM 里的位置 */
 type Block = { text: string; nodes: Text[]; offsets: number[] };
@@ -18,13 +19,13 @@ type Block = { text: string; nodes: Text[]; offsets: number[] };
 /** heads：这个文件里排在段落开头的分章句（anchor.before 是空的）。有的书章名和正文挤在一段里，服务端从章名那里断开了，这里照样断 */
 export function pageSentences(root: Element, heads: readonly string[] = []): PageSentence[] {
   const blocks = splitAt(blocksOf(root), heads);
-  return blocks.flatMap(({ text, nodes, offsets }) =>
-    sentences(text).map((s) => ({
+  return blocks.flatMap((block) =>
+    sentences(block.text).map((s) => ({
       text: s.text,
-      before: text.slice(Math.max(0, s.start - CONTEXT), s.start),
-      after: text.slice(s.end, s.end + CONTEXT),
-      from: [nodes[s.start]!, offsets[s.start]!] as [Text, number],
-      to: [nodes[s.end - 1]!, offsets[s.end - 1]! + 1] as [Text, number],
+      before: block.text.slice(Math.max(0, s.start - CONTEXT), s.start),
+      after: block.text.slice(s.end, s.end + CONTEXT),
+      block,
+      start: s.start,
     })),
   );
 }
@@ -86,9 +87,17 @@ function blocksOf(root: Element): Block[] {
   return out;
 }
 
-export function rangeOf(s: PageSentence): Range {
+/** 一句在页面上的范围；给了 from、to 就只要其中第 from 到第 to 个字（不数空白） */
+export function rangeOf({ text, block, start }: PageSentence, from = 0, to = Infinity): Range {
+  let a = 0;
+  let b = text.length;
+  for (let i = 0, n = 0; i < text.length; i++) {
+    if (/\s/.test(text[i]!)) continue;
+    if (n === from) a = i;
+    if (++n === to) b = i + 1;
+  }
   const r = document.createRange();
-  r.setStart(...s.from);
-  r.setEnd(...s.to);
+  r.setStart(block.nodes[start + a]!, block.offsets[start + a]!);
+  r.setEnd(block.nodes[start + b - 1]!, block.offsets[start + b - 1]! + 1);
   return r;
 }

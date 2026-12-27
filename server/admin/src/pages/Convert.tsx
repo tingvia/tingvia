@@ -2,15 +2,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { api, coverSrc } from "../api";
+import { api, ApiError, coverSrc } from "../api";
 import { fmtAbout, fmtSize, fmtTotal } from "../format";
-import { t } from "../i18n";
+import { t, type Key } from "../i18n";
 import { keys, useAct, useTtsJobs, useTtsSources, useWork, useWorks } from "../queries";
 import type { TtsEstimate, TtsJob, TtsSources, Voice, WorkDetail } from "../types";
 import { Cover } from "../ui/Cover";
 import { useConfirm } from "../ui/feedback";
 import { IconBack, IconPause, IconPlay, IconSearch } from "../ui/icons";
-import { QueryError } from "../ui/LoadError";
+import { LoadError, QueryError } from "../ui/LoadError";
 import { Button, Card, cx, Empty, Input } from "../ui/kit";
 import { useSubmit } from "../ui/submit";
 import { jobStatus } from "./TtsJobs";
@@ -20,6 +20,12 @@ import { ANY_ID, choicesOf, FfmpegMissing, type Choice, useVoices, useVoiceSampl
 const BYTES_PER_SECOND = 8000;
 /** 没展开时先列几个声音 */
 const FEW_VOICES = 3;
+/** 书本身的问题，重试也没用（错误码见 server/src/routes/tts.ts） */
+const UNREADABLE: Record<string, Key | undefined> = {
+  encrypted: "这本书有加密，读不出里面的文字，转不了。",
+  no_text: "这本书里没有能念的文字，可能整本都是图片，转不了。",
+  unreadable: "这本书的文件打不开，可能不完整，或者已经不在了。换一份再试。",
+};
 
 export function ConvertPage({ id }: { id: string | null }) {
   return (
@@ -207,6 +213,21 @@ function Form({ work, assetId, sources, stopped }: { work: WorkDetail; assetId: 
     if (job) navigate("/tts");
   };
 
+  // 文字读不出来：选谁来转、用什么声音都没有意义，只说原因
+  if (!e && estimate.error) {
+    const reason = estimate.error instanceof ApiError && UNREADABLE[estimate.error.code ?? ""];
+    return (
+      <Card className="flex max-w-[760px] flex-col gap-4 p-5 sm:p-7" data-testid="cannot-convert">
+        <Head work={work} />
+        {reason ? (
+          <p className="text-sm text-ink-2">{t(reason)}</p>
+        ) : (
+          <LoadError error={estimate.error} onRetry={() => void estimate.refetch()} retrying={estimate.isFetching} />
+        )}
+      </Card>
+    );
+  }
+
   return (
     <Card className="flex max-w-[760px] flex-col gap-6 p-5 sm:p-7" data-testid="convert-form">
       {!sources.ffmpeg && <FfmpegMissing />}
@@ -215,12 +236,15 @@ function Form({ work, assetId, sources, stopped }: { work: WorkDetail; assetId: 
         again={complete || stopped != null}
         note={
           <p className="text-sm text-muted" data-testid="estimate">
-            {estimate.error ? (
-              <span className="text-danger-text">{estimate.error.message}</span>
-            ) : e ? (
+            {e ? (
               [t("{n} 章", { n: e.chapters }), t("转好后{duration}", { duration: fmtAbout(e.seconds) }), t("占 {size}", { size: fmtSize(e.seconds * BYTES_PER_SECOND) })].join(" · ")
             ) : (
               t("正在读取文字…")
+            )}
+            {e?.spoken === null && (
+              <span className="mt-1 block text-amber-text" data-testid="foreign-language">
+                {t("这本书看着不是中文或英文，念出来可能不对。")}
+              </span>
             )}
           </p>
         }
@@ -228,7 +252,7 @@ function Form({ work, assetId, sources, stopped }: { work: WorkDetail; assetId: 
       {choices.length === 0 ? (
         <p className="text-sm text-ink-2" data-testid="no-sources">
           {sources.builtin.unsupported}{" "}
-          <Link href="/tts" className="font-medium text-amber-text">
+          <Link href="/tts/add" className="font-medium text-amber-text">
             {t("去「有声版」添加一台电脑")}
           </Link>
         </p>

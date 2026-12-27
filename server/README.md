@@ -29,7 +29,7 @@ If you don't want to install Bun or Docker (for example, for a native NAS packag
 
 ```bash
 scripts/build-server.sh                 # outputs to server/dist/: linux-x64 (baseline, no AVX2 required), linux-arm64, darwin-arm64
-TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/Audiobooks ./tingvia-server-0.13.0-linux-x64
+TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/Audiobooks ./tingvia-server-0.13.1-linux-x64
 ```
 
 - Each binary is about 90 MB (Linux) / 60 MB (macOS), roughly a third of that when gzipped. The Linux builds run on any system with glibc 2.17 or later.
@@ -50,9 +50,10 @@ Two downloads on [Releases](https://github.com/tingvia/tingvia/releases), both f
 
 - Windows may say "Windows protected your PC" because the installer isn't signed. Click "More info → Run anyway". It installs for the current user and doesn't need administrator rights.
 - The first time, pick the folders with your audiobooks (or skip this) and set the admin password. Windows then asks once to allow changes: this adds a firewall rule so phones and TVs on the local subnet can connect. If you choose "No", the server still runs. Windows may then show its own firewall prompt, where allowing access also works, and the window keeps an "Allow" button.
-- The window shows whether the server is running and the address for other devices, and opens the admin console and the invite page. Closing it leaves the server running with a tray icon; "Stop Server and Quit" in the tray menu stops it. "Start with Windows" is a switch in the window, off by default.
+- The window shows whether the server is running and the address for other devices, and opens the admin console and the invite page. Closing it leaves the server running with a tray icon; "Stop Server and Quit" in the tray menu stops it. "Start with Windows" is on by default during setup; you can turn it off there or later in the window.
+- While someone is listening or an audiobook is being made, the computer won't go to sleep by itself (except on battery). After listening stops, it stays awake for the length of the last chapter, between 10 minutes and an hour. Then it sleeps as set in Windows, and phones can't connect. To listen at any time, set sleep to "Never" while plugged in, under Settings → System → Power.
 - Used the standalone exe before? Choose "I've used it before, keep my data" and point to its `data` folder. The data is used where it is, so don't move or delete that folder. Close the old window first.
-- Data, settings and logs are in `%LOCALAPPDATA%\Tingvia Server Data`. Installing a newer version over the old one keeps them, and so does uninstalling (even with "Delete the application data" checked, which only clears the window's cache). To remove everything, delete that folder yourself. The firewall rule "Tingvia Server" also stays after uninstalling; remove it in Windows Defender Firewall if you like.
+- Data, settings and logs are in `%LOCALAPPDATA%\Tingvia Server Data`. Installing a newer version over the old one keeps them, and so does uninstalling (even with "Also clear the window's cache" checked). To remove everything, delete that folder yourself. The firewall rule "Tingvia Server" also stays after uninstalling; remove it in Windows Defender Firewall if you like.
 - Port in use? The window offers a free one. The port, a new admin password, the data folder and the logs are under "More".
 - The window uses Microsoft Edge WebView2, which comes with Windows 11 and most Windows 10 computers. If it's missing, the installer downloads it from Microsoft (this needs an internet connection).
 
@@ -76,7 +77,7 @@ For NAS deployment (Synology / QNAP packages, Unraid, TrueNAS, CasaOS, Umbrel, f
 | `TINGVIA_DATA_DIR` | `./data` (Windows exe: `data` next to the exe) | Directory for the database and uploaded files |
 | `TINGVIA_DB_PATH` | `<data dir>/tingvia.db` | Use when the database file lives somewhere else |
 | `TINGVIA_ADMIN_PASSWORD` | randomly generated | Only applies on the **first start**; change it in the admin console afterwards. If it's still a placeholder from the examples (such as "change-me" or "换成你的密码"), it's ignored and a random password is used instead |
-| `TINGVIA_RESET_ADMIN_PASSWORD` | off | For a forgotten password: set it to `1` and start the server. The admin password is reset to `TINGVIA_ADMIN_PASSWORD` (or, if that isn't set, a random one printed to the log), and all admin sessions are signed out. Remove it once you can sign in. If changing environment variables is inconvenient, write the new password to a `reset-admin-password` file in the data directory instead (password only; a trailing newline is stripped). The server resets the password within 15 seconds and deletes the file, no restart needed |
+| `TINGVIA_RESET_ADMIN_PASSWORD` | off | For a forgotten password: set it to `1` and start the server. The admin password is reset to `TINGVIA_ADMIN_PASSWORD` (or, if that isn't set, a random one printed to the log), and all admin sessions are signed out. Remove it once you can sign in. If changing environment variables is inconvenient, write the new password to a `reset-admin-password` file in the data directory instead (password only; a trailing newline is stripped). The server resets the password within 15 seconds and deletes the file, no restart needed. If you think someone else got into the admin console, also see "After resetting the password" under "Security" |
 | `TINGVIA_PUBLIC_URL` | origin of the request | Public address put in invite QR codes; when set, it can't be changed in the admin console |
 | `TINGVIA_SERVER_NAME` | `Tingvia` | Server name, **first start only** |
 | `TINGVIA_LIBRARIES` | none | Library folders, separated by semicolons (e.g. `/media/audiobooks;/media/courses`). Scanned read-only; see below |
@@ -118,20 +119,20 @@ The app fetches all of it on each sync via `GET /api/v1/home` (protocol 1.1, see
 
 Turn an EPUB into an audiobook with a natural AI voice. It's free and part of the server, and it runs in the background: a long book can take many hours on a NAS, and meanwhile the app reads aloud with the phone's own voice. Each chapter becomes an episode with its own m4a, ready to play as soon as it's done. The files are stored in the server's data folder; the media folder stays read-only.
 
-1. **Choose a voice source**:
+1. **Choose what converts it**:
    - **This server** (nothing to set up): the server speaks by itself, using Kokoro on the CPU. The first time, it downloads the voice model (about 400 MB). It needs about 1 GB of free memory (2 GB in total) and runs at the lowest priority. Expect roughly 1.5 times the length of the audio on an Intel N100, so a 10-hour book takes about 15 hours; faster computers take less.
-   - **Your own Mac** (best quality; add it under Settings → Read aloud in the admin console): run the worker in [`tts-worker/`](tts-worker/README.md) on a Mac with an Apple chip. It uses CosyVoice2, which sounds natural in Chinese and English, and the text never leaves your network. The server itself can run anywhere, such as on your NAS. The Mac connects to the server, and carries on by itself after network trouble or sleep.
+   - **Your own Mac** (best quality): choose Add a computer on the Audiobooks page of the admin console, then run the command it shows on a Mac with an Apple chip (more in [`tts-worker/`](tts-worker/README.md)). It uses CosyVoice2, which sounds natural in Chinese and English, and the text never leaves your network. The server itself can run anywhere, such as on your NAS. The Mac connects to the server, and carries on by itself after network trouble or sleep.
    - **The computer your AI agent runs on**: an agent that may convert books can take one and make the audio with any speech program on its computer.
-   - **OpenAI-compatible API** (`POST {address}/audio/speech`; added in the same place): OpenAI, or something you host yourself such as Kokoro-FastAPI. The text is sent to that address, and any cost is between you and the provider.
-2. **Generate**: open a title, choose Generate audiobook next to the EPUB, pick a voice and listen to the beginning first.
-3. **Follow progress** on the Audio jobs page. You can pause, resume and cancel; each source generates one book at a time, different sources work side by side, and a restart picks up where it stopped. While a computer is offline the job waits for it and continues by itself. If a sentence keeps failing, the job stops with the reason, and Resume continues from there.
+   - **OpenAI-compatible API** (`POST {address}/audio/speech`; add it under Settings → Audiobooks → Advanced → Add speech service): OpenAI, or something you host yourself such as Kokoro-FastAPI. The text is sent to that address, and any cost is between you and the provider.
+2. **Generate**: open a title, choose Turn into an audiobook, pick a voice and listen to the beginning first.
+3. **Follow progress** on the Audiobooks page. You can pause, resume and cancel; each of them converts one book at a time, different ones work side by side, and a restart picks up where it stopped. While a computer is offline the job waits for it and continues by itself. If a sentence keeps failing, the job stops with the reason, and Resume continues from there.
 
 - **Listening**: every client plays the chapters like any other episodes, older versions of the app too. In the protocol, the title's `contents` lists the ebook's chapters with their state, `conversion` has the progress, and each audio asset has a `timelineUrl` with the times of every sentence (see `spec/openapi.yaml`, 1.4).
 - Only the title's ebook can be turned into an audiobook, and only if the title has no audio or video of its own. Cover, copyright page and table of contents are skipped.
 - There is one generated audiobook at a time. Generating again keeps the old one until the new one is complete, then replaces it; your place is kept. If the EPUB disappears from the media folder, its audiobook goes with it, and comes back if the file returns within 30 days.
 - The audio is labeled as AI-generated in the file's metadata, in the admin console and in the web player.
 - ffmpeg is required. The Docker image includes it; for other setups the server downloads a static build the first time (about 30 MB) unless one is on `PATH` or set in `TINGVIA_FFMPEG`.
-- "This server" works on Linux (x64, arm64), macOS and Windows x64. On Linux it needs glibc; the Docker image brings its own copy. On Alpine without Docker, use another voice source.
+- "This server" works on Linux (x64, arm64), macOS and Windows x64. On Linux it needs glibc; the Docker image brings its own copy. On Alpine without Docker, use a computer or a speech service instead.
 - What "This server" downloads is third-party software under its own license: Kokoro-82M v1.1-zh and sherpa-onnx (Apache-2.0), espeak-ng pronunciation data and the ffmpeg static build (GPL-3.0). They are fetched from their original sites or a mirror and checked against fixed checksums; none of them is included in the packages (the Docker image does include Alpine's ffmpeg).
 - Only generate audio from books you have the right to use this way.
 
@@ -145,6 +146,37 @@ If a title has its own audio or video and an EPUB ebook (its own, or paired with
 - Your files aren't changed, and neither audio nor text leaves the server. Results are stored in the data folder and can be deleted in the admin console.
 - Only books in Chinese and English for now. It needs at least 2 GB of memory in total (up to about 1.3 GB is used while it runs) and works on the same systems as "This server" above.
 - The first time, it downloads third-party models, checked against fixed checksums and not included in the packages: for Chinese, [Zipformer CTC](https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03) (Apache-2.0, about 370 MB); for English, [Parakeet TDT-CTC 110M](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m) by NVIDIA and Suno.ai, licensed under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/) (converted to ONNX and quantized to 8 bits, about 130 MB); and [Silero VAD](https://github.com/snakers4/silero-vad) (MIT). They run on sherpa-onnx (Apache-2.0). The built-in pronunciation table is derived from [pinyin-data](https://github.com/mozillazg/pinyin-data) and [pypinyin](https://github.com/mozillazg/python-pinyin) (MIT) and [OpenCC](https://github.com/BYVoid/OpenCC) (Apache-2.0).
+
+## Let an AI agent help
+
+If you use an AI agent such as Claude Code, Codex or Claude Desktop, you can connect it to your library and ask for things like:
+
+- "Fix the messy titles, and put each set of books into a series in the right order."
+- "Which audiobooks also have an ebook as a separate title? Pair them."
+- "Find covers for the books that don't have one."
+- "Turn this ebook into an audiobook."
+
+**What it can do** is up to you. You choose when you connect it:
+
+| Permission | What it allows |
+|---|---|
+| View the library (always on) | See titles, authors, descriptions, and the names of folders and files |
+| Organize | Change titles, authors, narrators, descriptions, tags, series and covers; pair an ebook with its audiobook; choose which document is the ebook and which episode a handout belongs to |
+| Make audiobooks | Queue ebooks for this server or your own computers, or make the audio on its own computer, which receives the book's text for that. At most 5 books at a time, and never with a paid voice API. It can also start "Follow along" (above) |
+
+**What it can't do**: delete anything, change your files, or see your devices, your invites or who is listening to what.
+
+**Undo**: every edit is listed under Agents → Change history in the admin console, grouped by task. You can undo a whole group for 90 days. Anything you or another task changed after that is kept, and the page says so.
+
+**Connect**
+
+1. In the admin console, open Agents, choose the permissions and the agent you use.
+2. Copy the generated command or configuration and paste it where the page says. It contains a key that is shown only once. If you lose it, disconnect the agent and connect it again.
+3. Ask the agent to look at your library. The page shows when it has connected.
+
+Other agents work too if they support MCP over HTTP: use the server's address followed by `/mcp`, with the header `Authorization: Bearer <key>`.
+
+**Keep the key safe.** Anyone who has it can read your whole library list and use the permissions you gave it. Over plain `http://` the key isn't encrypted, so use that only on a network you trust, and use HTTPS from anywhere else. To cut an agent off, click Disconnect on the Agents page; its key stops working right away. Titles and descriptions come from your files, and an agent reads them, so look through the change history after a big cleanup.
 
 ## Access modes
 
@@ -187,6 +219,8 @@ Admin sign-in is limited to 10 attempts per IP per 15 minutes. Sign-in requests 
 ## Security
 
 To report a vulnerability, see [`SECURITY.md`](../SECURITY.md) at the repository root. Protections already in place: tokens are stored only as hashes; the admin password uses argon2; sign-in and join are rate limited (429 with `Retry-After`); JSON request bodies are limited to 256 KB; files and covers must still be inside a library or the data directory after resolving symlinks; the admin console sends a CSP and can't be embedded by other sites (the fnOS native app sets `TINGVIA_NAS=fnos`, which allows embedding only by the fnOS desktop ports on the same hostname, see `TINGVIA_NAS_DESKTOP_PORTS`); write operations require the `X-Tingvia-Admin` header together with a `SameSite=Strict` cookie to prevent CSRF.
+
+**After resetting the password**: a new password signs out the admin console everywhere, but devices, AI agents and computers that were already connected keep working. If you think someone else got into the admin console, also disconnect the agents (Agents page), the computers that make audiobooks (Audiobooks page) and the devices (Devices & invites page) you don't recognize, and revoke invites you didn't create. If in doubt, disconnect all of them and connect your own again.
 
 ## Development
 

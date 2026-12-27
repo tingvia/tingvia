@@ -42,7 +42,7 @@ export class FakeSynth implements Synthesizer {
 }
 
 export const authError = () => new TtsError(msg("Key 不对或没有权限（{status}）：{detail}", { status: 401, detail: "Incorrect API key" }), false);
-export const flaky = () => new TtsError(msg("合成来源出错（{status}）：{detail}", { status: 503, detail: "busy" }), true);
+export const flaky = () => new TtsError(msg("语音服务出错（{status}）：{detail}", { status: 503, detail: "busy" }), true);
 
 function sleep(ms: number, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
@@ -59,10 +59,13 @@ function sleep(ms: number, signal?: AbortSignal) {
 export type FixtureChapter = { file: string; title: string; body: string };
 
 /** 一本最小的 EPUB 3：nav 目录 + 每章一个 XHTML（body 是 XHTML 片段） */
-export function makeEpub(chapters: FixtureChapter[], opts: { title?: string; language?: string; author?: string; toc?: string } = {}): Uint8Array {
+export function makeEpub(chapters: FixtureChapter[], opts: { title?: string; language?: string; author?: string; toc?: string; /** META-INF/encryption.xml 里列着的文件 */ encrypted?: string[] } = {}): Uint8Array {
   const files: [string, string][] = [
     ["mimetype", "application/epub+zip"],
     ["META-INF/container.xml", `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`],
+    ...(opts.encrypted
+      ? [["META-INF/encryption.xml", `<?xml version="1.0"?><encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">${opts.encrypted.map((f) => `<enc:EncryptedData><enc:EncryptionMethod Algorithm="x"/><enc:CipherData><enc:CipherReference URI="${f}"/></enc:CipherData></enc:EncryptedData>`).join("")}</encryption>`] as [string, string]]
+      : []),
     [
       "OEBPS/content.opf",
       `<?xml version="1.0" encoding="UTF-8"?>

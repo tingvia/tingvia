@@ -10,8 +10,8 @@ import type { Featured, Notice, WorkSummary } from "../types";
 import { LoadError } from "../ui/LoadError";
 import { Section, ShelfSkeleton } from "../ui/Section";
 import { useProgressList, type Progress } from "../player/progress";
-import { resumeWork } from "../player/resume";
-import { getPlayer, toggle } from "../player/store";
+import { resumeTicket, resumeWork } from "../player/resume";
+import { getPlayer, setExpanded, toggle } from "../player/store";
 import { api } from "../api";
 import type { WorkDetail } from "../types";
 import { useQueryClient } from "@tanstack/react-query";
@@ -144,11 +144,17 @@ function NoticeCard({ notice, work }: { notice: Notice; work?: WorkSummary }) {
 function useResume(work: WorkSummary) {
   const qc = useQueryClient();
   return async () => {
-    const { work: loaded, playing } = getPlayer();
+    const wanted = resumeTicket();
     // 播放器里装着的就是它（听到哪、看到哪都跟上了）：接着放
-    if (loaded?.id === work.id) return playing ? undefined : toggle();
+    if (getPlayer().work?.id === work.id) {
+      if (!getPlayer().playing) toggle();
+      // 视频要看得见；停在没转好的章前面、放不了：播放页里写着原因
+      const { asset, waitingFor, failed } = getPlayer();
+      if (asset?.mediaType === "video" || waitingFor || failed) void setExpanded(true);
+      return;
+    }
     const detail = await qc.fetchQuery({ queryKey: keys.work(work.id), queryFn: () => api<WorkDetail>(`/works/${encodeURIComponent(work.id)}`) }).catch(() => null);
-    if (detail) await resumeWork(detail);
+    if (detail) await resumeWork(detail, { wanted });
   };
 }
 

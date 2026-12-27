@@ -564,6 +564,118 @@
       }
     },
     {
+      "name": "归属：一堆编号的讲义里有一本参考书 EPUB，照旧每份一集",
+      "input": { "name": "英语讲义", "isFolder": true, "files": ["第1讲.pdf", "第2讲.pdf", "第3讲.pdf", "第4讲.pdf", "第5讲.pdf", "第6讲.pdf", "第7讲.pdf", "第8讲.pdf", "第9讲.pdf", "第10讲.pdf", "第11讲.pdf", "第12讲.pdf", "第13讲.pdf", "第14讲.pdf", "第15讲.pdf", "第16讲.pdf", "第17讲.pdf", "第18讲.pdf", "第19讲.pdf", "第20讲.pdf", "参考书.epub"] },
+      "expect": {
+        "title": "英语讲义", "kind": "ebook", "coverPath": null,
+        "documents": { "book": null, "work": [], "containers": [] }
+      }
+    },
+    {
+      "name": "归属：正好 3 份编号的练习配一本 EPUB，照旧每份一集",
+      "input": { "name": "Python 入门", "isFolder": true, "files": ["01 练习.md", "02 练习.md", "03 练习.md", "Python Crash Course.epub"] },
+      "expect": {
+        "title": "Python 入门", "kind": "ebook", "coverPath": null,
+        "documents": { "book": null, "work": [], "containers": [] }
+      }
+    },
+    {
+      "name": "归属：2 份编号的不算一组，还是一本书带着资料",
+      "input": { "name": "书", "isFolder": true, "files": ["附录1.pdf", "附录2.pdf", "正文.epub"] },
+      "expect": {
+        "title": "书", "kind": "ebook", "coverPath": null,
+        "documents": { "book": "正文.epub", "work": ["附录1.pdf", "附录2.pdf", "正文.epub"], "containers": ["正文", "附录1", "附录2"] }
+      }
+    },
+    {
+      "name": "归属：正好 4 份别的资料，EPUB 和作品不同名，照旧每份一集",
+      "input": { "name": "论文", "isFolder": true, "files": ["Attention.pdf", "BERT.pdf", "GPT.pdf", "ResNet.pdf", "综述.epub"] },
+      "expect": {
+        "title": "论文", "kind": "ebook", "coverPath": null,
+        "documents": { "book": null, "work": [], "containers": [] }
+      }
+    },
+    {
+      "name": "归属：正好 3 份不编号的资料，还是一本书带着资料",
+      "input": { "name": "书", "isFolder": true, "files": ["正文.epub", "人物表.pdf", "地图.pdf", "年表.docx"] },
+      "expect": {
+        "title": "书", "kind": "ebook", "coverPath": null,
+        "documents": { "book": "正文.epub", "work": ["正文.epub", "人物表.pdf", "地图.pdf", "年表.docx"], "containers": ["人物表", "地图", "年表", "正文"] }
+      }
+    },
+    {
+      "name": "归属：EPUB 和作品同名，带多少份编号的插图都是一本书",
+      "input": { "name": "三体", "isFolder": true, "files": ["三体.epub", "插图1.pdf", "插图2.pdf", "插图3.pdf", "插图4.pdf", "插图5.pdf"] },
+      "expect": {
+        "title": "三体", "kind": "ebook", "coverPath": null,
+        "documents": { "book": "三体.epub", "work": ["三体.epub", "插图1.pdf", "插图2.pdf", "插图3.pdf", "插图4.pdf", "插图5.pdf"], "containers": ["三体", "插图1", "插图2", "插图3", "插图4", "插图5"] }
+      }
+    },
+    {
+      "name": "归属：EPUB 和作品同名，带一堆编号的导读也是一本书",
+      "input": { "name": "红楼梦", "isFolder": true, "files": ["红楼梦.epub", "第1讲 导读.pdf", "第2讲 导读.pdf", "第3讲 导读.pdf", "第4讲 导读.pdf", "第5讲 导读.pdf", "第6讲 导读.pdf", "第7讲 导读.pdf", "第8讲 导读.pdf", "第9讲 导读.pdf", "第10讲 导读.pdf", "第11讲 导读.pdf", "第12讲 导读.pdf"] },
+      "expect": {
+        "title": "红楼梦", "kind": "ebook", "coverPath": null,
+        "documents": { "book": "红楼梦.epub", "work": ["红楼梦.epub", "第1讲 导读.pdf", "第2讲 导读.pdf", "第3讲 导读.pdf", "第4讲 导读.pdf", "第5讲 导读.pdf", "第6讲 导读.pdf", "第7讲 导读.pdf", "第8讲 导读.pdf", "第9讲 导读.pdf", "第10讲 导读.pdf", "第11讲 导读.pdf", "第12讲 导读.pdf"], "containers": ["第10讲 导读", "第11讲 导读", "第12讲 导读", "第1讲 导读", "第2讲 导读", "第3讲 导读", "第4讲 导读", "第5讲 导读", "第6讲 导读", "第7讲 导读", "第8讲 导读", "第9讲 导读", "红楼梦"] }
+      }
+    },
+    {
+      "name": "归属：EPUB 和作品同名时不分大小写、不看目录",
+      "input": { "name": "Dune", "isFolder": true, "files": ["text/DUNE.epub", "a.pdf", "b.pdf", "c.pdf", "d.pdf"] },
+      "expect": {
+        "title": "Dune", "kind": "ebook", "coverPath": null,
+        "documents": { "book": "text/DUNE.epub", "work": ["text/DUNE.epub", "a.pdf", "b.pdf", "c.pdf", "d.pdf"], "containers": ["a", "b", "c", "d", "text/dune"] }
+      }
+    },
+    {
+      "name": "归属：EPUB 书名带版本，资料不多，是一本书",
+      "input": { "name": "雨夜", "isFolder": true, "files": ["雨夜（精校版）.epub", "人物表.pdf", "地图.pdf"] },
+      "expect": {
+        "title": "雨夜", "kind": "ebook", "coverPath": null,
+        "documents": { "book": "雨夜（精校版）.epub", "work": ["雨夜（精校版）.epub", "人物表.pdf", "地图.pdf"], "containers": ["人物表", "地图", "雨夜（精校版）"] }
+      }
+    },
+    {
+      "name": "归属：中文数字编号的讲义也算一组（第一讲、第二讲、第三讲）",
+      "input": { "name": "语文讲义", "isFolder": true, "files": ["第一讲.pdf", "第二讲.pdf", "第三讲.pdf", "参考书.epub"] },
+      "expect": {
+        "title": "语文讲义", "kind": "ebook", "coverPath": null,
+        "documents": { "book": null, "work": [], "containers": [] }
+      }
+    },
+    {
+      "name": "归属：中文数字不带「第」、位数不同、和阿拉伯数字混用，也算一组",
+      "input": { "name": "语文讲义", "isFolder": true, "files": ["讲义九.pdf", "讲义十二.pdf", "讲义13.pdf", "参考书.epub"] },
+      "expect": {
+        "title": "语文讲义", "kind": "ebook", "coverPath": null,
+        "documents": { "book": null, "work": [], "containers": [] }
+      }
+    },
+    {
+      "name": "归属：名字里有数字但写法各不相同，不算编号的一组",
+      "input": { "name": "书", "isFolder": true, "files": ["正文.epub", "1984年表.pdf", "三国地图.pdf", "人物表2.pdf"] },
+      "expect": {
+        "title": "书", "kind": "ebook", "coverPath": null,
+        "documents": { "book": "正文.epub", "work": ["正文.epub", "1984年表.pdf", "三国地图.pdf", "人物表2.pdf"], "containers": ["1984年表", "三国地图", "人物表2", "正文"] }
+      }
+    },
+    {
+      "name": "归属：编号只看文件名，不看目录、不分大小写",
+      "input": { "name": "课", "isFolder": true, "files": ["上/Unit 1.pdf", "中/unit 2.pdf", "下/UNIT 3.docx", "参考书.epub"] },
+      "expect": {
+        "title": "课", "kind": "ebook", "coverPath": null,
+        "documents": { "book": null, "work": [], "containers": [] }
+      }
+    },
+    {
+      "name": "归属：同名的几种格式算一份；和 EPUB 同名的不算别的资料",
+      "input": { "name": "书", "isFolder": true, "files": ["正文.epub", "正文.pdf", "正文.txt", "人物表.pdf", "人物表.docx", "地图.pdf", "年表.pdf"] },
+      "expect": {
+        "title": "书", "kind": "ebook", "coverPath": null,
+        "documents": { "book": "正文.epub", "work": ["正文.epub", "正文.pdf", "正文.txt", "人物表.pdf", "人物表.docx", "地图.pdf", "年表.pdf"], "containers": ["人物表", "地图", "年表", "正文"] }
+      }
+    },
+    {
       "name": "归属：一堆讲义照旧每份一集，没有电子书",
       "input": { "name": "讲义", "isFolder": true, "files": ["01.pdf", "02.pdf"] },
       "expect": {

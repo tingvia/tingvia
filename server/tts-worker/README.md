@@ -27,7 +27,7 @@ cd server/tts-worker
 uv run tingvia_tts.py
 ```
 
-It prints an address and a key. In the admin console open Settings → Read aloud → Add voice source, choose Your own Mac and enter both. macOS may ask whether to allow incoming connections; allow them if the server runs on another computer. Use this on your home network only: the connection is plain HTTP.
+It prints an address and a key. In the admin console open Settings → Audiobooks → Advanced → Add speech service, choose Your own Mac and enter both. macOS may ask whether to allow incoming connections; allow them if the server runs on another computer. Use this on your home network only: the connection is plain HTTP.
 
 Keep the Mac awake while a book is being generated: `caffeinate -i uv run tingvia_tts.py`. If the worker stops, the server tries again every few minutes and continues when it is back.
 

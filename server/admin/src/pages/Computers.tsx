@@ -1,6 +1,6 @@
 // 帮忙转有声书的电脑：添加（起名 → 生成连接命令 → 等它连上来）、改名、断开
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { fmtAgo } from "../format";
 import { t, type Key } from "../i18n";
@@ -32,6 +32,14 @@ export function AddComputer({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (connected) void client.invalidateQueries({ queryKey: keys.ttsSources });
   }, [connected, client]);
+  // 按钮在页面下面（手机上隔着整个列表），表单在最上面：打开就带过去
+  const form = useRef<HTMLFormElement>(null);
+  const shown = query.data != null;
+  useEffect(() => {
+    if (!shown) return;
+    form.current?.closest("section")?.scrollIntoView({ block: "start" });
+    form.current?.querySelector("input")?.focus({ preventScroll: true });
+  }, [shown]);
   if (!query.data) return <QueryError queries={[query]} />;
   const pick = (list: ComputerConnect[]) => list.find((c) => c.url === url) ?? list[0];
   const connect = created?.connect ?? query.data.connect;
@@ -47,7 +55,7 @@ export function AddComputer({ onClose }: { onClose: () => void }) {
     });
 
   return (
-    <Card className="flex min-w-0 flex-col gap-5 p-5 sm:p-7" data-testid="add-computer">
+    <Card className="flex min-w-0 scroll-mt-4 flex-col gap-5 p-5 sm:p-7" data-testid="add-computer">
       <div className="flex flex-col gap-1">
         <h2 className="text-[19px] font-semibold">{t("添加一台电脑")}</h2>
         <p className="text-sm leading-relaxed text-muted">{t("让它帮这台服务器转有声书。它自己连过来领活，不用在路由器上设置什么；书里的文字只发给它。")}</p>
@@ -59,6 +67,7 @@ export function AddComputer({ onClose }: { onClose: () => void }) {
         </p>
       </div>
       <form
+        ref={form}
         className="flex flex-col gap-5"
         onSubmit={(e) => {
           e.preventDefault();

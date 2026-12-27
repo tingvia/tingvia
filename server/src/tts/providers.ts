@@ -38,7 +38,7 @@ export interface Synthesizer {
  */
 export type SourceKind = "openai" | "worker" | "builtin" | "computer" | "agent";
 
-/** 后台「设置 → 朗读」里添加的合成来源（存在 settings 表的 ttsSources 里） */
+/** 后台「设置 → 有声版 → 高级」里添加的语音服务（存在 settings 表的 ttsSources 里） */
 export type TtsSource = {
   id: string;
   name: string;
@@ -55,6 +55,8 @@ export class TtsError extends Error {
   constructor(
     readonly msg: Msg,
     readonly retryable: boolean,
+    /** 书本身的问题是哪种，接口拿它当错误码。不叫 code：有 code 的会被当成文件系统的错（contents.ts） */
+    readonly reason?: "encrypted" | "no_text",
   ) {
     super(msg.render("en"));
   }
@@ -81,8 +83,8 @@ async function request(url: string, init: RequestInit, signal?: AbortSignal): Pr
   } catch (e) {
     if (signal?.aborted) throw e;
     const err = e as Error;
-    if (timeout.aborted) throw new TtsError(msg("合成来源没有响应（超过 {seconds} 秒）", { seconds: REQUEST_TIMEOUT_MS / 1000 }), true);
-    throw new TtsError(msg("连不上合成来源：{error}", { error: err.message }), true);
+    if (timeout.aborted) throw new TtsError(msg("语音服务没有响应（超过 {seconds} 秒）", { seconds: REQUEST_TIMEOUT_MS / 1000 }), true);
+    throw new TtsError(msg("连不上语音服务：{error}", { error: err.message }), true);
   }
 }
 
@@ -100,11 +102,11 @@ async function failure(res: Response): Promise<TtsError> {
   detail = detail.replace(/\s+/g, " ").trim() || res.statusText || String(res.status);
   const status = res.status;
   if (status === 401 || status === 403) return new TtsError(msg("Key 不对或没有权限（{status}）：{detail}", { status, detail }), false);
-  if (status === 429 && /quota|billing|balance|credit/i.test(code + detail)) return new TtsError(msg("合成来源的额度用完了：{detail}", { detail }), false);
-  if (status === 429) return new TtsError(msg("请求太频繁，合成来源限流了：{detail}", { detail }), true);
+  if (status === 429 && /quota|billing|balance|credit/i.test(code + detail)) return new TtsError(msg("语音服务的额度用完了：{detail}", { detail }), false);
+  if (status === 429) return new TtsError(msg("请求太频繁，语音服务限流了：{detail}", { detail }), true);
   if (status === 404) return new TtsError(msg("地址或模型不对（404）：{detail}", { detail }), false);
-  if (status >= 500) return new TtsError(msg("合成来源出错（{status}）：{detail}", { status, detail }), true);
-  return new TtsError(msg("合成来源拒绝了请求（{status}）：{detail}", { status, detail }), false);
+  if (status >= 500) return new TtsError(msg("语音服务出错（{status}）：{detail}", { status, detail }), true);
+  return new TtsError(msg("语音服务拒绝了请求（{status}）：{detail}", { status, detail }), false);
 }
 
 /**
@@ -132,7 +134,7 @@ export class OpenAISynthesizer implements Synthesizer {
     );
     if (!res.ok) throw await failure(res);
     const audio = new Uint8Array(await res.arrayBuffer());
-    if (audio.length === 0) throw new TtsError(msg("合成来源返回了空的音频"), true);
+    if (audio.length === 0) throw new TtsError(msg("语音服务返回了空的音频"), true);
     return { audio };
   }
 
@@ -169,7 +171,7 @@ export class WorkerSynthesizer implements Synthesizer {
     );
     if (!res.ok) throw await failure(res);
     const j = (await res.json().catch(() => null)) as { audio?: unknown; duration?: unknown; words?: unknown } | null;
-    if (typeof j?.audio !== "string") throw new TtsError(msg("合成来源返回的内容不对：{error}", { error: "audio" }), true);
+    if (typeof j?.audio !== "string") throw new TtsError(msg("语音服务返回的内容不对：{error}", { error: "audio" }), true);
     const words = Array.isArray(j.words)
       ? (j.words as SynthWord[]).filter((w) => [w?.start, w?.end, w?.offset, w?.length].every((n) => typeof n === "number" && Number.isFinite(n)))
       : undefined;

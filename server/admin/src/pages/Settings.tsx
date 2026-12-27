@@ -208,7 +208,7 @@ function SettingsForm({ settings: s }: { settings: Settings }) {
         )}
       </Section>
 
-      <Section title={t("朗读|设置")}>
+      <Section title={t("有声版")}>
         <TtsSection />
       </Section>
 

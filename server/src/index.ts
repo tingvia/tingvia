@@ -5,6 +5,7 @@ import { applyPasswordResetFile, createContext, getAccessMode, getServerName, se
 import { createApp } from "./app";
 import { lanFallbackUrls, lanIPv4 } from "./lib/lan";
 import { failureOf, readCommands, sendEvent } from "./lib/managed";
+import { holdFor, isBusy, jobRunning, MediaTraffic } from "./lib/managed-busy";
 import { startChangeCleanup } from "./routes/agents";
 import { ASR_ARG, runRecognizer } from "./follow/engine";
 import { ENGINE_ARG, runEngine } from "./tts/engine";
@@ -18,6 +19,8 @@ if (asrArg > 0) await runRecognizer(process.argv.slice(asrArg + 1));
 
 // Windows 小程序托管（见 lib/managed.ts）：先等它的第一行，再碰数据和端口
 const commands = process.env.TINGVIA_MANAGED === "1" ? readCommands(Bun.stdin.stream()) : null;
+
+const traffic = commands && new MediaTraffic();
 
 // Windows 上双击 exe 运行（不是 bun 直接跑）：启动后自动打开管理后台；启动失败时窗口先别关，让人看到报错
 const windowsApp = !commands && process.platform === "win32" && defaultHome() !== ".";
@@ -42,7 +45,7 @@ async function start() {
     // 音视频文件可能很大；JSON 接口另有上限（app.ts）
     maxRequestBodySize: 64 * 1024 ** 3,
     idleTimeout: 120,
-    fetch: (req, server) => app.fetch(req, { server }),
+    fetch: (req, server) => (traffic ? traffic.track(req, () => app.fetch(req, { server }), () => holdFor(ctx.db, req.url)) : app.fetch(req, { server })),
   });
   return { config, ctx, server };
 }
@@ -90,12 +93,15 @@ startChangeCleanup(ctx);
 // 忘记密码：NAS 的「应用设置」/ 升级向导把新密码写进数据目录的 reset-admin-password，运行中也能生效
 setInterval(() => void applyPasswordResetFile(ctx.db, config.dataDir), 15_000).unref();
 
-if (commands) {
+if (commands && traffic) {
+  let busy = false;
   let addresses = lanFallbackUrls(config.port);
   sendEvent({ event: "ready", port: config.port, addresses, version: SERVER_VERSION });
   setInterval(() => {
     const now = lanFallbackUrls(config.port);
     if (now.join() !== addresses.join()) sendEvent({ event: "addresses", addresses: (addresses = now) });
+    const nowBusy = isBusy({ now: Date.now(), holdUntil: traffic.holdUntil(server.pendingRequests), jobRunning: jobRunning(ctx.db) });
+    if (nowBusy !== busy) sendEvent({ event: "busy", busy: (busy = nowBusy) });
   }, 5_000).unref();
   void (async () => {
     for await (const c of commands) {

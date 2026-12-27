@@ -329,8 +329,8 @@ export const bookContents = sqliteTable("book_contents", {
   key: text("key").notNull(),
   // null：这个 EPUB 读不了，不用每次都再试
   chapters: text("chapters", { mode: "json" }).$type<BookChapter[]>(),
-  // 正文是哪种语言；null：不是中文也不是英文
-  language: text("language", { enum: ["zh", "en"] }),
+  // 正文是哪种语言；null：不是中文也不是英文；encrypted：有加密，读不了
+  language: text("language", { enum: ["zh", "en", "encrypted"] }),
 });
 
 /** 一章在录音里的一段（秒）；chapter 是目录里的第几章 */

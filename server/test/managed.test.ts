@@ -77,6 +77,8 @@ describe("TINGVIA_MANAGED", () => {
     expect(ready.port).toBe(port);
     expect(Array.isArray(ready.addresses)).toBe(true);
     expect(await login(port, "第一个密码 one")).toBe(200);
+    // 登录页据此说明密码在哪、怎么重设
+    expect(await fetch(`http://127.0.0.1:${port}/admin/api/login-hint`).then((r) => r.json())).toEqual({ nas: null, managed: true });
 
     s.send({ cmd: "password", password: "second-password" });
     expect((await s.event("password")).ok).toBe(true);
@@ -87,6 +89,7 @@ describe("TINGVIA_MANAGED", () => {
     expect(await s.proc.exited).toBe(0);
     const out = await s.output();
     expect(out).toContain(`Added library ${media}`);
+    expect(out).not.toContain("NAS");
     expect(out).not.toContain("第一个密码");
     expect(out).not.toContain("second-password");
     expect(out).not.toContain("admin password:");
@@ -98,6 +101,33 @@ describe("TINGVIA_MANAGED", () => {
     // 小程序没了（标准输入断开）：自己退出
     again.proc.stdin.end();
     expect(await again.proc.exited).toBe(0);
+  }, 30_000);
+
+  test("有设备在放音频：报 busy", async () => {
+    const [data, media, port] = [tmp(), tmp(), await freePort()];
+    mkdirSync(join(media, "书"));
+    writeFileSync(join(media, "书", "01.mp3"), new Uint8Array(200_000));
+    writeFileSync(join(data, "pending-libraries"), `${media}\n`);
+    const s = launch(data, port);
+    s.send({ cmd: "start", adminPassword: "some-password" });
+    await s.event("ready");
+    const call = async (path: string, init: { body?: unknown; headers?: Record<string, string> } = {}) => {
+      const r = await fetch(`http://127.0.0.1:${port}${path}`, { method: init.body ? "POST" : "GET", headers: { "content-type": "application/json", "x-tingvia-admin": "1", ...init.headers }, body: init.body ? JSON.stringify(init.body) : undefined });
+      return { r, json: (await r.json()) as any };
+    };
+    const cookie = (await call("/admin/api/login", { body: { password: "some-password" } })).r.headers.get("set-cookie")!.split(";")[0]!;
+    const { code } = (await call("/admin/api/invites", { body: { maxUses: 1 }, headers: { cookie } })).json;
+    const { token } = (await call("/api/v1/auth/join", { body: { code, deviceName: "iPhone" } })).json;
+    const headers = { authorization: `Bearer ${token}` };
+    let work: any;
+    for (let i = 0; i < 100 && !work; i++) {
+      work = (await call("/api/v1/works", { headers })).json.items[0];
+      if (!work) await Bun.sleep(50);
+    }
+    const asset = (await call(`/api/v1/works/${work.id}`, { headers })).json.episodes[0].assets[0];
+    expect(s.events.some((e) => e.event === "busy")).toBe(false);
+    await (await fetch(`http://127.0.0.1:${port}${asset.streamUrl}`, { headers })).arrayBuffer();
+    expect((await s.event("busy")).busy).toBe(true);
   }, 30_000);
 
   test("端口被占用：报 failed / port，以非 0 退出，不等回车", async () => {

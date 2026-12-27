@@ -373,13 +373,20 @@ async function linkChains(seeds: Points, heardLength: number, p: Params, pause: 
     for (const m of members) taken[m] = 1;
     // 和更强的链在录音上重叠的部分去掉
     const kept = members.reverse().filter((m) => !used[J[m]!]);
-    if (kept.length < p.minScore) continue;
-    used.fill(1, J[kept[0]!]!, J[kept.at(-1)!]! + 1);
-    chains.push({ audio: kept.map((m) => J[m]!), book: kept.map((m) => I[m]!) });
+    // 中间被拿走一大段的断成两条：硬接起来补空隙，格子大到要几百 MB
+    for (let from = 0, to = 1; from < kept.length; from = to++) {
+      while (to < kept.length && J[kept[to]!]! - J[kept[to - 1]!]! <= p.maxGap && I[kept[to]!]! - I[kept[to - 1]!]! <= p.maxGap) to++;
+      const part = kept.slice(from, to);
+      if (part.length < p.minScore) continue;
+      used.fill(1, J[part[0]!]!, J[part.at(-1)!]! + 1);
+      chains.push({ audio: part.map((m) => J[m]!), book: part.map((m) => I[m]!) });
+    }
   }
   return chains.sort((a, b) => a.audio[0]! - b.audio[0]!);
 }
 
+/** 补空隙的格子最多这么多（24 MB）：链里相邻两点至多隔 maxGap，正常用不到；再大的宁可留空 */
+const MAX_CELLS = 6_000_000;
 let grid = new Int32Array(0);
 
 /** 两小段之间补齐（Needleman–Wunsch，相等 +2，其余 −1），相等的位置交给 emit，按先后 */
@@ -388,6 +395,7 @@ function fillGap(x: Int32Array, y: Int32Array, emit: (i: number, j: number) => v
   const m = y.length;
   if (n === 0 || m === 0) return;
   const w = m + 1;
+  if ((n + 1) * w > MAX_CELLS) return;
   if (grid.length < (n + 1) * w) grid = new Int32Array((n + 1) * w);
   for (let i = 0; i <= n; i++) grid[i * w] = -i;
   for (let j = 0; j <= m; j++) grid[j] = -j;

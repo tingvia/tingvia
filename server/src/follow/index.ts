@@ -1,12 +1,13 @@
 import { and, asc, eq, inArray, isNull, lt } from "drizzle-orm";
 import { appendFileSync } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { linkedDocuments } from "../agents/links";
 import type { DB } from "../db";
 import { assets, episodes, followFiles, followJobs, libraryFiles, works, type RecordedSpan } from "../db/schema";
 import { msg, renderStored, type Lang as UiLang, type Msg } from "../i18n";
 import { sha256 } from "../lib/crypto";
+import { writeWhole } from "../lib/files";
 import { storedToAbsolute } from "../lib/managed-path";
 import { inList } from "../library/rows";
 import type { TtsManager } from "../tts";
@@ -34,7 +35,7 @@ const MIN_COVERAGE = 0.2;
 const RETENTION_MS = 30 * 24 * 3600_000;
 const JOB_PREFIX = "follow:";
 
-export type FollowReason = "no_ebook" | "not_epub" | "no_audio" | "language" | "unsupported";
+export type FollowReason = "no_ebook" | "not_epub" | "no_audio" | "language" | "encrypted" | "unsupported";
 export type FollowStatus = "none" | "queued" | "downloading" | "running" | "paused" | "done" | "error";
 export type FollowResult = { version: string; spans: RecordedSpan[]; path: string };
 
@@ -43,7 +44,7 @@ type JobRow = typeof followJobs.$inferSelect;
 type FileRow = typeof followFiles.$inferSelect;
 /** 要听的一个录音；shares：同一集里内容一样的其他格式（视频和它的音频），共用这份结果 */
 type Unit = { episodeId: string; asset: AssetRow; shares: string[]; title: string; fileKey: string };
-type Plan = { reason: Exclude<FollowReason, "language" | "unsupported"> | null; book: AssetRow | null; units: Unit[]; textKey: string };
+type Plan = { reason: Exclude<FollowReason, "language" | "encrypted" | "unsupported"> | null; book: AssetRow | null; units: Unit[]; textKey: string };
 
 export class FollowManager {
   recognizer: Recognizer;
@@ -59,7 +60,8 @@ export class FollowManager {
     this.recognizer = new SpeechRecognizer(opts.dataDir, opts.launcher ?? null, opts.log);
     tts.localWork = {
       next: () => {
-        const queued = this.db.select().from(followJobs).where(eq(followJobs.status, "queued")).orderBy(asc(followJobs.queuedAt)).all();
+        // 问到这里时什么都没在跑：还写着 running 的是出了意外、状态没来得及写回去的，接着做
+        const queued = this.db.select().from(followJobs).where(inArray(followJobs.status, ["queued", "running"])).orderBy(asc(followJobs.queuedAt)).all();
         const j = queued.find((x) => !this.plan(x.workId).reason);
         return j ? { id: JOB_PREFIX + j.workId, createdAt: j.queuedAt } : null;
       },
@@ -178,6 +180,7 @@ export class FollowManager {
     if (unsupported) return { reason: "unsupported", msg: unsupported };
     // 目录和语言一起解析；大书没解析完就先当能做，开始时还会再查
     await this.tts.contents.get(plan.book!);
+    if (this.tts.contents.encrypted(plan.book!)) return { reason: "encrypted", msg: REASONS.encrypted };
     const language = this.tts.contents.language(plan.book!);
     if (language === null) return { reason: "language", msg: REASONS.language };
     return null;
@@ -339,6 +342,7 @@ export class FollowManager {
       text = await this.tts.extract(storedToAbsolute(join(this.opts.dataDir, "media"), plan.book!.filePath));
     } catch (e) {
       this.opts.log?.(`[tingvia] Follow along: can't read ${plan.book!.fileName}: ${(e as Error).message}`);
+      if (e instanceof TtsError) throw e;
       throw new TtsError(msg("这个 EPUB 打不开，可能已经损坏，或者文件不在了"), false);
     }
     const lang = text.spoken;
@@ -391,8 +395,7 @@ export class FollowManager {
       if (good) {
         const body = JSON.stringify({ version: 1, documentAssetId: plan.book!.id, format: "epub", duration: u.asset.duration ?? heard.at, language: lang, segments: segments(result.matches, sentences) });
         version = sha256(body).slice(0, 12);
-        await Bun.write(`${this.file(id, "json")}.tmp`, body);
-        await rename(`${this.file(id, "json")}.tmp`, this.file(id, "json"));
+        await writeWhole(this.file(id, "json"), body);
       } else await rm(this.file(id, "json"), { force: true });
       if (signal.aborted) return;
       set({
@@ -440,6 +443,7 @@ const REASONS = {
   not_epub: msg("电子书不是 EPUB，文字没法跟着录音走"),
   no_audio: msg("这部作品没有自己的录音"),
   language: msg("现在只支持中文和英文的书"),
+  encrypted: msg("这本电子书有加密，打不开"),
 } satisfies Record<Exclude<FollowReason, "unsupported">, Msg>;
 
 const share = (n: number, of: number) => (of > 0 ? Math.round((n / of) * 1000) / 1000 : null);
@@ -475,7 +479,8 @@ class HeardFile {
       }
     }
     await mkdir(join(path, ".."), { recursive: true });
-    await Bun.write(path, kept.join("\n") + "\n");
+    // 先写完再换上去：写到一半断电，听了几小时的记录不能没了
+    await writeWhole(path, kept.join("\n") + "\n");
     return f;
   }
 

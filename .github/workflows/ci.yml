@@ -45,6 +45,27 @@ jobs:
           [ "$(echo "$info" | jq -r .version)" = "$(jq -r .version server/package.json)" ]
           curl -sf http://127.0.0.1:18080/admin/ | grep -q 'src="/admin/index.js"'
 
+  # Windows 小程序：只有在 Windows 上才编译得到防火墙、作业对象这些代码
+  windows-app:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - working-directory: server
+        run: bun install --frozen-lockfile
+      - run: bun deploy/windows/ui/build.ts
+      - run: bun server/node_modules/typescript/bin/tsc --noEmit -p deploy/windows/ui
+      - working-directory: deploy/windows/src-tauri
+        run: |
+          # Tauri 编译时要求随包的服务端在场，测试用不到它，放一个空的
+          mkdir -p bin && touch bin/tingvia-server-x86_64-pc-windows-msvc.exe
+          cargo test --locked
+
   docker:
     runs-on: ubuntu-latest
     steps:

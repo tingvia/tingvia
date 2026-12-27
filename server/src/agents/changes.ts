@@ -2,11 +2,12 @@ import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
 import type { Config } from "../config";
+import type { AppContext } from "../context";
 import type { DB } from "../db";
 import { changeBatches, changeEntries, works } from "../db/schema";
 import { newId } from "../lib/crypto";
 import { isAnyAbsolute, storedToAbsolute } from "../lib/managed-path";
-import { applyDocuments, assignDocuments, convertedDocuments, documentPlacements, type DocumentChange, type Placement } from "../library/documents";
+import { applyDocuments, assignDocuments, convertedDocuments, documentPlacements, settleDocuments, type DocumentChange, type Placement } from "../library/documents";
 import { Msg } from "../i18n";
 import { ToolError } from "./errors";
 import { linkOfTarget, pair, unpair } from "./links";
@@ -111,6 +112,8 @@ export function updateWork(db: DB, batch: BatchRow, w: WorkRow, values: Partial<
   if (entries.length === 0) return [];
   const fields = entries.map((e) => e.field);
   db.update(works).set({ ...patch, overrides: withOverrides(w, fields), updatedAt: now }).where(eq(works.id, w.id)).run();
+  // 上传的作品：电子书先取和作品同名的，和后台改书名一样
+  if (fields.includes("title")) settleDocuments(db, w.id, { now });
   insertEntries(db, batch, entries, now);
   return fields;
 }
@@ -279,7 +282,15 @@ function documentsKept(db: DB, entry: ChangeRow, current: Placement[], later: Ch
   return null;
 }
 
-export type UndoResult = { undone: { works: number; changes: number }; kept: { entry: ChangeRow; status: EntryState }[] };
+/** handedBack：有字段交还给扫描的媒体库。撤销恢复的是改之前的值，期间文件夹可能改过名、封面图可能换了地方，要再扫一次才对得上 */
+export type UndoResult = { undone: { works: number; changes: number }; kept: { entry: ChangeRow; status: EntryState }[]; handedBack: string[] };
+
+/** 整批撤销，再在后台扫描有字段交还给它的媒体库（没有文件变化时，监听不会触发，要等到下一次定时扫描） */
+export function undoAndRescan(ctx: Pick<AppContext, "db" | "config" | "libraries">, batchId: string): UndoResult {
+  const result = undoBatch(ctx.db, ctx.config, batchId);
+  for (const id of result.handedBack) if (ctx.libraries.get(id)?.enabled) void ctx.libraries.scan(id).catch(() => {});
+  return result;
+}
 
 /** 整批撤销：能撤的撤，不能撤的留着并说明原因。重复调用没有副作用，之前跳过的以后还能再撤 */
 export function undoBatch(db: DB, config: Pick<Config, "dataDir" | "mediaDir">, batchId: string, now = Date.now()): UndoResult {
@@ -288,6 +299,7 @@ export function undoBatch(db: DB, config: Pick<Config, "dataDir" | "mediaDir">, 
     const tx = t as unknown as DB;
     const kept: UndoResult["kept"] = [];
     const done = new Set<string>();
+    const handedBack = new Set<string>();
     let changes = 0;
     for (const item of inspect(tx, batchId)) {
       if (item.status.state === "undone") continue;
@@ -307,9 +319,11 @@ export function undoBatch(db: DB, config: Pick<Config, "dataDir" | "mediaDir">, 
       }
       tx.update(changeEntries).set({ undoneAt: now }).where(eq(changeEntries.seq, entry.seq)).run();
       done.add(entry.workId);
+      const { overrides } = tx.select({ overrides: works.overrides }).from(works).where(eq(works.id, w.id)).get()!;
+      if (w.libraryId && overrides.length < w.overrides.length) handedBack.add(w.libraryId);
       changes++;
     }
-    return { undone: { works: done.size, changes }, kept };
+    return { undone: { works: done.size, changes }, kept, handedBack: [...handedBack] };
   });
   // 库写好了再删 Agent 上传的封面
   for (const path of discard) rmSync(path, { force: true });
@@ -345,6 +359,7 @@ function restore(db: DB, config: Pick<Config, "dataDir" | "mediaDir">, w: WorkRo
     return;
   }
   db.update(works).set({ ...columnsOf(field, entry.before), overrides, updatedAt: now }).where(eq(works.id, w.id)).run();
+  if (field === "title") settleDocuments(db, w.id, { now });
 }
 
 /** 把旧封面放回原处；旧图找不到了就当没有封面（媒体库作品下次扫描会再找） */

@@ -100,7 +100,7 @@ class Http(unittest.TestCase):
 class Connected(unittest.TestCase):
     """The connector against a scripted server: each step answers one request."""
 
-    def play(self, steps, engine=None):
+    def play(self, steps, engine=None, load=None):
         seen, pauses = [], []
         left = list(steps)
 
@@ -109,6 +109,9 @@ class Connected(unittest.TestCase):
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 seen.append((self.command, self.path.removeprefix("/api/worker/v1"), body, self.headers.get("Authorization")))
                 step = left.pop(0) if left else 401
+                if callable(step):  # answers everything from here on
+                    left.append(step)
+                    step = step(seen[-1][1])
                 if step == "drop":
                     self.close_connection = True
                     self.connection.close()
@@ -137,7 +140,7 @@ class Connected(unittest.TestCase):
             c = T.Connector(f"http://127.0.0.1:{server.server_port}", "tvc_x", {v["id"]: v for v in VOICES}, "m", sleep=pauses.append)
             c.busy = lambda on: None
             with mock.patch("builtins.print") as said, self.assertRaises(T.Refused):
-                c.run(lambda: speaker(engine or FakeEngine()))
+                c.run(load or (lambda: speaker(engine or FakeEngine())))
             self.assertNotIn("tvc_x", str(said.mock_calls))
         finally:
             server.shutdown()
@@ -164,6 +167,37 @@ class Connected(unittest.TestCase):
         self.assertEqual([x[1] for x in seen], ["/hello", "/next", "/sentences/a", "/sentences/a", "/sentences/a", "/hello", "/next", "/sentences/b", "/next"])
         self.assertEqual(seen[2][2], seen[4][2])
         self.assertEqual(pauses, [2, 5])
+
+    def test_says_hello_while_loading(self):
+        # The first start downloads the model: silence for 2 minutes would look like the Mac is gone
+        greeted = threading.Event()
+        hello = T.Connector.hello
+        count = []
+
+        def counted(c):
+            count.append(1)
+            if len(count) == 3:
+                greeted.set()
+            return hello(c)
+
+        def load():
+            self.assertTrue(greeted.wait(10))
+            return speaker(FakeEngine())
+
+        with mock.patch.object(T.Connector, "PING", 0.05), mock.patch.object(T.Connector, "hello", counted):
+            seen, pauses = self.play([{"name": "Mac"}, self.batch("a"), lambda path: 401 if path == "/next" else {"name": "Mac"}], load=load)
+        paths = [x[1] for x in seen]
+        self.assertEqual(paths[:4], ["/hello", "/next", "/hello", "/hello"])
+        self.assertIn("/sentences/a", paths)
+        self.assertEqual(pauses, [])
+
+    def test_loading_can_fail(self):
+        def load():
+            raise RuntimeError("no space left")
+
+        c = T.Connector("http://127.0.0.1:9", "tvc_x", {}, "m")
+        with self.assertRaisesRegex(RuntimeError, "no space left"):
+            c.loading(load)
 
     def test_unloads_when_idle(self):
         with mock.patch.object(T.Connector, "IDLE", -1), mock.patch.object(T.Speaker, "close", autospec=True, side_effect=T.Speaker.close) as close:

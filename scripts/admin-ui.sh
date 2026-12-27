@@ -24,7 +24,7 @@ trap cleanup EXIT
 
 . "$ROOT/scripts/fake-asr-setup.sh"
 fake_asr_models "$ROOT/server" "$DATA"
-(cd "$ROOT/server" && bun admin/build.ts >/dev/null && FAKE_ASR_DIR="$FOLLOW" TINGVIA_TTS_LAUNCHER="bun $ROOT/scripts/fake-asr.ts" TINGVIA_DATA_DIR="$DATA" PORT="$PORT" TINGVIA_ADMIN_PASSWORD="$PASSWORD" exec bun src/index.ts >"$DATA/server.log" 2>&1) &
+(cd "$ROOT/server" && bun admin/build.ts --reuse >/dev/null && FAKE_ASR_DIR="$FOLLOW" TINGVIA_TTS_LAUNCHER="bun $ROOT/scripts/fake-asr.ts" TINGVIA_DATA_DIR="$DATA" PORT="$PORT" TINGVIA_ADMIN_PASSWORD="$PASSWORD" exec bun src/index.ts >"$DATA/server.log" 2>&1) &
 SERVER_PID=$!
 for _ in $(seq 50); do curl -sf "$BASE/api/v1/server/info" >/dev/null && break; sleep 0.1; done
 
@@ -42,6 +42,7 @@ ffmpeg -loglevel error -f lavfi -i color=c=teal:size=300x300 -frames:v 1 "$LIBRA
 ln -s "$DATA/files" "$LIBRARY/有声书/链接"
 
 python3 "$ROOT/scripts/sample-epub.py" "$DATA/files/book.epub" >/dev/null
+python3 "$ROOT/scripts/sample-epub.py" "$DATA/files/french.epub" "Le Phare" fr >/dev/null
 # 两小时的静音录音：进度按录音的时长显示，念的内容由 fake-asr.ts 按文件名编
 mkdir -p "$FOLLOW/lib/灯塔" "$FOLLOW/lib/潮汐" "$FOLLOW/lib/讲稿"
 ffmpeg -loglevel error -f lavfi -i "anullsrc=r=8000:cl=mono" -t 7200 -c:a aac -b:a 8k "$FOLLOW/long.m4a"

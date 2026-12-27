@@ -34,6 +34,14 @@ export function Home({ state }: { state: State }) {
               </button>
             </p>
           )}
+          {state.dataAtRisk && state.dataHint && (
+            <div className="flex flex-col items-start gap-1.5 rounded-[10px] bg-amber-soft px-3 py-2 text-[13px] leading-relaxed text-amber-text">
+              <p className="wrap-anywhere">{t("书库数据在 {path}，清理文件时别删这个文件夹。", { path: state.dataAtRisk })}</p>
+              <button type="button" className="font-semibold underline underline-offset-4" onClick={() => call("acknowledge_data")}>
+                {t("知道了")}
+              </button>
+            </div>
+          )}
           <div className="flex flex-col gap-2.5">
             <Button variant="primary" className="h-11 text-base" onClick={() => call("open", { what: "admin" })}>
               {t("打开管理后台")}
@@ -70,7 +78,7 @@ function Addresses({ list }: { list: string[] }) {
   if (!list.length) return <p className="text-[13.5px] leading-relaxed text-muted">{t("还没连上网络，连上后这里会显示地址。")}</p>;
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-[13px] text-muted">{t("家里的手机、电视用这个地址连接")}</p>
+      <p className="text-[13px] text-muted">{t("手机、电视用这个地址连接，电脑睡眠时连不上")}</p>
       {list.slice(0, 2).map((a) => (
         <button
           key={a}
@@ -110,14 +118,17 @@ function Failed({ status, port }: { status: Extract<Status, { kind: "failed" }>;
   const { reason, detail } = status;
   const note = {
     port: t("端口 {port} 被别的程序占用了。", { port }),
-    another: t("已经有一个 Tingvia Server 在运行，可能是以前那个黑色窗口。把它关掉再试。"),
-    data: t("找不到数据文件夹。如果它在移动硬盘上，接好硬盘再试。"),
+    another: detail
+      ? t("已经有一个 Tingvia Server 在运行，可能是这台电脑上另一个账户开的。换个端口就能一起用。")
+      : t("已经有一个 Tingvia Server 在运行，可能是以前那个黑色窗口。把它关掉再试。"),
+    data: t("找不到数据文件夹。如果它在移动硬盘上，接好硬盘就会自动启动。"),
     program: t("服务端程序不见了或打不开，可能被杀毒软件拦下了。请重新安装一次。"),
     crashed: t("服务意外停了。"),
     other: t("启动时出错了，日志里有详细原因。"),
   }[reason];
+  const otherPort = (reason === "port" || reason === "another") && detail;
   const retry = (
-    <Button variant={reason === "port" ? "outline" : "primary"} className="h-11 text-base" onClick={() => call("start")}>
+    <Button variant={otherPort ? "outline" : "primary"} className="h-11 text-base" onClick={() => call("start")}>
       {t("再试一次")}
     </Button>
   );
@@ -125,7 +136,7 @@ function Failed({ status, port }: { status: Extract<Status, { kind: "failed" }>;
     <Face key="failed" title={t("没能启动")} dot="off" note={note}>
       {reason === "data" && <PathBox path={detail} />}
       <div className="flex flex-col gap-2.5">
-        {reason === "port" && (
+        {otherPort && (
           <Button variant="primary" className="h-11 text-base" onClick={() => call("set_port", { port: Number(detail) })}>
             {t("换成端口 {port}", { port: detail })}
           </Button>
@@ -204,9 +215,19 @@ function More({ state, onBack }: { state: State; onBack: () => void }) {
           </button>
         )}
         {done && <p role="status" className="-mt-1 pb-3 text-[12.5px] leading-relaxed text-ok">{t("已重设，用新密码重新登录后台。")}</p>}
+        {(resetting || done) && <p className="pb-3 text-[12.5px] leading-relaxed text-muted">{t("已经接上的设备、AI 助手和帮忙转有声书的电脑照样能用。怀疑有别人进过后台时，还要在后台里断开不认识的。")}</p>}
         {(["data", "logs"] as const).map((what) => (
           <div key={what} className={row}>
-            {what === "data" ? t("数据文件夹") : t("日志")}
+            {what === "data" && state.dataAtRisk ? (
+              <span className="py-2">
+                {t("数据文件夹")}
+                <span className="block text-[12px] leading-snug wrap-anywhere text-muted">{t("在 {path}，清理文件时别删", { path: state.dataAtRisk })}</span>
+              </span>
+            ) : what === "data" ? (
+              t("数据文件夹")
+            ) : (
+              t("日志")
+            )}
             <Button size="sm" onClick={() => call("open", { what })} aria-label={`${t("打开")} ${what === "data" ? t("数据文件夹") : t("日志")}`}>
               {t("打开")}
             </Button>

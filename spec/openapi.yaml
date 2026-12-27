@@ -83,6 +83,7 @@ info:
       The ebook's table of contents is in `contents`, and an ebook the server turns into an audiobook adds one real episode per chapter (`text`, audio `timelineUrl`, `aiGenerated`, `voice`), with progress in `conversion` and `/assets/{id}/timeline`.
       When the title has its own recordings, the server can also work out where each sentence of the ebook is read in them: those assets get a `timelineUrl` too, and `contents[].recorded` says where each chapter is.
       Only fields were added: the episodes and assets a title already had stay as they were, so older clients keep working and see the generated chapters as ordinary episodes.
+      An ebook title can also be paired with an audiobook title, see "Episodes and assets can move" under `/works`.
     - A third-party server can be added to the Tingvia app as long as it implements the endpoints in this document; `version` is each implementation's own version number, and clients should not infer capabilities from it.
 servers:
   - url: "{baseUrl}/api/v1"
@@ -302,6 +303,13 @@ paths:
         - With `since` (the `serverTime` from the previous response): returns titles changed since then, **including** `deleted: true` tombstones.
           Any change to an episode or asset of a title refreshes the title's `updatedAt`; when a client sees a change, it should request `/works/{id}` again.
         Changes at the same instant may be delivered more than once; clients just need to handle them idempotently by id.
+
+        **Episodes and assets can move to another title, keeping their ids.** This happens when files are moved between folders, and when an ebook title is paired with an audiobook title:
+        - Paired: the ebook title gets a tombstone and `/works/{id}` returns 404 for it. Its episodes (role `documents`) and assets appear in the audiobook title.
+        - Unpaired: the ebook title comes back with the same id, and its episodes and assets leave the audiobook title. Both titles get a new `updatedAt`.
+
+        A client that caches episodes and assets by id must therefore let the title it fetched last take them over, even while its copy of the other title still lists them, and fetch that other title again.
+        Progress and reading positions belong to the episode or asset id, so keep them through a tombstone.
       parameters:
         - { name: since, in: query, schema: { type: string, format: date-time } }
         - { name: cursor, in: query, schema: { type: string } }

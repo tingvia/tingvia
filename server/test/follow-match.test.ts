@@ -133,6 +133,30 @@ describe("文字", () => {
     expect(decodeByteTokens([["<unk>", 0], ["▁ƌŖ", 0.5], ["▁ƌŖİ", 1]])).toEqual([good!]);
   });
 
+  test("书里同一篇收了两份（一份修订过）：对得上，也不会为补空隙占几百 MB", async () => {
+    const next = random(300);
+    const word = () => Array.from({ length: 3 + Math.floor(next() * 6) }, () => String.fromCharCode(97 + Math.floor(next() * 26))).join("");
+    const make = (n: number) => Array.from({ length: n }, () => Array.from({ length: 12 }, word).join(" ") + ".");
+    const one = make(100);
+    const [head, tail] = [make(2), make(2)];
+    // 修订版每句改一个词：录音前后各多两句，和修订版连成一条链，中间那段却归了原版
+    const revised = one.map((s) => s.split(" ").map((w, i) => (i === 5 ? [...w].reverse().join("") : w)).join(" "));
+    const index = await BookIndex.build([...one, ...make(20), ...head, ...revised, ...tail], "en");
+    const words = [...head, ...one, ...tail].join(" ").split(" ");
+    // 记下最大的一次分配
+    const Real = Int32Array;
+    let biggest = 0;
+    globalThis.Int32Array = new Proxy(Real, {
+      construct(target, args: [number]) {
+        if (typeof args[0] === "number") biggest = Math.max(biggest, args[0]);
+        return Reflect.construct(target, args);
+      },
+    });
+    const r = await matchRecording(index, words.map((w, i) => [` ${w}`, i * 0.35])).finally(() => (globalThis.Int32Array = Real));
+    expect(biggest).toBeLessThan(6e6);
+    expect(r.matches.length).toBeGreaterThanOrEqual(100);
+  });
+
   test("没有字的录音、没有字的书", async () => {
     expect(await matchRecording(await BookIndex.build(["你好。"], "zh"), [])).toEqual({ matches: [], coverage: 0, heard: 0 });
     expect((await matchRecording(await BookIndex.build([], "zh"), speak(["今天天气很好我们去公园"]).tokens)).matches).toEqual([]);

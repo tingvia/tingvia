@@ -24,3 +24,5 @@ If you can, please include: the affected version, how it's deployed (Docker / bi
 - When running behind a reverse proxy, set `TINGVIA_TRUST_PROXY=1` so rate limits use the real client IP and session cookies are marked `Secure`. **Don't set it when there's no proxy**, or clients can spoof their IP.
 - Mount media folders read-only (`:ro`).
 - Change the admin password in the admin console soon after the first start; if `TINGVIA_ADMIN_PASSWORD` isn't set, the initial password is printed in the log.
+- Treat the key of an AI agent like a password: with it, anyone can read your library list and make the changes you allowed. Give an agent only the permissions it needs, connect over HTTPS except on a network you trust, and disconnect agents you no longer use.
+- Resetting the admin password signs out the admin console, but doesn't disconnect devices, AI agents or computers. If you think someone else got in, disconnect the ones you don't recognize too, and revoke invites you didn't create.

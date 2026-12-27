@@ -87,7 +87,7 @@ export function pair(db: DB, sourceWorkId: string, targetWorkId: string, documen
   if (isConverted(db, source.id)) throw new ToolError(`"${source.title}" has been converted to an audiobook, or is being converted. Pairing would hide that audio, so it can't be paired. Ask the user to delete the converted audiobook first if they want to pair it.`, msg("《{title}》转成过有声书或正在转，配了就听不到了；要配先删除有声书或取消", { title: source.title }));
   const doc = pickBook(db, source.id, documentId);
   db.insert(documentLinks).values({ documentAssetId: doc.id, targetWorkId: target.id, sourceWorkId: source.id, active: false, createdAt: now }).run();
-  syncPairs(db, now);
+  syncPairs(db, now, doc.id);
   return linkOfTarget(db, target.id)!;
 }
 
@@ -101,10 +101,11 @@ const touch = (db: DB, ids: string[], now: number) => db.update(works).set({ upd
 
 /**
  * 按现状更新每个配对是否生效，变了的刷新两部作品的 updatedAt，客户端增量同步才收得到墓碑 / 恢复。
- * 扫描写库之后、后台每次修改之后调用；没有变化时什么都不写
+ * 扫描写库之后、后台每次修改之后调用；没有变化时什么都不写。
+ * documentId：只看这一份文档的配对（刚配上时），配对多时不用全部查一遍
  */
-export function syncPairs(db: DB, now = Date.now()) {
-  for (const link of db.select().from(documentLinks).all()) {
+export function syncPairs(db: DB, now = Date.now(), documentId?: string) {
+  for (const link of db.select().from(documentLinks).where(documentId == null ? undefined : eq(documentLinks.documentAssetId, documentId)).all()) {
     const doc = db
       .select({ workId: episodes.workId })
       .from(assets)

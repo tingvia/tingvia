@@ -47,9 +47,9 @@ export function ttsAdminRoutes(ctx: AppContext) {
   const app = new Hono();
   const { db, tts } = ctx;
 
-  /** 合成来源 / 文档出的错：给人看的原因 */
+  /** 合成来源 / 文档出的错：给人看的原因。422 是书的问题：encrypted 有加密，no_text 没有能念的文字，unreadable 文件打不开 */
   const ttsError = (c: Context, e: unknown, status: 422 | 502) => {
-    if (e instanceof TtsError) return apiError(c, status, status === 502 ? "tts_failed" : "unreadable", e.msg);
+    if (e instanceof TtsError) return apiError(c, status, status === 502 ? "tts_failed" : (e.reason ?? "unreadable"), e.msg);
     throw e;
   };
 
@@ -58,7 +58,7 @@ export function ttsAdminRoutes(ctx: AppContext) {
     const name = body.name !== undefined ? str(body.name) : base?.name;
     if (!name) return apiError(c, 400, "invalid_request", "名称不能为空");
     const kind = (body.kind ?? base?.kind ?? "openai") as SourceKind;
-    if (!KINDS.includes(kind)) return apiError(c, 400, "invalid_request", "未知的合成来源类型");
+    if (!KINDS.includes(kind)) return apiError(c, 400, "invalid_request", "未知的语音服务类型");
     const baseUrl = (body.baseUrl !== undefined ? str(body.baseUrl) : base?.baseUrl)?.replace(/\/+$/, "") ?? "";
     if (!/^https?:\/\/[^/\s]+/i.test(baseUrl)) return apiError(c, 400, "invalid_request", "地址需以 http:// 或 https:// 开头");
     // apiKey：没给 = 不改；null 或空串 = 清空
@@ -163,7 +163,7 @@ export function ttsAdminRoutes(ctx: AppContext) {
   const saved = (id: string) => tts.sources().find((x) => x.id === id);
   app.patch("/tts/sources/:id", async (c) => {
     const base = saved(c.req.param("id"));
-    if (!base) return apiError(c, 404, "not_found", "合成来源不存在");
+    if (!base) return apiError(c, 404, "not_found", "语音服务不存在");
     const s = parseSource(c, await c.req.json<SourceInput>().catch(() => ({})), base);
     if (s instanceof Response) return s;
     tts.saveSources(tts.sources().map((x) => (x.id === s.id ? s : x)));
@@ -171,7 +171,7 @@ export function ttsAdminRoutes(ctx: AppContext) {
   });
 
   app.delete("/tts/sources/:id", (c) => {
-    if (!saved(c.req.param("id"))) return apiError(c, 404, "not_found", "合成来源不存在");
+    if (!saved(c.req.param("id"))) return apiError(c, 404, "not_found", "语音服务不存在");
     tts.saveSources(tts.sources().filter((x) => x.id !== c.req.param("id")));
     return c.body(null, 204);
   });
@@ -192,7 +192,7 @@ export function ttsAdminRoutes(ctx: AppContext) {
 
   app.get("/tts/sources/:id/voices", async (c) => {
     const s = tts.pickable(c.req.param("id"));
-    if (!s || s.id === ANY_ID) return apiError(c, 404, "not_found", "合成来源不存在");
+    if (!s || s.id === ANY_ID) return apiError(c, 404, "not_found", "语音服务不存在");
     try {
       return c.json({ items: await tts.voices(s, undefined, langOf(c)) });
     } catch (e) {
@@ -215,7 +215,7 @@ export function ttsAdminRoutes(ctx: AppContext) {
   app.post("/tts/preview", async (c) => {
     const body = await c.req.json<{ sourceId?: string; voice?: string; assetId?: string }>().catch(() => ({}) as { sourceId?: string; voice?: string; assetId?: string });
     const s = tts.pickable(body.sourceId ?? "");
-    if (!s || s.id === ANY_ID) return apiError(c, 404, "not_found", "合成来源不存在");
+    if (!s || s.id === ANY_ID) return apiError(c, 404, "not_found", "语音服务不存在");
     const voice = str(body.voice) || s.voice;
     if (!voice) return apiError(c, 400, "invalid_request", "请选择声音");
     try {
@@ -308,7 +308,7 @@ export function ttsAdminRoutes(ctx: AppContext) {
     const body = await c.req.json<JobInput>().catch(() => ({}) as JobInput);
     if (body.sourceId === ANY_ID && !tts.pickable(ANY_ID)) return apiError(c, 409, "no_computers", "请先添加一台电脑");
     const s = tts.pickable(body.sourceId ?? "");
-    if (!s) return apiError(c, 404, "not_found", "合成来源不存在");
+    if (!s) return apiError(c, 404, "not_found", "语音服务不存在");
     let voice = "";
     let voiceName = str(body.voiceName) || null;
     if (s.id !== ANY_ID) {
@@ -324,20 +324,22 @@ export function ttsAdminRoutes(ctx: AppContext) {
     }
     const unsupported = s.kind === "builtin" && tts.builtin.status().unsupported;
     if (unsupported) return apiError(c, 409, "builtin_unsupported", unsupported);
-    const d = tts.document(body.assetId ?? "");
-    if (!d) return apiError(c, 404, "not_found", "资源不存在");
-    const blocker = tts.blocker(d);
-    if (blocker) return apiError(c, 409, blocker.code, blocker.msg);
-    if (body.replace !== true && tts.activeFor([d.asset.id]).some((j) => j.status !== "error")) return apiError(c, 409, "job_exists", "这份文档已经有一个进行中的任务");
-    if (!tts.ffmpegAvailable()) return apiError(c, 409, "ffmpeg_missing", Msg.of("服务端没有安装 ffmpeg，无法合并音频。Docker 镜像已自带；其他部署方式请先安装 ffmpeg（或用 TINGVIA_FFMPEG 指定路径）"));
-    try {
-      // 先确认读得了，再拿掉旧的
-      await tts.estimate(d.asset.id);
-      for (const old of tts.activeFor([d.asset.id])) await tts.cancel(old.id);
-      return c.json(jobDto(c, await tts.create(d.asset.id, s, voice, voiceName)), 201);
-    } catch (e) {
-      return ttsError(c, e, 422);
-    }
+    return tts.inTurn(async () => {
+      const d = tts.document(body.assetId ?? "");
+      if (!d) return apiError(c, 404, "not_found", "资源不存在");
+      const blocker = tts.blocker(d);
+      if (blocker) return apiError(c, 409, blocker.code, blocker.msg);
+      if (body.replace !== true && tts.activeFor([d.asset.id]).some((j) => j.status !== "error")) return apiError(c, 409, "job_exists", "这份文档已经有一个进行中的任务");
+      if (!tts.ffmpegAvailable()) return apiError(c, 409, "ffmpeg_missing", Msg.of("服务端没有安装 ffmpeg，无法合并音频。Docker 镜像已自带；其他部署方式请先安装 ffmpeg（或用 TINGVIA_FFMPEG 指定路径）"));
+      try {
+        // 先确认读得了，再拿掉旧的
+        await tts.estimate(d.asset.id);
+        for (const old of tts.activeFor([d.asset.id])) await tts.cancel(old.id);
+        return c.json(jobDto(c, await tts.create(d.asset.id, s, voice, voiceName)), 201);
+      } catch (e) {
+        return ttsError(c, e, 422);
+      }
+    });
   });
 
   const control = (action: "pause" | "resume" | "cancel") => async (c: Context) => {

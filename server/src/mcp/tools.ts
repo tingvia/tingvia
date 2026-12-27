@@ -1,7 +1,7 @@
 import * as z from "zod/v4";
 import type { AppContext } from "../context";
 import type { DB } from "../db";
-import { batchStatus, createBatch, getBatch, listBatches, openBatch, undoBatch, updateDocuments, updatePair, updateWork, type SkipReason } from "../agents/changes";
+import { batchStatus, createBatch, getBatch, listBatches, openBatch, undoAndRescan, updateDocuments, updatePair, updateWork, type SkipReason } from "../agents/changes";
 import { claimConversion, conversionStatus, listVoices, MAX_ACTIVE, releaseConversion, startConversion } from "../agents/conversions";
 import { followStatus, startFollow } from "../agents/follow";
 import { COVER_MAX_BYTES, TICKET_TTL_MS, type CoverTickets } from "../agents/covers";
@@ -278,7 +278,7 @@ export const TOOLS: Tool[] = [
     run: ({ ctx, agent }, a) => {
       const batch = getBatch(ctx.db, a.batch_id);
       if (!batch || batch.tokenId !== agent.id) throw new ToolError(`Batch ${a.batch_id} not found among your batches. Call list_batches.`);
-      const r = undoBatch(ctx.db, ctx.config, batch.id);
+      const r = undoAndRescan(ctx, batch.id);
       return {
         undone_works: r.undone.works,
         undone_changes: r.undone.changes,

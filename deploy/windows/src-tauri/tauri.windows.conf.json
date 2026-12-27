@@ -7,8 +7,12 @@
         "installMode": "currentUser",
         "languages": ["SimpChinese", "English"],
         "displayLanguageSelector": false,
+        "customLanguageFiles": {
+          "SimpChinese": "installer/SimpChinese.nsh",
+          "English": "installer/English.nsh"
+        },
         "installerIcon": "icons/icon.ico",
-        "installerHooks": "installer.nsh"
+        "installerHooks": "installer/hooks.nsh"
       }
     }
   }

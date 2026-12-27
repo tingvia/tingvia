@@ -241,7 +241,7 @@ export type ComputerConnect = { url: string; scope: "lan" | "internet"; command:
 
 export type Voice = { id: string; name: string; language: string | null; gender: string | null };
 
-export type TtsEstimate = { title: string | null; language: "zh" | "en"; chapters: number; chars: number; seconds: number };
+export type TtsEstimate = { title: string | null; language: "zh" | "en"; /** null：看着不是中文也不是英文 */ spoken: "zh" | "en" | null; chapters: number; chars: number; seconds: number };
 
 export type TtsJobStatus = "queued" | "running" | "paused" | "error" | "done" | "cancelled";
 
@@ -286,7 +286,7 @@ export type FollowStatus = "none" | "queued" | "downloading" | "running" | "paus
 export type FollowFile = { episodeId: string; assetId: string; title: string; state: "waiting" | "running" | "done" | "mismatch" | "error"; matched: number | null; message: string | null };
 export type Follow = {
   available: boolean;
-  reason: "no_ebook" | "not_epub" | "no_audio" | "language" | "unsupported" | null;
+  reason: "no_ebook" | "not_epub" | "no_audio" | "language" | "encrypted" | "unsupported" | null;
   /** 按界面语言写好的：为什么不能做、为什么停下来 */
   message: string | null;
   status: FollowStatus;

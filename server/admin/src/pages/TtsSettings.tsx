@@ -1,5 +1,6 @@
-// 设置 → 朗读：合成来源（地址、Key、模型、默认声音），测试连接、列出声音
+// 设置 → 有声版：谁来合成。主推添加电脑（在「有声版」页）；自己填地址和 Key 的语音服务收在「高级」里
 import { useState } from "react";
+import { Link } from "wouter";
 import { api } from "../api";
 import { fmtSize } from "../format";
 import { t } from "../i18n";
@@ -19,7 +20,7 @@ export function TtsSection() {
   return (
     <div className="flex flex-col gap-3" data-testid="tts-settings">
       <p className="text-[13px] leading-relaxed text-muted">
-        {t("把电子书转成有声书时用。这台服务器自己就能合成，只是比较慢；有 Apple 芯片的 Mac 时，在上面运行 Tingvia 语音服务，声音更自然也更快。文字都不出你的网络。也可以用 OpenAI 兼容的接口。")}
+        {t("把电子书转成有声书时用。这台服务器自己就能合成，只是比较慢。想要更自然的声音、转得更快，就添加一台电脑来帮忙，文字不出你的网络。")}
       </p>
       {!data.ffmpeg && <FfmpegMissing />}
       {data.items.map((s) => (
@@ -59,9 +60,19 @@ export function TtsSection() {
           </span>
         </div>
       </Card>
-      <Button className="self-start" icon={<IconPlus size={16} />} onClick={() => setEditing("new")} data-testid="add-tts-source">
-        {t("添加合成来源")}
-      </Button>
+      <Link href="/tts/add" className="press inline-flex h-11 items-center gap-2 self-start rounded-[10px] border border-line-strong px-4 text-sm font-medium hover:bg-sunken" data-testid="settings-add-computer">
+        <IconPlus size={16} />
+        {t("添加一台电脑")}
+      </Link>
+      <details className="rounded-xl border border-line bg-sunken/50 text-[13px] leading-relaxed text-ink-2" data-testid="tts-advanced">
+        <summary className="cursor-pointer px-4 py-3 font-medium text-ink">{t("高级|有声版设置")}</summary>
+        <div className="flex flex-col gap-3 border-t border-line px-4 py-4">
+          <p>{t("自己运行的语音服务，或者 OpenAI 兼容的在线接口，在这里填地址和 Key。用在线接口时，书里的文字会发给对方。")}</p>
+          <Button className="self-start" icon={<IconPlus size={16} />} onClick={() => setEditing("new")} data-testid="add-tts-source">
+            {t("添加语音服务")}
+          </Button>
+        </div>
+      </details>
       {editing && <SourceDialog source={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
     </div>
   );
@@ -117,7 +128,7 @@ function SourceDialog({ source, onClose }: { source: TtsSource | null; onClose: 
   };
 
   return (
-    <Modal open onOpenChange={(o) => !o && onClose()} title={source ? t("编辑合成来源") : t("添加合成来源")} description={source ? (worker ? t("自己的 Mac") : t("OpenAI 兼容 API")) : undefined}>
+    <Modal open onOpenChange={(o) => !o && onClose()} title={source ? t("编辑语音服务") : t("添加语音服务")} description={source ? (worker ? t("自己的 Mac") : t("OpenAI 兼容 API")) : undefined}>
       <form
         className="flex flex-col gap-3.5"
         data-testid="tts-source-form"

@@ -9,12 +9,13 @@
 mod job;
 mod log;
 mod network;
+mod power;
 mod server;
 mod settings;
 
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -31,7 +32,7 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use server::{Server, Status, STOP_TIMEOUT};
-use settings::{add_folder, find_data, password_ok, within};
+use settings::{add_folder, easily_cleaned, find_data, password_ok, readable};
 
 const MAIN: &str = "main";
 const TRAY: &str = "tray";
@@ -43,6 +44,8 @@ const BACKGROUND_ARG: &str = "--background";
 struct Draft {
     folders: Vec<PathBuf>,
     old_data: Option<PathBuf>,
+    /// 以前设置过、现在重走一遍：开机自启照原来的，不替他打开
+    again: bool,
 }
 
 #[derive(Default)]
@@ -68,6 +71,10 @@ struct Snapshot {
     addresses: Vec<String>,
     autostart: bool,
     network_declined: bool,
+    /// 数据在「下载」这类容易被清理的位置：它的路径
+    data_at_risk: Option<PathBuf>,
+    /// 还没提醒过
+    data_hint: bool,
     closing: bool,
 }
 
@@ -76,6 +83,17 @@ struct Snapshot {
 struct Setup {
     folders: Vec<PathBuf>,
     old_data: Option<PathBuf>,
+    /// 以前的数据在容易被清理的位置
+    old_data_at_risk: bool,
+    /// 「开机自动启动」一开始勾不勾
+    autostart: bool,
+}
+
+/// 数据是不是放在容易被顺手清掉的位置
+fn at_risk(app: &AppHandle, dir: &Path) -> bool {
+    let p = app.path();
+    let known: Vec<_> = [p.download_dir(), p.desktop_dir(), p.temp_dir()].into_iter().flatten().collect();
+    easily_cleaned(dir, &known)
 }
 
 fn zh() -> bool {
@@ -93,7 +111,12 @@ fn snapshot(app: &AppHandle) -> Snapshot {
     let i = srv.lock();
     let setup = i.settings.data_dir.is_none().then(|| {
         let d = ui.draft.lock().unwrap();
-        Setup { folders: d.folders.clone(), old_data: d.old_data.clone() }
+        Setup {
+            folders: d.folders.clone(),
+            old_data_at_risk: d.old_data.as_ref().is_some_and(|p| at_risk(app, p)),
+            old_data: d.old_data.clone(),
+            autostart: autostart || !d.again,
+        }
     });
     Snapshot {
         lang: tr("zh-CN", "en"),
@@ -104,6 +127,8 @@ fn snapshot(app: &AppHandle) -> Snapshot {
         addresses: i.addresses.clone(),
         autostart,
         network_declined: i.settings.network_declined,
+        data_at_risk: i.settings.data_dir.clone().filter(|p| at_risk(app, p)),
+        data_hint: !i.settings.data_hint_shown,
         closing,
     }
 }
@@ -156,6 +181,12 @@ fn acknowledge_close(window: tauri::WebviewWindow, srv: Srv, ui: State<Ui>) {
     let _ = window.destroy();
 }
 
+/// 看过「数据在这里，别删」
+#[tauri::command]
+fn acknowledge_data(srv: Srv) {
+    srv.save(|s| s.data_hint_shown = true);
+}
+
 #[tauri::command(async)]
 fn add_folders(window: tauri::WebviewWindow, app: AppHandle, srv: Srv, ui: State<Ui>) -> Result<(), &'static str> {
     let picked = app.dialog().file().set_parent(&window).set_title(tr("选择放有声书、课程的文件夹", "Choose the folders with your audiobooks and courses")).blocking_pick_folders();
@@ -163,12 +194,7 @@ fn add_folders(window: tauri::WebviewWindow, app: AppHandle, srv: Srv, ui: State
     {
         let mut d = ui.draft.lock().unwrap();
         for p in picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()) {
-            // 整个用户文件夹这种：里面有服务端自己的数据，服务端也不收
-            if within(&srv.home, &p) || within(&p, &srv.home) {
-                result = Err("too_wide");
-            } else {
-                add_folder(&mut d.folders, p);
-            }
+            result = result.and(add_folder(&mut d.folders, p, &srv.home));
         }
     }
     push(&app);
@@ -206,13 +232,21 @@ fn forget_old_data(app: AppHandle, ui: State<Ui>) {
 
 /// 向导最后一步。接着用以前的数据时不要密码（原来的还管用），也不加文件夹
 #[tauri::command]
-fn finish_setup(srv: Srv, ui: State<Ui>, password: Option<String>) -> Result<(), &'static str> {
+fn finish_setup(app: AppHandle, srv: Srv, ui: State<Ui>, password: Option<String>, autostart: bool) -> Result<(), &'static str> {
     let draft = ui.draft.lock().unwrap();
     if let Some(dir) = draft.old_data.clone() {
         drop(draft);
-        srv.save(|s| s.data_dir = Some(dir));
+        srv.save(|s| {
+            s.data_dir = Some(dir);
+            // 向导里刚说过
+            s.data_hint_shown = true;
+        });
     } else {
         let password = password.filter(|p| password_ok(p)).ok_or("weak_password")?;
+        // 选完之后硬盘拔了之类：服务端加不上，也只会写进日志
+        if !draft.folders.iter().all(|p| readable(p)) {
+            return Err("unreadable");
+        }
         let dir = srv.home.join("data");
         let list: String = draft.folders.iter().map(|p| format!("{}\n", p.display())).collect();
         drop(draft);
@@ -225,6 +259,12 @@ fn finish_setup(srv: Srv, ui: State<Ui>, password: Option<String>) -> Result<(),
         i.password = Some(password);
         i.settings.data_dir = Some(dir);
     }
+    let a = app.autolaunch();
+    if a.is_enabled().unwrap_or(false) != autostart {
+        if let Err(e) = if autostart { a.enable() } else { a.disable() } {
+            srv.log.line(&format!("[app] Couldn't change start with Windows: {e}"));
+        }
+    }
     srv.start();
     Ok(())
 }
@@ -232,7 +272,7 @@ fn finish_setup(srv: Srv, ui: State<Ui>, password: Option<String>) -> Result<(),
 /// 数据文件夹找不回来了：重新走向导
 #[tauri::command]
 fn restart_setup(srv: Srv, ui: State<Ui>) {
-    *ui.draft.lock().unwrap() = Draft::default();
+    *ui.draft.lock().unwrap() = Draft { again: true, ..Draft::default() };
     srv.lock().status = Status::Stopped;
     srv.save(|s| s.data_dir = None);
 }
@@ -267,7 +307,8 @@ fn set_autostart(app: AppHandle, on: bool) -> Result<(), String> {
 /// 以前在 UAC 里点了「否」，现在改主意
 #[tauri::command(async)]
 fn allow_network(srv: Srv) {
-    let ok = network::ask(&server::server_exe());
+    let exe = server::server_exe();
+    let ok = network::allowed(&exe) || network::ask(&exe);
     srv.save(|s| s.network_declined = !ok);
 }
 
@@ -312,19 +353,32 @@ fn open_window(app: &AppHandle) {
             let _ = win.unminimize();
             let _ = win.show();
             let _ = win.set_focus();
+            app.state::<Arc<Server>>().recheck_network();
             return;
         }
         *ui.closing.lock().unwrap() = false;
         if let Err(e) = build_window(&app) {
-            app.state::<Arc<Server>>().log.line(&format!("[app] Couldn't open the window: {e}"));
-            app.dialog()
-                .message(tr(
+            let srv = app.state::<Arc<Server>>();
+            srv.log.line(&format!("[app] Couldn't open the window: {e}"));
+            let set_up = srv.lock().settings.data_dir.is_some();
+            let message = if set_up {
+                tr(
                     "打不开窗口：这台电脑的 Microsoft Edge WebView2 可能缺了或坏了。重新运行一次安装包会把它装好。\n\n服务端不受影响，右键托盘图标可以打开管理后台。",
                     "The window can't open: Microsoft Edge WebView2 may be missing or damaged on this computer. Running the installer again will fix it.\n\nThe server isn't affected. Right-click the tray icon to open the admin console.",
-                ))
-                .title("Tingvia Server")
-                .kind(MessageDialogKind::Error)
-                .blocking_show();
+                )
+            } else {
+                tr(
+                    "打不开窗口：这台电脑的 Microsoft Edge WebView2 可能缺了或坏了。重新运行一次安装包会把它装好，然后再打开 Tingvia Server。",
+                    "The window can't open: Microsoft Edge WebView2 may be missing or damaged on this computer. Run the installer again to fix it, then open Tingvia Server.",
+                )
+            };
+            app.dialog().message(message).title("Tingvia Server").kind(MessageDialogKind::Error).blocking_show();
+            // 还没设置过，没有东西在运行：不留一个空托盘
+            if !set_up {
+                app.exit(1);
+            }
+        } else {
+            app.state::<Arc<Server>>().recheck_network();
         }
     });
 }
@@ -340,6 +394,8 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
         .decorations(false)
         .shadow(true)
         .center()
+        // 屏幕小、缩放又大时别超出屏幕（标题栏会跑到外面），页面里能滚动
+        .prevent_overflow()
         .visible(false)
         .theme(match std::env::var("TINGVIA_THEME").as_deref() {
             Ok("dark") => Some(Theme::Dark),
@@ -441,6 +497,7 @@ fn main() {
             minimize,
             close,
             acknowledge_close,
+            acknowledge_data,
             add_folders,
             remove_folder,
             pick_old_data,
@@ -469,11 +526,17 @@ fn main() {
                 }),
             );
             app.manage(srv.clone());
+            power::watch(srv.clone());
             app.manage(Ui::default());
             build_tray(&app)?;
-            let set_up = srv.lock().settings.data_dir.is_some();
+            let background = std::env::args().any(|a| a == BACKGROUND_ARG);
+            let set_up = {
+                let mut i = srv.lock();
+                i.booting = background;
+                i.settings.data_dir.is_some()
+            };
             srv.start();
-            if !set_up || !std::env::args().any(|a| a == BACKGROUND_ARG) {
+            if !set_up || !background {
                 open_window(&app);
             }
             Ok(())

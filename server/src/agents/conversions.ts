@@ -47,16 +47,9 @@ export async function listVoices(ctx: AppContext) {
   return [...list, { source_id: ANY_ID, source_name: "Any connected computer", available: true, reason: "The first idle computer takes the book and picks a voice for its language.", voices: [] }];
 }
 
-/** 排队的检查和创建之间有异步的提取文字：一个一个来，同时发几个请求也不会超过上限 */
-const queues = new WeakMap<AppContext, Promise<unknown>>();
-function inTurn<T>(ctx: AppContext, work: () => Promise<T>): Promise<T> {
-  const run = (queues.get(ctx) ?? Promise.resolve()).then(work);
-  queues.set(ctx, run.catch(() => {}));
-  return run;
-}
-export const startConversion = (ctx: AppContext, agent: AgentRow, input: StartInput) => inTurn(ctx, () => start(ctx, agent, input));
-export const claimConversion = (ctx: AppContext, agent: AgentRow, input: ClaimInput) => inTurn(ctx, () => claim(ctx, agent, input));
-export const releaseConversion = (ctx: AppContext, agent: AgentRow, jobId: string) => inTurn(ctx, () => release(ctx, agent, jobId));
+export const startConversion = (ctx: AppContext, agent: AgentRow, input: StartInput) => ctx.tts.inTurn(() => start(ctx, agent, input));
+export const claimConversion = (ctx: AppContext, agent: AgentRow, input: ClaimInput) => ctx.tts.inTurn(() => claim(ctx, agent, input));
+export const releaseConversion = (ctx: AppContext, agent: AgentRow, jobId: string) => ctx.tts.inTurn(() => release(ctx, agent, jobId));
 
 type StartInput = { workId: string; documentId?: string; sourceId?: string; voiceId?: string };
 type ClaimInput = { workId?: string; documentId?: string; voiceId: string; voiceName?: string; model?: string };
@@ -92,6 +85,10 @@ async function create(ctx: AppContext, agent: AgentRow, documentId: string, sour
   }
 }
 
+/** 只提醒，不拦：认错了语言也不耽误转 */
+const languageNote = (e: { spoken: string | null }) =>
+  e.spoken ? {} : { language_note: "This book doesn't look like Chinese or English, the only languages the voices are meant for, so it may be read wrongly. Tell the user before going on." };
+
 async function start(ctx: AppContext, agent: AgentRow, input: StartInput) {
   const { tts } = ctx;
   const doc = newBook(ctx, agent, input);
@@ -101,6 +98,7 @@ async function start(ctx: AppContext, agent: AgentRow, input: StartInput) {
   const queued = async (source: TtsSource, voice: string, voiceName: string | null) => ({
     ...describe(ctx, [await create(ctx, agent, doc.id, source, voice, voiceName)], agent)[0]!,
     estimated_audio_minutes: estimate ? Math.round(estimate.seconds / 60) : null,
+    ...(estimate && languageNote(estimate)),
   });
   if (input.sourceId === ANY_ID) {
     const any = tts.pickable(ANY_ID);
@@ -139,16 +137,20 @@ async function claim(ctx: AppContext, agent: AgentRow, input: ClaimInput) {
   updateComputer(db, agent.id, { ...(input.model && { model: input.model }), voices: [{ id: input.voiceId, name: input.voiceName ?? input.voiceId, language: null, gender: null }] });
   const source = computerSource(agentComputer(db, agent));
   const voiceName = input.voiceName ?? null;
+  const claimed = async (jobId: string, documentId: string) => {
+    const estimate = await tts.estimate(documentId).catch(() => null);
+    return { ...describe(ctx, [jobId], agent)[0]!, ...(estimate && languageNote(estimate)) };
+  };
   const waiting = tts.unclaimed().find((j) => !input.workId || workOfJob(db, j.id) === input.workId);
   if (waiting) {
     if (activeCount(db, agent.id) >= MAX_ACTIVE && !queuedBy(db, waiting.id, agent.id)) throw new ToolError(`You already have ${MAX_ACTIVE} conversions in the queue, which is the limit. Wait until one finishes.`);
     if (!tts.assign(waiting.id, source, input.voiceId, voiceName)) throw new ToolError("Another computer just took this book. Call claim_conversion again.");
     db.update(agentConversions).set({ adopted: true }).where(eq(agentConversions.jobId, waiting.id)).run();
-    return describe(ctx, [waiting.id], agent)[0]!;
+    return claimed(waiting.id, waiting.documentAssetId);
   }
   if (!input.workId) throw new ToolError("No book is waiting for a computer. Pass work_id to convert a particular ebook.");
   const doc = newBook(ctx, agent, { workId: input.workId, documentId: input.documentId });
-  return describe(ctx, [await create(ctx, agent, doc.id, source, input.voiceId, voiceName)], agent)[0]!;
+  return claimed(await create(ctx, agent, doc.id, source, input.voiceId, voiceName), doc.id);
 }
 
 /** 退回自己领的：一章都没转好才行。原来就在队列里的放回去，领书时新建的取消 */

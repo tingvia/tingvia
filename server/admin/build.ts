@@ -4,6 +4,7 @@
 // 打包完各写一份产物清单 src/embedded-admin.js / src/embedded-web.js，逐个 import 产物，单文件二进制靠它把前端嵌进去（不进 git）；
 // 引用路径带各自的前缀（/admin/、/）。
 //   bun admin/build.ts            打包一次（压缩）
+//   bun admin/build.ts --reuse    浏览器测试和联调脚本用：设了 SKIP_BUILD=1、产物又在，就不重新打包（几个脚本并行时不会互相打坏）
 //   bun admin/build.ts --watch    开发：源码一改就重新打包（不压缩），服务端每次都从磁盘读，刷新就能看到
 //   bun admin/build.ts --watch --serve
 //                                 bun run dev：打包一次后再启动服务端（bun --watch src/index.ts），
@@ -84,7 +85,11 @@ async function writeEmbedList(f: Frontend, names: string[]) {
   await writeFile(f.embed, text);
 }
 
-if (import.meta.main) {
+const built = async () => (await Promise.all(FRONTENDS.flatMap((f) => [join(f.dist, "index.html"), f.embed]).map((p) => Bun.file(p).exists()))).every(Boolean);
+
+if (import.meta.main && process.argv.includes("--reuse") && process.env.SKIP_BUILD === "1" && (await built())) {
+  console.log("[frontend] SKIP_BUILD=1：用已有的产物");
+} else if (import.meta.main) {
   const dev = process.argv.includes("--watch");
   const run = async () => {
     const t = performance.now();

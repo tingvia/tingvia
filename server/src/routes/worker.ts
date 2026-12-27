@@ -12,7 +12,7 @@ import type { StoredVoice, SynthWord } from "../tts/providers";
 
 export const WORKER_PATH = "/api/worker/v1";
 
-/** 一句至多 120 字：48 kHz 立体声浮点的 WAV 念一分钟也就 23 MB */
+/** 一句至多 120 个汉字或 300 个字母：48 kHz 立体声浮点的 WAV 念一分钟也就 23 MB */
 export const MAX_AUDIO_BYTES = 24 * 1024 * 1024;
 const MAX_JSON = 256 * 1024;
 const MAX_VOICES = 200;
@@ -107,6 +107,7 @@ export function workerRoutes(ctx: AppContext) {
       const audio = await readLimited(c.req.raw.body, MAX_AUDIO_BYTES).catch(() => undefined);
       if (audio === undefined) return fail(c, 400, "invalid_request", "The upload broke off.");
       if (!audio) return fail(c, 413, "too_large", `The audio is over ${MAX_AUDIO_BYTES / 1024 / 1024} MB.`);
+      if (tts.hub.checking(me.id, id)) return fail(c, 429, "being_checked", "Another upload of this sentence is being checked. Retry in a moment.");
       const problem = await tts.hub.submit(me.id, id, audio, parseWords(c.req.header("tingvia-words")), tts.ffmpeg());
       if (problem) return fail(c, 422, "bad_audio", `Not used: ${problem}. The sentence will be handed out again.`);
       return c.json({ accepted: true });

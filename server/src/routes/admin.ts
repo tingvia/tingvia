@@ -225,7 +225,7 @@ export function adminRoutes(ctx: AppContext) {
   });
 
   // 登录页的「忘记密码」按系统给出重设方法（飞牛应用设置 / 群晖任务计划 / 数据目录里的文件），不用登录
-  app.get("/login-hint", (c) => c.json({ nas: ctx.config.nas }));
+  app.get("/login-hint", (c) => c.json({ nas: ctx.config.nas, managed: process.env.TINGVIA_MANAGED === "1" }));
 
   app.use("*", adminAuth(ctx));
   // 后台删了、隐藏了、改了作品：配对的电子书跟着生效或失效

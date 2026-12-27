@@ -37,15 +37,21 @@ const stoppedKind = (j: TtsJob) => (j.sourceKind === null ? "gone" : j.offline &
 const ACTIVE: TtsJobStatus[] = ["running", "queued", "paused", "error"];
 const ORDER: Record<string, number> = { running: 0, error: 1, paused: 2, queued: 3 };
 
-export function TtsJobsPage() {
+/** add：从别处点「添加一台电脑」过来的（/tts/add），直接打开表单 */
+export function TtsJobsPage({ add }: { add: boolean }) {
   const query = useTtsJobs();
   const [, navigate] = useLocation();
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(add);
+  const closeAdd = () => {
+    setAdding(false);
+    if (add) navigate("/tts", { replace: true });
+  };
   const data = query.data;
   if (!data) return <QueryError queries={[query]} />;
   // 排队的按先后排，下一本要转的在最上面
   const active = data.items.filter((j) => ACTIVE.includes(j.status)).sort((a, b) => ORDER[a.status]! - ORDER[b.status]! || a.createdAt.localeCompare(b.createdAt));
-  const history = data.items.filter((j) => !ACTIVE.includes(j.status));
+  // 取消了的什么也没留下，不列
+  const history = data.items.filter((j) => !ACTIVE.includes(j.status) && j.status !== "cancelled");
   // 不同的来源同时各转一本，排队只和同一个来源的比
   const runningOn = (j: TtsJob) => active.find((r) => r.status === "running" && r.sourceId === j.sourceId);
   const aheadOf = (j: TtsJob) => active.filter((q) => q.status === "queued" && q.sourceId === j.sourceId).indexOf(j);
@@ -66,10 +72,10 @@ export function TtsJobsPage() {
         }
       />
       {!data.ffmpeg && <FfmpegMissing />}
-      {adding && <AddComputer onClose={() => setAdding(false)} />}
+      {adding && <AddComputer onClose={closeAdd} />}
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-4">
-          {data.items.length === 0 && <Empty>{t("还没有转过书。点「选书来转」，挑一本电子书开始。")}</Empty>}
+          {active.length + history.length === 0 && <Empty>{t("还没有转过书。点「选书来转」，挑一本电子书开始。")}</Empty>}
           {data.follow.length > 0 && <FollowQueue items={data.follow} blocking={waitsForFollow} />}
           {active.map(card)}
           {history.length > 0 && (

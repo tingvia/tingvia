@@ -99,7 +99,7 @@ describe("管理员密码", () => {
       const c = await createContext(loadConfig({ TINGVIA_DATA_DIR: d, TINGVIA_ADMIN_PASSWORD: "old-password-1", TINGVIA_NAS: "fnos" }), (m) => logs.push(m));
       const app = createApp(c);
       const hint = await app.request(`${BASE}/admin/api/login-hint`);
-      expect(await hint.json()).toEqual({ nas: "fnos" });
+      expect(await hint.json()).toEqual({ nas: "fnos", managed: false });
       const login = await app.request(`${BASE}/admin/api/login`, { method: "POST", body: JSON.stringify({ password: "old-password-1" }) });
       const session = login.headers.get("set-cookie")!.split(";")[0]!;
       const file = join(d, PASSWORD_RESET_FILE);

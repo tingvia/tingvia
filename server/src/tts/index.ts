@@ -1,14 +1,16 @@
 import { and, asc, eq, gt, inArray, isNull, lt } from "drizzle-orm";
 import { existsSync } from "node:fs";
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { getSetting, setSetting, type DB } from "../db";
 import { assets, episodes, ttsJobs, works } from "../db/schema";
 import { newId } from "../lib/crypto";
+import { writeAll, writeWhole } from "../lib/files";
 import { storedToAbsolute } from "../lib/managed-path";
 import { msg, Msg, t, type Lang } from "../i18n";
 import { hasOwnMedia } from "../library/documents";
-import { attachChapters, chapterFile, detachJob, finishJob, hasOtherVersion, purgeGenerated, relocateGenerated, touchDocumentWork, type FinishedChapter } from "./attach";
+import { attachChapters, chapterFile, detachJob, finishJob, GENERATED_RETENTION_MS, hasOtherVersion, purgeGenerated, relocateGenerated, touchDocumentWork, type FinishedChapter } from "./attach";
 import { BUILTIN_VOICES } from "./builtin-files";
 import { pairedTargets } from "../agents/links";
 import { BookContents } from "./contents";
@@ -49,7 +51,7 @@ const GAPS = { sentence: 0.25, paragraph: 0.6, chapter: 1.5 };
 const ACTIVE = ["queued", "running", "paused"] as const;
 
 /** 连不上合成来源的几种写法 */
-const OFFLINE = new Set(["连不上合成来源：{error}", "合成来源没有响应（超过 {seconds} 秒）", "在等电脑「{name}」", "电脑「{name}」已经断开，请换一台"]);
+const OFFLINE = new Set(["连不上语音服务：{error}", "语音服务没有响应（超过 {seconds} 秒）", "在等电脑「{name}」", "电脑「{name}」已经断开，请换一台"]);
 
 /** 停下来是因为连不上合成来源（电脑关机、休眠、断网、断开），不是别的错 */
 export function isOffline(j: Pick<JobRow, "status" | "error">): boolean {
@@ -77,6 +79,8 @@ export class TtsManager {
   /** 多久看一眼电脑还在不在、多久试一次断开的语音服务 */
   watchMs = 10_000;
   probeMs = 3 * 60_000;
+  /** 任务意外中断（多半是数据库写不进去）后，这个来源歇多久再试 */
+  restMs = 30_000;
   /** 交回来的那句任务还没排到（刚接着转）：最多等这么久 */
   arriveMs = 10_000;
 
@@ -88,7 +92,10 @@ export class TtsManager {
 
   /** 每个来源一次一本：来源 id → 正在转的 */
   private readonly running = new Map<string, { id: string; abort: AbortController; done: Promise<void> }>();
+  /** 刚意外中断过的来源 → 歇到什么时候 */
+  private readonly resting = new Map<string, number>();
   private timers: Timer[] = [];
+  private turn: Promise<unknown> = Promise.resolve();
   /** 编码一次一个：几台机器各转一本时，NAS 不同时压好几章 */
   private readonly encoding = new Gate(1);
   private ffmpegDownload: Promise<string> | null = null;
@@ -177,6 +184,14 @@ export class TtsManager {
 
   private async purge() {
     try {
+      // 文档早删了、一直没转完的：它不会再转了，中间文件也不留
+      const dead = this.db
+        .select({ id: ttsJobs.id })
+        .from(ttsJobs)
+        .innerJoin(assets, eq(assets.id, ttsJobs.documentAssetId))
+        .where(and(lt(assets.deletedAt, Date.now() - GENERATED_RETENTION_MS), inArray(ttsJobs.status, [...ACTIVE, "error"])))
+        .all();
+      for (const j of dead) await this.cancel(j.id);
       const n = await purgeGenerated(this.db, this.root);
       if (n > 0) this.opts.log?.(`[tingvia] 清理了 ${n} 个源文档已删除的有声版`);
     } catch (e) {
@@ -234,7 +249,7 @@ export class TtsManager {
     if (!d || d.asset.mediaType !== "epub") return null;
     const text = await this.readable(d.asset.filePath);
     const seconds = text.chapters.reduce((s, c) => s + c.sentences.reduce((m, x) => m + estimateSeconds(x.text), 0), 0);
-    return { title: text.title, language: text.language, chapters: text.chapters.length, chars: text.totalChars, seconds: Math.round(seconds) };
+    return { title: text.title, language: text.language, spoken: text.spoken, chapters: text.chapters.length, chars: text.totalChars, seconds: Math.round(seconds) };
   }
 
   /** 提取并检查有没有可读的文字；读不了 / 没文字时抛 TtsError（给人看的原因） */
@@ -243,9 +258,10 @@ export class TtsManager {
     try {
       text = await this.extract(path);
     } catch (e) {
+      if (e instanceof TtsError) throw e;
       throw new TtsError(msg("读不了这个 EPUB：{error}", { error: (e as Error).message }), false);
     }
-    if (text.totalChars === 0) throw new TtsError(msg("这个 EPUB 里没有可朗读的文字"), false);
+    if (text.totalChars === 0) throw new TtsError(msg("这个 EPUB 里没有可朗读的文字"), false, "no_text");
     return text;
   }
 
@@ -278,7 +294,7 @@ export class TtsManager {
     const synth = this.synthFactory(source);
     const voices = await synth.voices(undefined, lang);
     const v = voice || source.voice || voices[0]?.id;
-    if (!v) throw new TtsError(msg("合成来源没有可用的声音"), false);
+    if (!v) throw new TtsError(msg("语音服务没有可用的声音"), false);
     const r = await synth.synthesize({ text: "Tingvia.", language: "en", voice: v });
     return { voices, voice: v, bytes: r.audio.length };
   }
@@ -406,9 +422,27 @@ export class TtsManager {
 
   /** 正在转的那台两分钟没动静：停在「在等电脑」，等它再来 */
   private watch() {
-    for (const [sourceId, r] of this.running) {
-      const c = computer(this.db, sourceId);
-      if (c && !this.hub.expected(sourceId)) void this.halt(r.id, msg("在等电脑「{name}」", { name: c.name }));
+    try {
+      for (const [sourceId, r] of this.running) {
+        const c = computer(this.db, sourceId);
+        if (c && !this.hub.expected(sourceId)) this.haltSoon(r.id, msg("在等电脑「{name}」", { name: c.name }));
+      }
+    } catch (e) {
+      this.trouble(e);
+    }
+    // 意外中断、歇够了的，从这里接着转
+    this.tryKick();
+  }
+
+  private trouble(e: unknown) {
+    this.opts.log?.(`[tingvia] 有声版任务出错：${(e as Error).message}`);
+  }
+
+  private tryKick() {
+    try {
+      this.kick();
+    } catch (e) {
+      this.trouble(e);
     }
   }
 
@@ -423,6 +457,11 @@ export class TtsManager {
       }
       this.resumeOffline(s.id);
     }
+  }
+
+  /** 不等它停好；写不进库只记日志 */
+  private haltSoon(id: string, reason: Msg) {
+    this.halt(id, reason).catch((e) => this.trouble(e));
   }
 
   private async halt(id: string, reason: Msg) {
@@ -477,6 +516,13 @@ export class TtsManager {
     if (id === ANY_ID) return listComputers(this.db).length > 0 ? anySource() : undefined;
     const s = this.source(id);
     return s?.kind === "agent" ? undefined : s;
+  }
+
+  /** 新建任务前的检查和创建之间有异步的提取文字：后台和 Agent 一个一个来，同时点两下也不会排两次、超过上限 */
+  inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.turn.then(work);
+    this.turn = run.catch(() => {});
+    return run;
   }
 
   /** 新建任务：先提取文字写下 plan.json（读不了、没文字马上报错），然后排队 */
@@ -584,33 +630,45 @@ export class TtsManager {
   kick() {
     if (this.stopped) return;
     this.kickLocalWork();
-    const queued = this.db.select().from(ttsJobs).where(eq(ttsJobs.status, "queued")).orderBy(asc(ttsJobs.createdAt)).all();
-    for (const next of queued) {
+    // 写着 running 却没在跑的：意外中断、状态没来得及写回去，和排着的一样接着转
+    const waiting = this.db.select().from(ttsJobs).where(inArray(ttsJobs.status, ["queued", "running"])).orderBy(asc(ttsJobs.createdAt)).all();
+    for (const next of waiting) {
       const sourceId = next.sourceId;
-      if (sourceId === ANY_ID || this.running.has(sourceId)) continue;
+      if (sourceId === ANY_ID || this.running.has(sourceId) || this.rests(sourceId)) continue;
       const c = computer(this.db, sourceId);
       if (c && !isConnectedComputer(this.db, c)) {
-        void this.halt(next.id, msg("电脑「{name}」已经断开，请换一台", { name: c.name }));
+        this.haltSoon(next.id, msg("电脑「{name}」已经断开，请换一台", { name: c.name }));
         continue;
       }
       if (c && !this.hub.expected(sourceId)) {
-        void this.halt(next.id, msg("在等电脑「{name}」", { name: c.name }));
+        this.haltSoon(next.id, msg("在等电脑「{name}」", { name: c.name }));
         continue;
       }
       const abort = new AbortController();
       const done = this.run(next, abort.signal)
-        .catch((e) => this.opts.log?.(`[tingvia] 有声版任务 ${next.id} 异常：${(e as Error).message}`))
-        .finally(() => {
+        .catch((e) => this.crashed(sourceId, next.id, e))
+        .then(() => {
           this.running.delete(sourceId);
-          this.kick();
+          this.tryKick();
           if (c && !this.running.has(sourceId)) this.hub.ended(sourceId);
         });
       this.running.set(sourceId, { id: next.id, abort, done });
     }
   }
 
+  private crashed(sourceId: string, jobId: string, e: unknown) {
+    this.resting.set(sourceId, Date.now() + this.restMs);
+    this.opts.log?.(`[tingvia] 有声版任务 ${jobId} 异常，过一会儿再试：${(e as Error).message}`);
+  }
+
+  private rests(sourceId: string): boolean {
+    if ((this.resting.get(sourceId) ?? 0) > Date.now()) return true;
+    this.resting.delete(sourceId);
+    return false;
+  }
+
   private kickLocalWork() {
-    if (!this.localWork || this.running.has(BUILTIN_ID)) return;
+    if (!this.localWork || this.running.has(BUILTIN_ID) || this.rests(BUILTIN_ID)) return;
     const next = this.localWork.next();
     if (!next) return;
     const earlier = this.db
@@ -621,10 +679,13 @@ export class TtsManager {
       .get();
     if (earlier) return;
     const abort = new AbortController();
-    const done = this.localWork.run(next.id, abort.signal).finally(() => {
-      this.running.delete(BUILTIN_ID);
-      this.kick();
-    });
+    const done = this.localWork
+      .run(next.id, abort.signal)
+      .catch((e) => this.crashed(BUILTIN_ID, next.id, e))
+      .then(() => {
+        this.running.delete(BUILTIN_ID);
+        this.tryKick();
+      });
     this.running.set(BUILTIN_ID, { id: next.id, abort, done });
   }
 
@@ -645,7 +706,7 @@ export class TtsManager {
     };
     if (!this.ffmpegAvailable()) return fail(msg("服务端没有安装 ffmpeg，无法合并音频。Docker 镜像已自带；其他部署方式请先安装 ffmpeg（或用 TINGVIA_FFMPEG 指定路径）"));
     const source = this.source(job.sourceId);
-    if (!source) return fail(msg("合成来源已经删除，请重新生成"));
+    if (!source) return fail(msg("语音服务已经删除，请重新生成"));
     const doc = this.document(job.documentAssetId);
     if (!doc) return fail(msg("文档已经删除"));
     let plan: Plan;
@@ -747,8 +808,8 @@ export class TtsManager {
     const work = join(dir, "work");
     const done = chapterFile(dir, ci, "json");
     const out = chapterFile(dir, ci, "m4a");
-    if (existsSync(done) && existsSync(out)) {
-      const r: ChapterResult = await Bun.file(done).json();
+    const r = existsSync(out) ? await readJson<ChapterResult>(done) : null;
+    if (r) {
       onProgress(chapter.sentences.reduce((n, s) => n + charCount(s.text), 0), r.duration, false);
       return r;
     }
@@ -756,8 +817,10 @@ export class TtsManager {
     await mkdir(sdir, { recursive: true });
     const results: (SentenceResult | null)[] = await Promise.all(
       chapter.sentences.map(async (_, i) => {
-        const f = Bun.file(join(sdir, `${i}.json`));
-        return (await f.exists()) && existsSync(join(sdir, `${i}.pcm`)) ? ((await f.json()) as SentenceResult) : null;
+        const s = await readJson<SentenceResult>(join(sdir, `${i}.json`));
+        // 断电时没写全的、长度和记下的对不上的，重新合成
+        const size = s && (await stat(join(sdir, `${i}.pcm`)).then((f) => f.size, () => 0));
+        return s && size! > 0 && pcmSeconds(size!) === s.duration ? s : null;
       }),
     );
     const already = results.reduce((s, r, i) => (r ? { chars: s.chars + charCount(chapter.sentences[i]!.text), sec: s.sec + r.duration } : s), { chars: 0, sec: 0 });
@@ -774,13 +837,12 @@ export class TtsManager {
         const i = pending[next++]!;
         const text = chapter.sentences[i]!.text;
         try {
-          const r = await this.synthWithRetry(synth, { text, language, voice: job.voice, key: sentenceId(job.id, ci, i) }, linked);
-          const pcm = await toPcm(ffmpeg, r.audio);
+          const { r, pcm } = await this.synthWithRetry(ffmpeg, synth, { text, language, voice: job.voice, key: sentenceId(job.id, ci, i) }, linked);
           const duration = pcmSeconds(pcm.length);
           const words = r.words?.length ? scaleWords(r.words, r.duration, duration) : estimateWords(text, language, duration);
-          await Bun.write(join(sdir, `${i}.pcm`), pcm);
+          await writeWhole(join(sdir, `${i}.pcm`), pcm);
           const res: SentenceResult = { duration, words };
-          await Bun.write(join(sdir, `${i}.json`), JSON.stringify(res));
+          await writeWhole(join(sdir, `${i}.json`), JSON.stringify(res));
           results[i] = res;
           onProgress(charCount(text), duration, true);
         } catch (e) {
@@ -796,48 +858,60 @@ export class TtsManager {
 
     // ── 拼成一章：句子之间、段落之间、章末插静音 ──
     const pcmPath = join(work, `c${ci}.pcm`);
-    const writer = Bun.file(pcmPath).writer();
     const segments: unknown[] = [];
     let t = 0;
-    for (const [i, s] of chapter.sentences.entries()) {
-      if (i > 0) {
-        const gap = s.para !== chapter.sentences[i - 1]!.para ? GAPS.paragraph : GAPS.sentence;
-        writer.write(silence(gap));
-        t += pcmSeconds(silence(gap).length);
+    const parts = async function* () {
+      for (const [i, s] of chapter.sentences.entries()) {
+        if (i > 0) {
+          const gap = silence(s.para !== chapter.sentences[i - 1]!.para ? GAPS.paragraph : GAPS.sentence);
+          yield gap;
+          t += pcmSeconds(gap.length);
+        }
+        const r = results[i]!;
+        const bytes = await readFile(join(sdir, `${i}.pcm`));
+        yield bytes;
+        segments.push({ start: round(t), end: round(t + r.duration), text: s.text, locator: { href: s.href ?? chapter.href, text: { before: s.before, highlight: s.text, after: s.after } }, words: r.words.map(([a, b, o, l]) => [round(t + a), round(t + b), o, l]) });
+        t += pcmSeconds(bytes.length);
       }
-      const r = results[i]!;
-      const bytes = await Bun.file(join(sdir, `${i}.pcm`)).bytes();
-      writer.write(bytes);
-      segments.push({ start: round(t), end: round(t + r.duration), text: s.text, locator: { href: s.href ?? chapter.href, text: { before: s.before, highlight: s.text, after: s.after } }, words: r.words.map(([a, b, o, l]) => [round(t + a), round(t + b), o, l]) });
-      t += pcmSeconds(bytes.length);
-    }
-    writer.write(silence(GAPS.chapter));
-    t += pcmSeconds(silence(GAPS.chapter).length);
-    await writer.end();
+      const end = silence(GAPS.chapter);
+      yield end;
+      t += pcmSeconds(end.length);
+    };
+    await writeAll(pcmPath, parts());
     await this.encoding.run(async () => signal.aborted || (await encodeM4a(ffmpeg, pcmPath, meta, `${out}.tmp`, signal)));
     if (signal.aborted) return null;
     await rename(`${out}.tmp`, out);
     const duration = round(t);
-    await Bun.write(`${done}.tmp`, JSON.stringify({ version: 1, documentAssetId: job.documentAssetId, format: "epub", chapter: ci, duration, language, segments }));
-    await rename(`${done}.tmp`, done);
+    await writeWhole(done, JSON.stringify({ version: 1, documentAssetId: job.documentAssetId, format: "epub", chapter: ci, duration, language, segments }));
     await rm(pcmPath, { force: true });
     await rm(sdir, { recursive: true, force: true });
     return { duration };
   }
 
-  private async synthWithRetry(synth: Synthesizer, req: SynthRequest, signal: AbortSignal) {
+  /** 合成一句并解成 PCM。给来的音频是坏的、空的，和没给一样再要一次 */
+  private async synthWithRetry(ffmpeg: string, synth: Synthesizer, req: SynthRequest, signal: AbortSignal) {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await synth.synthesize(req, signal);
+        const r = await synth.synthesize(req, signal);
+        const pcm = await toPcm(ffmpeg, r.audio);
+        if (pcm.length === 0) throw new TtsError(msg("语音服务返回了空的音频"), true);
+        return { r, pcm };
       } catch (e) {
         if (signal.aborted) throw e;
         const retryable = !(e instanceof TtsError) || e.retryable;
         if (!retryable || attempt >= this.retries) throw e;
-        await Bun.sleep(this.retryDelayMs * 3 ** attempt);
+        // 暂停、取消时不用等完
+        await sleep(this.retryDelayMs * 3 ** attempt, undefined, { signal });
       }
     }
   }
 }
+
+/** 读一个 JSON 文件；没有、内容坏了返回 null */
+const readJson = <T>(path: string): Promise<T | null> =>
+  Bun.file(path)
+    .json()
+    .catch(() => null);
 
 /** 合成来源给的词时间按实际音频时长缩放（声明的 duration 和解码出来的可能差一点），转成 [开始, 结束, 偏移, 长度] */
 function scaleWords(words: { start: number; end: number; offset: number; length: number }[], declared: number | undefined, actual: number): WordTuple[] {

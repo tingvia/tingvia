@@ -444,6 +444,17 @@ function findBrowser() {
     expect(s.finished === true, `停止后变成了 ${JSON.stringify(s)}`);
   }));
 
+  await step("首页继续放视频：打开播放页，不是只有声音", () => inOther({}, async (p) => {
+    await openWork(p, "示例剧集");
+    await p.locator("main").getByRole("button", { name: "播放" }).first().click();
+    await playingPast(p, 1);
+    await p.goto(base + "/");
+    await p.getByRole("button", { name: "展开播放页" }).first().waitFor();
+    await p.getByRole("button", { name: "继续播放《示例剧集》" }).click();
+    await playingPast(p, 1);
+    await p.getByRole("dialog", { name: "播放页" }).waitFor();
+  }));
+
   await step("锁定时自动接下一集：保持锁定；接到音频：退出全屏、解锁、页面能滚动", () => inOther({ hasTouch: true, viewport: { width: 1000, height: 600 } }, async (p) => {
     await openWork(p, "接着放");
     await row(p, /短片一/).click();

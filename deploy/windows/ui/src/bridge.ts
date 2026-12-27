@@ -8,12 +8,14 @@ export type Status =
 export type State = {
   lang: "zh-CN" | "en";
   version: string;
-  setup: { folders: string[]; oldData: string | null } | null;
+  setup: { folders: string[]; oldData: string | null; oldDataAtRisk: boolean; autostart: boolean } | null;
   status: Status;
   port: number;
   addresses: string[];
   autostart: boolean;
   networkDeclined: boolean;
+  dataAtRisk: string | null;
+  dataHint: boolean;
   closing: boolean;
 };
 

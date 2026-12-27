@@ -13,9 +13,16 @@ import { Zip } from "./zip";
 /** 不大于这么多就一次取完，省得来回请求 */
 const WHOLE_FILE = 4 * 1024 * 1024;
 
+/** 正文加了密（DRM）：没有密钥，解出来是乱码 */
+export class EncryptedBook extends Error {}
+/** 书里缺了这一页（和连不上服务器分开） */
+export class MissingPage extends ApiError {}
+
 export type Book = {
   /** 阅读顺序：各文件在包里的路径 */
   spine: string[];
+  /** 能打开的全部文件：阅读顺序里的，加上只从链接点过去看的（注释常标着 linear="no"） */
+  pages: string[];
   /** 书里自己的目录。服务端给了 contents 时用服务端的 */
   toc: { title: string; href: string }[];
   page: (href: string) => Promise<DocumentFragment>;
@@ -59,6 +66,8 @@ export async function openBook(asset: Asset): Promise<Book> {
     ),
   ];
   if (!spine.length) throw new Error("EPUB has no pages");
+  const locked = lockedFiles(await text("META-INF/encryption.xml"));
+  if (spine.some((h) => locked.has(hrefKey(h)))) throw new EncryptedBook("EPUB is encrypted");
 
   const all = [...manifest.values()];
   const images = new Map<string, Promise<string | null>>();
@@ -75,10 +84,11 @@ export async function openBook(asset: Asset): Promise<Book> {
 
   return {
     spine,
+    pages: [...new Set([...spine, ...all.filter((i) => /html/.test(i.type)).map((i) => i.href)])],
     toc: await readToc(all, text),
     async page(href) {
       const html = await text(href);
-      if (html == null) throw new ApiError(t("这本书少了这一页，文件可能不完整"), 0);
+      if (html == null) throw new MissingPage(t("这本书少了这一页，文件可能不完整"), 0);
       return clean(parsePage(html), href, image);
     },
     close() {
@@ -86,6 +96,11 @@ export async function openBook(asset: Asset): Promise<Book> {
       for (const url of images.values()) void url.then((u) => u && URL.revokeObjectURL(u));
     },
   };
+}
+
+/** 加密清单里的文件。只看阅读顺序里的正文在不在里面：只加密了字体的书照样能读（服务端 src/tts/epub.ts 规则一样） */
+function lockedFiles(xml: string | null): Set<string> {
+  return new Set(xml ? tags(parseXml(xml), "CipherReference").map((r) => hrefKey(r.getAttribute("URI") ?? "")) : []);
 }
 
 async function openZip(asset: Asset): Promise<Zip> {

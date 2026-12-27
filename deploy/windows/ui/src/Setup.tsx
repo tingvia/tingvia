@@ -4,13 +4,14 @@ import { IconClose, IconFolder, IconPlus } from "../../../../server/admin/src/ui
 import { Button } from "../../../../server/admin/src/ui/kit";
 import { call, type State } from "./bridge";
 import { errorText, t } from "./i18n";
-import { ErrorLine, Face, PasswordInput, TextButton, PathBox } from "./parts";
+import { ErrorLine, Face, PasswordInput, Switch, TextButton, PathBox } from "./parts";
 
-export function Setup({ folders, oldData }: NonNullable<State["setup"]>) {
+export function Setup({ folders, oldData, oldDataAtRisk, autostart: initial }: NonNullable<State["setup"]>) {
   const [step, setStep] = useState<"folders" | "password">("folders");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [autostart, setAutostart] = useState(initial);
   const run = async (cmd: string, args?: Record<string, unknown>) => {
     setError("");
     setBusy(true);
@@ -20,13 +21,17 @@ export function Setup({ folders, oldData }: NonNullable<State["setup"]>) {
 
   const go = (to: typeof step) => (setError(""), setStep(to));
 
+  const autostartSwitch = <Switch label={t("开机自动启动")} on={autostart} onChange={setAutostart} />;
+
   if (oldData)
     return (
       <Face key="old" title={t("找到原来的数据了")} onBack={() => run("forget_old_data")} note={t("作品、设备和管理员密码都不变。数据留在原来的位置，请不要移动或删除这个文件夹。")}>
         <PathBox path={oldData} />
+        {oldDataAtRisk && <p className="rounded-[10px] bg-amber-soft px-3 py-2 text-[13px] leading-relaxed text-amber-text">{t("这个位置容易被顺手清理。清理下载、桌面或临时文件时，别删上面这个文件夹。")}</p>}
         <p className="text-[13px] leading-relaxed text-muted">{t("如果以前那个黑色窗口还开着，先把它关掉。")}</p>
+        {autostartSwitch}
         <ErrorLine>{error}</ErrorLine>
-        <Button variant="primary" className="h-11 text-base" disabled={busy} onClick={() => run("finish_setup")}>
+        <Button variant="primary" className="h-11 text-base" disabled={busy} onClick={() => run("finish_setup", { autostart })}>
           {t("启动")}
         </Button>
       </Face>
@@ -39,11 +44,12 @@ export function Setup({ folders, oldData }: NonNullable<State["setup"]>) {
           className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
-            void run("finish_setup", { password });
+            void run("finish_setup", { password, autostart });
           }}
         >
           <PasswordInput aria-label={t("管理员密码")} autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
           <ErrorLine>{error}</ErrorLine>
+          {autostartSwitch}
           <p className="text-[13px] leading-relaxed text-muted">{t("接下来 Windows 会问一次是否允许更改，点「是」，家里的手机、电视才连得上。")}</p>
           <Button type="submit" variant="primary" className="h-11 text-base" disabled={busy || password.length < 8}>
             {t("启动")}

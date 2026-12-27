@@ -6,7 +6,7 @@ import { getInviteAddresses, type AppContext } from "../context";
 import type { DB } from "../db";
 import { agentTokens, assets, changeEntries, episodes, works } from "../db/schema";
 import type { Placement } from "../library/documents";
-import { batchStatus, coversDir, editPair, getBatch, inspect, listBatches, purgeChanges, undoBatch, type BatchRow, type BatchSummary, type ChangeRow, type CoverValue, type EntryState } from "../agents/changes";
+import { batchStatus, coversDir, editPair, getBatch, inspect, listBatches, purgeChanges, undoAndRescan, type BatchRow, type BatchSummary, type ChangeRow, type CoverValue, type EntryState } from "../agents/changes";
 import { connectSnippetUrls } from "../agents/connect";
 import { activeCount } from "../agents/conversions";
 import { ToolError } from "../agents/errors";
@@ -158,7 +158,7 @@ export function agentAdminRoutes(ctx: AppContext) {
   app.post("/agents/batches/:id/undo", (c) => {
     const batch = getBatch(db, c.req.param("id"));
     if (!batch) return apiError(c, 404, "not_found", "没有这批改动");
-    const r = undoBatch(db, ctx.config, batch.id);
+    const r = undoAndRescan(ctx, batch.id);
     return c.json({
       undone: r.undone,
       kept: { works: new Set(r.kept.map((k) => k.entry.workId)).size, changes: r.kept.length },

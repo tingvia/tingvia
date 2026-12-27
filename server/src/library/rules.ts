@@ -389,6 +389,26 @@ export const BOOK_FALLBACK: MediaType[] = ["pdf", "docx", "markdown"];
 /** 会被归类的文档。字幕永远跟着那一集；图片等上传来的附件也不动 */
 export const isDocument = (t: MediaType) => t === "epub" || t === "pdf" || t === "docx" || t === "markdown" || t === "text";
 
+const stemOf = (name: string) => groupKey(name.slice(name.lastIndexOf("/") + 1));
+const NUMBER = new RegExp(`(?:\\d|${CN_NUM})+`, "g");
+
+/**
+ * 没有音视频、恰好一本 EPUB 时，它是不是这部作品的书（别的文档是它的资料）：和作品同名；
+ * 或者别的文档不超过 3 份，而且不是编号的一组（数字换成 # 后有 3 份写法相同，中文数字也算）。
+ * 不然就是一堆讲义里夹着一本参考书。同一集里同名的几种格式算一份，和 EPUB 同名的不算别的文档
+ */
+function isMainBook(workName: string, episodes: { name: string; mediaType: MediaType }[][], epub: { name: string }): boolean {
+  if (stemOf(epub.name) === workName.toLowerCase()) return true;
+  const others = episodes.flatMap((e) => {
+    const names = new Map(e.filter((a) => isDocument(a.mediaType)).map((a) => [groupKey(a.name), stemOf(a.name)]));
+    if (e.some((a) => a === epub)) names.delete(groupKey(epub.name));
+    return [...names.values()];
+  });
+  if (others.length > 3) return false;
+  const patterns = others.map((s) => s.replace(NUMBER, "#"));
+  return !patterns.some((p) => patterns.filter((x) => x === p).length >= 3);
+}
+
 /**
  * 文档属于整部作品还是其中一集，哪一份是电子书（规则见 spec/import-rules/README.md「文档的归属」）。
  * 媒体库扫描和后台上传共用，只看文件名和类型；生成的有声书不要传进来。
@@ -410,15 +430,15 @@ export function classifyDocuments(workName: string, episodes: { name: string; me
     // 和某一集同名的是那一集的；只有一集时，讲这一集就是讲整部
     isWork = (e) => items === 1 || !hasPlayable(e);
     const candidates = episodes.filter(isWork).flat().sort((a, b) => naturalCompare(a.name, b.name));
-    const sameName = (a: { name: string }) => deletingExtension(a.name.slice(a.name.lastIndexOf("/") + 1)).toLowerCase() === workName.toLowerCase();
+    const sameName = (a: { name: string }) => stemOf(a.name) === workName.toLowerCase();
     const first = (type: MediaType, named: boolean) => candidates.find((a) => a.mediaType === type && (!named || sameName(a)));
     book = first("epub", true) ?? first("epub", false);
     if (!book && !all.some((a) => a.mediaType === "video")) book = BOOK_FALLBACK.map((t) => first(t, true)).find((a) => a != null);
   } else {
-    // 一份文档（或同一份的几种格式），或者一本 EPUB 带着别的资料：是一本书。一堆讲义、多本 EPUB 照旧每份一集
-    const single = keys === 1;
-    isWork = () => single || epubs.length === 1;
-    if (single || epubs.length === 1) book = epubs[0] ?? docs[0];
+    // 一份文档（或同一份的几种格式），或者一本 EPUB 带着别的资料：是一本书。一堆讲义（夹着参考书也一样）、多本 EPUB 照旧每份一集
+    const whole = keys === 1 || (epubs.length === 1 && isMainBook(workName, episodes, epubs[0]!));
+    isWork = () => whole;
+    if (whole) book = epubs[0] ?? docs[0];
   }
   return episodes.map((e) => {
     const work = isWork(e);

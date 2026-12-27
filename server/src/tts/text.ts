@@ -1,9 +1,16 @@
-// 分句、分词、字数估时长。分句规则和 App 的 SpeechText.sentences 一致（句末标点、英文句点的判断、超长句在逗号处再切）。
+// 分句、分词、字数估时长。分句规则和 App 的 SpeechText.sentences 一致（句末标点、英文句点和缩写的判断、超长句怎么切）；
+// 两边都跑 spec/sentences/cases.json，改规则先改那里。
 // 偏移都是 UTF-16（JS 字符串的下标），和时间轴、App 的 NSString 偏移一致。
 
 const TERMINATORS = new Set(["。", "！", "？", "!", "?", "；", ";", "…", "｡"]);
 const CLOSERS = new Set(["」", "』", "”", "’", '"', "'", ")", "）", "】", "》", "〉", "]"]);
-const SOFT_BREAKS = new Set(["，", "、", ",", "：", ":", " ", "　"]);
+/** 太长的句子先在冒号、破折号后面切，再是逗号、顿号 */
+const STRONG_BREAKS = new Set(["：", ":", "—", "–"]);
+const COMMAS = new Set(["，", "、", ","]);
+/** 后面是大写字母时，句点是缩写的：Mr. Smith */
+const TITLES = new Set("mr mrs ms dr prof st rev capt col gen lt sgt maj messrs mme mlle".split(" "));
+/** 后面是数字时，句点是缩写的：No. 5 */
+const NUMBERED = new Set("no nos vol fig pp".split(" "));
 
 export type SentenceSpan = { text: string; start: number; end: number };
 
@@ -14,8 +21,12 @@ const isLatinLike = (c: string | undefined) => c != null && isLetterOrNumber(c) 
 /** 有的老书用全角「．」当句号；夹在字母、数字中间的（１．５、Ａ．Ｂ）不是。汉字、假名、谚文不算字母 */
 const isFullWidthStop = (chars: string[], i: number) => chars[i] === "．" && !(isLatinLike(chars[i - 1]) && isLatinLike(chars[i + 1]));
 const isLowercase = (c: string) => /\p{Ll}/u.test(c);
+const isUppercase = (c: string) => /\p{Lu}/u.test(c);
 
-/** 一段文字分成句子，返回每句的文字和 UTF-16 区间（已去掉首尾空白，不含没有字母数字的「句子」） */
+/**
+ * 一段文字分成句子，返回每句的文字和 UTF-16 区间（已去掉首尾空白，不含没有字母数字的「句子」）。
+ * maxLength：一句最长多少个汉字；西文字母、标点每个算 0.4 个，念起来差不多久
+ */
 export function sentences(text: string, maxLength = 120): SentenceSpan[] {
   const chars = Array.from(text);
   const offsets: number[] = [];
@@ -58,30 +69,80 @@ export function sentences(text: string, maxLength = 120): SentenceSpan[] {
 }
 
 function isSentencePeriod(chars: string[], i: number): boolean {
-  if (i + 1 >= chars.length) return true;
   let j = i + 1;
   while (j < chars.length && CLOSERS.has(chars[j]!)) j++;
   if (j >= chars.length) return true;
   if (!isWhitespace(chars[j]!)) return false;
+  const closed = j > i + 1;
   while (j < chars.length && isWhitespace(chars[j]!)) j++;
-  return j >= chars.length || !isLowercase(chars[j]!);
+  return j >= chars.length || !(isLowercase(chars[j]!) || (!closed && isAbbreviation(chars, i, chars[j]!)));
 }
 
+/** 句点前面是缩写，话还没说完：Mr. Smith、J. Smith、No. 5。next 是后面第一个字 */
+function isAbbreviation(chars: string[], i: number, next: string): boolean {
+  let a = i;
+  while (a > 0 && i - a < 7 && isLetterOrNumber(chars[a - 1]!)) a--;
+  const word = chars.slice(a, i).join("");
+  if (i - a === 1 && isUppercase(word) && word !== "I") return true;
+  return (isUppercase(next) && TITLES.has(word.toLowerCase())) || (/\p{Nd}/u.test(next) && NUMBERED.has(word.toLowerCase()));
+}
+
+/** 汉字、假名、谚文、全角标点 */
+const isWide = (c: string) => c.codePointAt(0)! >= 0x2e80;
+
+/**
+ * 太长的一句切成长短差不多的几段：尽量切在标点后面，没有才切在空格上，都没有就到上限硬切。
+ * 长短按五分之一个汉字数（宽的 5、窄的 2），和 App 算出来的一模一样
+ */
 function splitLong(chars: string[], lo: number, hi: number, maxLength: number): [number, number][] {
+  const max = maxLength * 5;
+  // 每个字前面有多长、有几个 UTF-16 单元
+  const size = [0];
+  const units = [0];
+  for (let i = lo; i < hi; i++) {
+    size.push(size.at(-1)! + (isWide(chars[i]!) ? 5 : 2));
+    units.push(units.at(-1)! + chars[i]!.length);
+  }
+  const end = hi - lo;
+  if (size[end]! <= max) return [[lo, hi]];
+  const at = (i: number) => chars[lo + i]!;
+  /** 切在第 i 个字前面有多不好；不能切是 Infinity */
+  const cost = (i: number, a: number) => {
+    const next = at(i);
+    const spaced = isWhitespace(at(i - 1));
+    // 收尾的引号跟着前面；空格后面的引号是下一段开头的
+    if (isWhitespace(next) || STRONG_BREAKS.has(next) || COMMAS.has(next) || TERMINATORS.has(next) || (!spaced && CLOSERS.has(next))) return Infinity;
+    let k = i - 1;
+    while (k > a && (isWhitespace(at(k)) || CLOSERS.has(at(k)))) k--;
+    const mark = at(k);
+    const dash = mark === "—" || mark === "–";
+    // 1,000、3:20、1914–1918 里的不算
+    const free = spaced || (dash ? !/\p{Nd}/u.test(next) : isWide(mark) || isWide(next));
+    if (free && STRONG_BREAKS.has(mark)) return 0;
+    if (free && COMMAS.has(mark)) return 0.15;
+    // 句子中间的句点都是缩写的，不从它后面切
+    return spaced && mark !== "." ? 1.5 : Infinity;
+  };
   const parts: [number, number][] = [];
-  let a = lo;
-  while (hi - a > maxLength) {
-    let cut = a + maxLength;
-    for (let k = a + maxLength - 1; k >= a + Math.floor(maxLength / 3); k--) {
-      if (SOFT_BREAKS.has(chars[k]!)) {
-        cut = k + 1;
-        break;
-      }
+  const least = Math.min(45, Math.floor(maxLength / 3));
+  let a = 0;
+  while (size[end]! - size[a]! > max) {
+    const left = size[end]! - size[a]!;
+    const target = left / Math.ceil(left / max);
+    const tail = Math.min(least, Math.floor((units[end]! - units[a]!) / 4));
+    let cut = -1;
+    let best = Infinity;
+    let i = a + 1;
+    for (; size[i]! - size[a]! <= max; i++) {
+      if (units[i]! - units[a]! < least || units[end]! - units[i]! < tail) continue;
+      const score = cost(i, a) + Math.abs(size[i]! - size[a]! - target) / target;
+      if (score < best) [best, cut] = [score, i];
     }
-    parts.push([a, cut]);
+    if (cut < 0) cut = Math.max(i - 1, a + 1);
+    parts.push([lo + a, lo + cut]);
     a = cut;
   }
-  parts.push([a, hi]);
+  parts.push([lo + a, hi]);
   return parts;
 }
 

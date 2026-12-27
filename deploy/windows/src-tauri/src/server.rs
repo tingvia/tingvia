@@ -19,7 +19,7 @@ use crate::{
     job::Job,
     log::Log,
     network,
-    settings::{has_data, Settings},
+    settings::{has_data, Settings, DB},
 };
 
 const EVENT_PREFIX: &str = "@tingvia ";
@@ -27,6 +27,10 @@ const EVENT_PREFIX: &str = "@tingvia ";
 pub const STOP_TIMEOUT: Duration = Duration::from_secs(8);
 /// 跑了这么久才意外退出的，自动重启；一启动就退的不反复试
 const RESTART_AFTER: Duration = Duration::from_secs(60);
+/// 开机自动启动时，数据所在的盘可能还没接好：等这么久再说找不到
+const DATA_WAIT: Duration = Duration::from_secs(60);
+/// 找不到数据之后，隔这么久看一次有没有回来
+const DATA_POLL: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(5) };
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -44,7 +48,7 @@ pub enum Status {
 pub enum Reason {
     /// 端口被别的程序占用；detail 是建议换的端口
     Port,
-    /// 端口上已经有一个 Tingvia Server（多半是以前那个黑色窗口）
+    /// 端口上已经有一个 Tingvia Server；detail 是建议换的端口，空 = 它正用着同一份数据（以前那个黑色窗口），只能先关掉它
     Another,
     /// 数据文件夹不见了（移动硬盘没接）；detail 是路径
     Data,
@@ -60,6 +64,7 @@ enum Event {
     Ready { addresses: Vec<String>, version: String },
     Addresses { addresses: Vec<String> },
     Password { ok: bool },
+    Busy { busy: bool },
     Failed { reason: String, message: String },
 }
 
@@ -77,6 +82,10 @@ pub struct Inner {
     /// 向导里设的密码：只在内存里，服务端收下就清掉（中途失败重试还要用）
     pub password: Option<String>,
     pub quitting: bool,
+    /// 服务端说有人在听、有任务在跑（power.rs 看它）
+    pub busy: bool,
+    /// 开机自动启动的这一次：数据盘没接好时多等一会儿
+    pub booting: bool,
     running: Option<Running>,
     /// 每次启动、取消加一：等 UAC 的那段时间里用户点了停止，回来就不接着启动
     turn: u64,
@@ -94,15 +103,19 @@ pub struct Server {
 
 impl Server {
     pub fn new(home: PathBuf, changed: Box<dyn Fn(bool) + Send + Sync>) -> Arc<Self> {
+        let log = Log::new(&home);
+        let settings = Settings::load(&home, |l| log.line(l));
         Arc::new(Server {
-            log: Log::new(&home),
+            log,
             inner: Mutex::new(Inner {
-                settings: Settings::load(&home),
+                settings,
                 status: Status::Stopped,
                 addresses: vec![],
                 version: String::new(),
                 password: None,
                 quitting: false,
+                busy: false,
+                booting: false,
                 running: None,
                 turn: 0,
                 restart: false,
@@ -160,7 +173,7 @@ impl Server {
         });
     }
 
-    fn fail(&self, turn: u64, reason: Reason, detail: String) {
+    fn fail(self: &Arc<Self>, turn: u64, reason: Reason, detail: String) {
         self.log.line(&format!("[app] Not running: {reason:?} {detail}"));
         {
             let mut i = self.lock();
@@ -170,6 +183,49 @@ impl Server {
             i.status = Status::Failed { reason, detail };
         }
         (self.changed)(true);
+        if reason == Reason::Data {
+            self.start_when_data_returns(turn);
+        }
+    }
+
+    /// 硬盘接回来了就自己启动，不用人去点「再试一次」
+    fn start_when_data_returns(self: &Arc<Self>, turn: u64) {
+        let me = self.clone();
+        thread::spawn(move || loop {
+            thread::sleep(DATA_POLL);
+            let dir = {
+                let i = me.lock();
+                if i.turn != turn || !matches!(i.status, Status::Failed { reason: Reason::Data, .. }) {
+                    return;
+                }
+                i.settings.data_dir.clone()
+            };
+            if dir.is_some_and(|d| has_data(&d)) {
+                return me.start();
+            }
+        });
+    }
+
+    /// 在 UAC 里点过「否」，后来又在 Windows 自己的询问或防火墙设置里放行了：不再提醒「可能连不上」
+    pub fn recheck_network(&self) {
+        if self.lock().settings.network_declined && network::allowed(&server_exe()) {
+            self.save(|s| s.network_declined = false);
+        }
+    }
+
+    /// 点过「否」的，服务开始监听时 Windows 会自己再问一次：接下来两分钟留意用户有没有点「允许」
+    fn watch_network(self: &Arc<Self>) {
+        let me = self.clone();
+        thread::spawn(move || {
+            for _ in 0..24 {
+                thread::sleep(Duration::from_secs(5));
+                me.recheck_network();
+                let i = me.lock();
+                if !i.settings.network_declined || i.status != Status::Running {
+                    return;
+                }
+            }
+        });
     }
 
     /// 从启动到退出都在这一个线程里
@@ -178,13 +234,26 @@ impl Server {
         if !exe.is_file() {
             return Err((Reason::Program, exe.display().to_string()));
         }
-        let (dir, port, password, declined) = {
-            let i = self.lock();
-            (i.settings.data_dir.clone().unwrap_or_default(), i.settings.port, i.password.clone(), i.settings.network_declined)
+        self.recheck_network();
+        let (dir, port, password, declined, booting) = {
+            let mut i = self.lock();
+            let booting = std::mem::take(&mut i.booting);
+            (i.settings.data_dir.clone().unwrap_or_default(), i.settings.port, i.password.clone(), i.settings.network_declined, booting)
         };
+        let end = Instant::now() + if booting { DATA_WAIT } else { Duration::ZERO };
+        while password.is_none() && !has_data(&dir) && Instant::now() < end {
+            thread::sleep(DATA_POLL);
+            if self.lock().turn != turn {
+                return Ok(());
+            }
+        }
         // 数据不见了就别启动：服务端会当成第一次用，建一个空的新库
         if password.is_none() && !has_data(&dir) {
             return Err((Reason::Data, dir.display().to_string()));
+        }
+        // 服务端先升级数据库、后占端口：旧的还开着时别让它碰到同一份数据
+        if !is_free(port) && is_tingvia(port) {
+            return Err(another(&dir, port));
         }
         if !declined && ask_network() && !network::allowed(&exe) {
             self.update(|i| i.status = Status::Starting { asking: true });
@@ -224,7 +293,7 @@ impl Server {
         thread::spawn(move || lines(stderr, |l| me.log.line(l)));
         let mut failure = None;
         lines(child.stdout.take().unwrap(), |l| match l.strip_prefix(EVENT_PREFIX).map(serde_json::from_str::<Event>) {
-            Some(Ok(e)) => self.event(e, port, &mut failure),
+            Some(Ok(e)) => self.event(e, &mut failure),
             _ => self.log.line(l),
         });
         let code = child.wait().ok().and_then(|s| s.code());
@@ -236,6 +305,7 @@ impl Server {
             let since = i.running.take().map(|r| r.since.elapsed()).unwrap_or_default();
             i.password_reply = None;
             i.addresses.clear();
+            i.busy = false;
             let was = std::mem::replace(&mut i.status, Status::Stopped);
             (was, since, std::mem::take(&mut i.restart))
         };
@@ -256,11 +326,16 @@ impl Server {
                 self.start();
                 Ok(())
             }
-            _ => Err(failure.unwrap_or((Reason::Crashed, String::new()))),
+            // 谁占着端口等我们自己的进程退出了再看，不然会把它当成占着数据的那个
+            _ => Err(match failure {
+                Some((Reason::Port, _)) if is_tingvia(port) => another(&dir, port),
+                Some((Reason::Port, _)) => (Reason::Port, free_port(port).to_string()),
+                other => other.unwrap_or((Reason::Crashed, String::new())),
+            }),
         }
     }
 
-    fn event(&self, e: Event, port: u16, failure: &mut Option<(Reason, String)>) {
+    fn event(self: &Arc<Self>, e: Event, failure: &mut Option<(Reason, String)>) {
         match e {
             Event::Ready { addresses, version } => {
                 {
@@ -274,8 +349,12 @@ impl Server {
                     }
                 }
                 self.save(|_| {});
+                if self.lock().settings.network_declined {
+                    self.watch_network();
+                }
             }
             Event::Addresses { addresses } => self.update(|i| i.addresses = addresses),
+            Event::Busy { busy } => self.lock().busy = busy,
             Event::Password { ok } => {
                 if let Some(tx) = self.lock().password_reply.take() {
                     let _ = tx.send(ok);
@@ -283,8 +362,7 @@ impl Server {
             }
             Event::Failed { reason, message } => {
                 *failure = Some(match reason.as_str() {
-                    "port" if is_tingvia(port) => (Reason::Another, String::new()),
-                    "port" => (Reason::Port, free_port(port).to_string()),
+                    "port" => (Reason::Port, String::new()),
                     _ => (Reason::Other, message),
                 });
             }
@@ -425,13 +503,33 @@ fn is_tingvia(port: u16) -> bool {
     get().is_ok_and(|r| r.contains("\"protocolVersion\""))
 }
 
+/// 端口上是另一个 Tingvia Server。用着同一份数据的不能换个端口一起跑
+fn another(dir: &Path, port: u16) -> (Reason, String) {
+    let detail = if in_use(&dir.join(DB)) { String::new() } else { free_port(port).to_string() };
+    (Reason::Another, detail)
+}
+
+/// 有没有别的程序正开着这个文件：要求独占地打开，开着就会被拒绝
+#[cfg(windows)]
+fn in_use(file: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const SHARING_VIOLATION: i32 = 32;
+    std::fs::OpenOptions::new().read(true).share_mode(0).open(file).is_err_and(|e| e.raw_os_error() == Some(SHARING_VIOLATION))
+}
+
+#[cfg(not(windows))]
+fn in_use(_: &Path) -> bool {
+    false
+}
+
 /// 只绑定、不监听：标准库的 TcpListener 会真的开始监听，Windows 防火墙会为这个小程序弹一次询问
+fn is_free(port: u16) -> bool {
+    let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
+    Socket::new(Domain::IPV4, Type::STREAM, None).and_then(|s| s.bind(&addr.into())).is_ok()
+}
+
 fn free_port(taken: u16) -> u16 {
-    let free = |p: &u16| {
-        let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, *p));
-        Socket::new(Domain::IPV4, Type::STREAM, None).and_then(|s| s.bind(&addr.into())).is_ok()
-    };
-    (taken.saturating_add(1)..=u16::MAX).take(50).find(free).unwrap_or(18080)
+    (taken.saturating_add(1)..=u16::MAX).take(50).find(|p| is_free(*p)).unwrap_or(18080)
 }
 
 #[cfg(test)]
@@ -463,5 +561,130 @@ mod tests {
         let e = r#"{"event":"ready","port":8080,"addresses":["http://192.168.1.2:8080"],"version":"0.12.0"}"#;
         assert!(matches!(serde_json::from_str(e), Ok(Event::Ready { addresses, .. }) if addresses.len() == 1));
         assert!(matches!(serde_json::from_str(r#"{"event":"failed","reason":"port","message":"x"}"#), Ok(Event::Failed { .. })));
+        assert!(matches!(serde_json::from_str(r#"{"event":"busy","busy":true}"#), Ok(Event::Busy { busy: true })));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sees_a_file_in_use() {
+        let p = std::env::temp_dir().join(format!("tingvia-in-use-{}", std::process::id()));
+        let f = std::fs::File::create(&p).unwrap();
+        assert!(in_use(&p));
+        drop(f);
+        assert!(!in_use(&p));
+        std::fs::remove_file(p).unwrap();
+    }
+
+    /// 用一个假的服务端（脚本）走一遍启动、停止
+    #[cfg(unix)]
+    mod with_fake_server {
+        use std::{fs, os::unix::fs::PermissionsExt, sync::Once};
+
+        use super::*;
+
+        /// 收到第一行就说就绪，收到 stop 退出；启动过就在数据目录留下 started
+        const SCRIPT: &str = r#"#!/bin/sh
+read -r first
+: > "$TINGVIA_DATA_DIR/started"
+echo '@tingvia {"event":"ready","port":1,"addresses":[],"version":"9.9.9"}'
+echo '@tingvia {"event":"busy","busy":true}'
+echo '@tingvia {"event":"from-the-future","x":1}'
+while read -r line; do case "$line" in *stop*) exit 0;; esac; done
+"#;
+
+        fn server(name: &str, port: u16) -> (Arc<Server>, PathBuf) {
+            static EXE: Once = Once::new();
+            EXE.call_once(|| {
+                let exe = std::env::temp_dir().join(format!("tingvia-fake-server-{}", std::process::id()));
+                fs::write(&exe, SCRIPT).unwrap();
+                fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+                std::env::set_var("TINGVIA_SERVER_EXE", exe);
+            });
+            let home = std::env::temp_dir().join(format!("tingvia-app-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&home);
+            let data = home.join("data");
+            fs::create_dir_all(&data).unwrap();
+            Settings { port, data_dir: Some(data.clone()), ..Settings::default() }.save(&home).unwrap();
+            (Server::new(home, Box::new(|_| {})), data)
+        }
+
+        fn wait(srv: &Server, what: &str, f: impl Fn(&Inner) -> bool) {
+            for _ in 0..200 {
+                if f(&srv.lock()) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            panic!("没等到{what}：{:?}", srv.lock().status);
+        }
+
+        fn finish(srv: Arc<Server>) {
+            srv.stop();
+            wait(&srv, "停止", |i| i.status == Status::Stopped);
+            fs::remove_dir_all(&srv.home).unwrap();
+        }
+
+        fn unused() -> u16 {
+            TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap().local_addr().unwrap().port()
+        }
+
+        #[test]
+        fn starts_by_itself_when_the_data_comes_back() {
+            let (srv, data) = server("data-back", unused());
+            srv.start();
+            wait(&srv, "找不到数据", |i| matches!(i.status, Status::Failed { reason: Reason::Data, .. }));
+            fs::write(data.join(DB), "").unwrap();
+            wait(&srv, "自己启动", |i| i.status == Status::Running);
+            // 在忙；服务端停了就不算了。不认识的事件只当日志
+            wait(&srv, "在忙", |i| i.busy);
+            srv.stop();
+            wait(&srv, "停止", |i| i.status == Status::Stopped);
+            assert!(!srv.lock().busy);
+            fs::remove_dir_all(&srv.home).unwrap();
+        }
+
+        #[test]
+        fn waits_for_the_data_when_starting_with_windows() {
+            let (srv, data) = server("boot", unused());
+            srv.lock().booting = true;
+            srv.start();
+            thread::sleep(Duration::from_millis(300));
+            assert!(matches!(srv.lock().status, Status::Starting { .. }));
+            fs::write(data.join(DB), "").unwrap();
+            wait(&srv, "启动", |i| i.status == Status::Running);
+            finish(srv);
+        }
+
+        #[test]
+        fn another_server_is_found_before_touching_the_data() {
+            let l = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+            let port = l.local_addr().unwrap().port();
+            thread::spawn(move || {
+                for s in l.incoming() {
+                    let mut s = s.unwrap();
+                    let _ = s.read(&mut [0; 1024]);
+                    let _ = write!(s, "HTTP/1.1 200 OK\r\n\r\n{{\"protocolVersion\":\"1.4\"}}");
+                }
+            });
+            let (srv, data) = server("another", port);
+            fs::write(data.join(DB), "").unwrap();
+            srv.start();
+            // 数据没被占着：给出能换的端口
+            wait(&srv, "已经有一个", |i| matches!(&i.status, Status::Failed { reason: Reason::Another, detail } if detail.parse::<u16>().is_ok_and(|p| p != port)));
+            assert!(!data.join("started").exists());
+            fs::remove_dir_all(&srv.home).unwrap();
+        }
+
+        #[test]
+        fn forgets_the_declined_prompt_once_allowed() {
+            let (srv, data) = server("allowed", unused());
+            fs::write(data.join(DB), "").unwrap();
+            // 不是 Windows 时 network::allowed 总是 true，相当于后来放行了
+            srv.save(|s| s.network_declined = true);
+            srv.start();
+            wait(&srv, "启动", |i| i.status == Status::Running);
+            assert!(!srv.lock().settings.network_declined);
+            finish(srv);
+        }
     }
 }

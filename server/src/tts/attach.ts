@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lt, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { existsSync } from "node:fs";
@@ -17,12 +17,46 @@ import { TIMELINE_GROUP } from "../library/rules";
 export const GENERATED_RETENTION_MS = 30 * 24 * 3600_000;
 
 export type FinishedChapter = { chapter: number; title: string; href: string; filePath: string; fileName: string; fileSize: number; duration: number };
-type Job = Pick<typeof ttsJobs.$inferSelect, "id" | "documentAssetId" | "sourceName" | "model" | "voice">;
+type Job = Pick<typeof ttsJobs.$inferSelect, "id" | "documentAssetId" | "sourceName" | "model" | "voice" | "chapters">;
 
-/** 一章的集 id：只看文档、第几章、哪个文件，换声音重新生成时不变，听到哪不会丢 */
-export function chapterEpisodeId(documentAssetId: string, chapter: number, href: string): string {
-  const h = sha256(`${documentAssetId}:${chapter}:${href}`);
+/** 新的一章的集 id。again：算出来的已经被别的章占着时换一个 */
+export function chapterEpisodeId(documentAssetId: string, chapter: number, href: string, again = 0): string {
+  const h = sha256(`${documentAssetId}:${chapter}:${href}${again > 0 ? `:${again}` : ""}`);
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+}
+
+type Known = { id: string; chapter: number | null; href: string | null; title: string };
+
+/**
+ * 每一章用哪个集 id。听到哪、书签都记在集上，所以重新生成时要沿用这本书以前那一章的集：
+ * 先按文件和标题认（分章规则升级、书换了新版本后，第几章会错开），再按第几章和文件认（只是改了标题），都没有才给新的。
+ * known：这份文档转过的集，要沿用的排在前面；taken：这次任务已经挂好的章
+ */
+export function chapterIds(documentAssetId: string, chapters: { href: string; title: string }[], known: Known[], taken = new Map<number, string>()): string[] {
+  const ids = chapters.map((_, i) => taken.get(i));
+  const used = new Set(taken.values());
+  const reuse = (same: (k: Known, c: { href: string; title: string }, i: number) => boolean) => {
+    for (const [i, c] of chapters.entries()) {
+      if (ids[i]) continue;
+      const k = known.find((x) => !used.has(x.id) && same(x, c, i));
+      if (!k) continue;
+      ids[i] = k.id;
+      used.add(k.id);
+    }
+  };
+  reuse((k, c, i) => k.href === c.href && k.title === c.title && k.chapter === i);
+  reuse((k, c) => k.href === c.href && k.title === c.title);
+  reuse((k, c, i) => k.href === c.href && k.chapter === i);
+  for (const k of known) used.add(k.id);
+  return chapters.map((c, i) => {
+    let id = ids[i];
+    for (let again = 0; !id; again++) {
+      const fresh = chapterEpisodeId(documentAssetId, i, c.href, again);
+      if (!used.has(fresh)) id = fresh;
+    }
+    used.add(id);
+    return id;
+  });
 }
 
 /** 这份文档有没有别的任务转好的章（重新生成时要等新的全部完成才换） */
@@ -56,10 +90,22 @@ export function attachChapters(db: DB, job: Job, dir: string, chapters: Finished
   return db.transaction((tx) => {
     const workId = workOfDocument(tx as unknown as DB, job.documentAssetId);
     if (!workId) return false;
-    const attached = new Set(tx.select({ n: generatedAudio.chapter }).from(generatedAudio).where(eq(generatedAudio.jobId, job.id)).all().map((r) => r.n));
+    const attached = new Map(
+      tx.select({ n: generatedAudio.chapter, id: assets.episodeId }).from(generatedAudio).innerJoin(assets, eq(assets.id, generatedAudio.assetId)).where(eq(generatedAudio.jobId, job.id)).all().map((r) => [r.n, r.id]),
+    );
     const fresh = chapters.filter((c) => !attached.has(c.chapter));
+    if (fresh.length === 0) return true;
+    // 现在还在的先沿用，再是最近删掉的（取消过、删过有声书）
+    const known = tx
+      .select({ id: episodes.id, chapter: episodes.textChapter, href: episodes.textHref, title: episodes.title })
+      .from(episodes)
+      .where(and(eq(episodes.textDocumentId, job.documentAssetId), eq(episodes.origin, "generated")))
+      .orderBy(sql`${episodes.deletedAt} is not null`, desc(episodes.deletedAt), asc(episodes.index))
+      .all();
+    // 按整本的目录来排，不只看转好的几章：后面的章认领的集，前面的不能先占
+    const ids = chapterIds(job.documentAssetId, job.chapters ?? chapters, known, attached);
     for (const c of fresh) {
-      const id = chapterEpisodeId(job.documentAssetId, c.chapter, c.href);
+      const id = ids[c.chapter]!;
       const values = {
         workId,
         index: c.chapter + 1,
@@ -95,7 +141,7 @@ export function attachChapters(db: DB, job: Job, dir: string, chapters: Finished
         .values({ assetId, documentAssetId: job.documentAssetId, jobId: job.id, chapter: c.chapter, sourceName: job.sourceName, model: job.model, voice: job.voice, dir, createdAt: now })
         .run();
     }
-    if (fresh.length > 0) tx.update(works).set({ updatedAt: now }).where(eq(works.id, workId)).run();
+    tx.update(works).set({ updatedAt: now }).where(eq(works.id, workId)).run();
     return true;
   });
 }

@@ -141,8 +141,8 @@ const EN = {
   "下载 ffmpeg 失败：{error}": "Couldn't download ffmpeg: {error}",
   "没有这个声音：{voice}": "No such voice: {voice}",
   "内置语音出错：{error}": "The built-in voices had an error: {error}",
-  合成来源不存在: "Voice source not found",
-  未知的合成来源类型: "Unknown voice source type",
+  语音服务不存在: "Speech service not found",
+  未知的语音服务类型: "Unknown speech service type",
   请选择声音: "Choose a voice",
   任务不存在: "Job not found",
   这份文档已经有一个进行中的任务: "This document already has a job in progress",
@@ -159,9 +159,10 @@ const EN = {
   "place 需为 book、work 或 episode": "place must be book, work or episode",
   "读不了这个 EPUB：{error}": "Can't read this EPUB: {error}",
   "这个 EPUB 里没有可朗读的文字": "This EPUB has no text to read aloud",
+  "这本电子书有加密，打不开": "This ebook is protected (encrypted) and can't be opened",
   "服务端没有安装 ffmpeg，无法合并音频。Docker 镜像已自带；其他部署方式请先安装 ffmpeg（或用 TINGVIA_FFMPEG 指定路径）":
     "ffmpeg isn't installed on the server, so the audio can't be merged. The Docker image includes it; for other setups, install ffmpeg first (or point TINGVIA_FFMPEG to it).",
-  "合成来源已经删除，请重新生成": "The voice source was deleted. Generate again with another source.",
+  "语音服务已经删除，请重新生成": "The speech service was deleted. Generate again with another one.",
   文档已经删除: "The document was deleted",
   "任务的中间文件丢了，请重新生成": "The job's working files are missing. Generate again.",
   "生成失败：{error}": "Generation failed: {error}",
@@ -177,17 +178,17 @@ const EN = {
   "电脑太多了（最多 {max} 台），请先断开不用的": "Too many computers (up to {max}). Remove the ones you don't use first.",
   请先添加一台电脑: "Add a computer first",
   "这台电脑还没有连上来过，不知道它有哪些声音": "This computer hasn't connected yet, so its voices aren't known",
-  合成来源没有可用的声音: "The voice source has no voices",
-  "合成来源没有响应（超过 {seconds} 秒）": "The voice source didn't respond (over {seconds} seconds)",
-  "连不上合成来源：{error}": "Can't reach the voice source: {error}",
+  语音服务没有可用的声音: "The speech service has no voices",
+  "语音服务没有响应（超过 {seconds} 秒）": "The speech service didn't respond (over {seconds} seconds)",
+  "连不上语音服务：{error}": "Can't reach the speech service: {error}",
   "Key 不对或没有权限（{status}）：{detail}": "The key is wrong or lacks permission ({status}): {detail}",
-  "合成来源的额度用完了：{detail}": "The voice source is out of credit: {detail}",
-  "请求太频繁，合成来源限流了：{detail}": "Too many requests; the voice source is rate limiting: {detail}",
+  "语音服务的额度用完了：{detail}": "The speech service is out of credit: {detail}",
+  "请求太频繁，语音服务限流了：{detail}": "Too many requests; the speech service is rate limiting: {detail}",
   "地址或模型不对（404）：{detail}": "Wrong address or model (404): {detail}",
-  "合成来源出错（{status}）：{detail}": "The voice source had an error ({status}): {detail}",
-  "合成来源拒绝了请求（{status}）：{detail}": "The voice source rejected the request ({status}): {detail}",
-  合成来源返回了空的音频: "The voice source returned empty audio",
-  "合成来源返回的内容不对：{error}": "The voice source returned an unexpected response: {error}",
+  "语音服务出错（{status}）：{detail}": "The speech service had an error ({status}): {detail}",
+  "语音服务拒绝了请求（{status}）：{detail}": "The speech service rejected the request ({status}): {detail}",
+  语音服务返回了空的音频: "The speech service returned empty audio",
+  "语音服务返回的内容不对：{error}": "The speech service returned an unexpected response: {error}",
 
   // ── 文字跟着录音走 ──
   "「文字跟着录音走」不支持这种处理器或系统（{platform}）": "Follow along doesn't support this processor or system ({platform})",
@@ -320,7 +321,9 @@ export class Msg {
       const v = JSON.parse(stored) as { key?: unknown; params?: unknown };
       if (typeof v?.key !== "string") return stored;
       const params = v.params && typeof v.params === "object" ? (v.params as Record<string, Param>) : undefined;
-      if (Object.hasOwn(EN, v.key)) return new Msg(v.key as MsgKey, params);
+      // 0.13.0 和更早的版本存下的写着「合成来源」，后来改叫「语音服务」
+      const key = v.key.replaceAll("合成来源", "语音服务");
+      if (Object.hasOwn(EN, key)) return new Msg(key as MsgKey, params);
       return format(v.key, "zh", params);
     } catch {
       return stored;

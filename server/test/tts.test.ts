@@ -152,7 +152,7 @@ describe("文字提取和分句", () => {
   });
 });
 
-describe("合成来源", () => {
+describe("语音服务", () => {
   test("添加、修改不回显 Key、删除；测试连接返回声音", async () => {
     const s = await addSource();
     expect(s).toMatchObject({ name: "测试来源", kind: "openai", hasKey: true, keyHint: "1234" });
@@ -205,7 +205,7 @@ describe("合成来源", () => {
       expect((await s.voices()).map((v) => v.id)).toContain("alloy");
       const err: any = await s.synthesize({ text: "x", language: "en", voice: "bad" }).catch((e) => e);
       expect(err.retryable).toBe(false);
-      expect(err.msg.render("zh")).toBe("合成来源的额度用完了：You exceeded your current quota");
+      expect(err.msg.render("zh")).toBe("语音服务的额度用完了：You exceeded your current quota");
     } finally {
       server.stop(true);
     }
@@ -668,6 +668,29 @@ describe("生成有声版", () => {
     expect((await json(post(`/tts/jobs/${j.id}/resume`))).status).toBe("done");
   });
 
+  withFfmpeg("转到一半服务端升级、分句规则变了：照开始时写下的 plan.json 接着转，不混用两种切法", async () => {
+    const { epub } = await libraryBook();
+    const s = await addSource();
+    fake.delayMs = 30;
+    ctx.tts.concurrency = 1;
+    const j = await json(post("/tts/jobs", { assetId: epub.id, sourceId: s.id, voice: "fake-zh" }));
+    while (fake.calls.length < 2) await Bun.sleep(5);
+    await post(`/tts/jobs/${j.id}/pause`);
+    // 装作任务是老版本建的：第二章的句子切得和现在不一样
+    const file = join(ctx.tts.dir(job(j.id)), "plan.json");
+    const plan = await Bun.file(file).json();
+    const old = plan.chapters[1].sentences.flatMap((x: any) => [{ ...x, text: x.text.slice(0, 2), after: x.text.slice(2) }, { ...x, text: x.text.slice(2), before: x.before + x.text.slice(0, 2) }]);
+    plan.chapters[1].sentences = old;
+    await Bun.write(file, JSON.stringify(plan));
+    await post(`/tts/jobs/${j.id}/resume`);
+    await ctx.tts.idle();
+    expect(job(j.id).status).toBe("done");
+    expect(fake.calls.slice(-old.length)).toEqual(old.map((x: any) => x.text));
+    const rows = ctx.db.select().from(generatedAudio).all().sort((a, b) => a.chapter - b.chapter);
+    const timeline = await json(client(`/assets/${rows[1]!.assetId}/timeline`));
+    expect(timeline.segments.map((x: any) => x.text)).toEqual(old.map((x: any) => x.text));
+  });
+
   withFfmpeg("取消：中间文件删掉，不挂任何资源；之后可以重新生成", async () => {
     const { epub } = await libraryBook();
     const s = await addSource();
@@ -713,7 +736,7 @@ describe("生成有声版", () => {
   withFfmpeg("连不上电脑：状态是 offline，不是出错；连上后继续", async () => {
     const { work, epub } = await libraryBook();
     const s = await addSource();
-    fake.failWith = () => new TtsError(msg("连不上合成来源：{error}", { error: "ECONNREFUSED" }), true);
+    fake.failWith = () => new TtsError(msg("连不上语音服务：{error}", { error: "ECONNREFUSED" }), true);
     const j = await generate(epub.id, s.id);
     await ctx.tts.idle();
     expect((await workOf(work.id)).conversion).toMatchObject({ status: "offline", done: 0, total: 2 });
@@ -884,8 +907,12 @@ describe("生成有声版", () => {
     const res = await admin("/tts/jobs", { method: "POST", body: JSON.stringify({ assetId: epub.id, sourceId: s.id, voice: "v" }), headers: { "accept-language": "zh" } });
     if (hasFfmpeg) {
       expect(res.status).toBe(422);
-      expect(((await res.json()) as any).error.message).toBe("这个 EPUB 里没有可朗读的文字");
+      expect(((await res.json()) as any).error).toEqual({ code: "no_text", message: "这个 EPUB 里没有可朗读的文字" });
     }
+    const code = async () => ((await (await admin(`/tts/estimate/${epub.id}`)).json()) as any).error.code;
+    expect(await code()).toBe("no_text");
+    writeFileSync(join(media, "空书/雨夜.epub"), "这不是 EPUB");
+    expect(await code()).toBe("unreadable");
     expect((await post("/tts/jobs", { assetId: "nope", sourceId: s.id, voice: "v" })).status).toBe(404);
   });
 

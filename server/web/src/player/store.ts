@@ -13,7 +13,7 @@ import { notifyUnauthorized } from "../api";
 import { DONE_TAIL, relocate } from "../listenRead/convert";
 import { episodeOfChapter, items, mediaAssets, nextUp, previousEpisode, type UnreadyChapter } from "../listenRead/structure";
 import { sentenceNow, timelineSoon } from "../listenRead/timelines";
-import { getProgress, onRemoteProgress, saveProgress } from "./progress";
+import { getProgress, keepStorage, onRemoteProgress, saveProgress } from "./progress";
 import { animate } from "../../../admin/src/ui/motion";
 import { exitFullscreen, setLocked } from "./screen";
 
@@ -45,6 +45,8 @@ export type PlayerState = {
   waitingFor: (UnreadyChapter & { resumable: boolean }) | null;
   /** 播放位置是跟着看书挪过来的，还没真的听到这里 */
   cued: boolean;
+  /** 播放位置是跟着别的标签页挪过来的 */
+  elsewhere: boolean;
 };
 
 const loadRate = () => {
@@ -56,7 +58,7 @@ const loadRate = () => {
   }
 };
 
-let state: PlayerState = { work: null, episode: null, asset: null, playing: false, waiting: false, time: 0, duration: 0, rate: loadRate(), expanded: false, sleepAt: null, failed: false, waitingFor: null, cued: false };
+let state: PlayerState = { work: null, episode: null, asset: null, playing: false, waiting: false, time: 0, duration: 0, rate: loadRate(), expanded: false, sleepAt: null, failed: false, waitingFor: null, cued: false, elsewhere: false };
 const listeners = new Set<() => void>();
 function set(patch: Partial<PlayerState>) {
   state = { ...state, ...patch };
@@ -121,7 +123,8 @@ function applyPendingSeek() {
 function start() {
   if (!el || !live) return;
   const mine = session;
-  if (state.cued) set({ cued: false });
+  if (state.cued || state.elsewhere) set({ cued: false, elsewhere: false });
+  keepStorage();
   applyPendingSeek();
   el.play().catch(() => mine === session && set({ playing: !el!.paused }));
 }
@@ -183,6 +186,7 @@ export function attach(video: HTMLVideoElement) {
     if (!live || !work || work.id !== p.workId || !video.paused || scrub || state.failed) return;
     if (touchedAt != null && touchedAt > p.updatedAt) return;
     cue(p.episodeId, p.finished ? 0 : p.position, p.assetId);
+    set({ elsewhere: true });
   });
 }
 
@@ -197,7 +201,7 @@ export function cue(episodeId: string, at: number, assetId?: string, reading = f
     pendingSeek = at;
     set({ time: at, waitingFor: null });
   } else playEpisode(work, episodeId, { assetId, at, autoplay: false });
-  set({ cued: reading });
+  set({ cued: reading, elsewhere: false });
 }
 
 /** 暂停着看到了还没有声音的一章：播放器也停在它前面 */
@@ -298,7 +302,7 @@ export function playEpisode(work: WorkDetail, episodeId: string, opts: PlayOptio
   if (opts.at == null && resume && resume.duration > 0 && at > resume.duration - DONE_TAIL) at = 0;
   newSession();
   live = asset != null;
-  set({ work, episode, asset, time: at, duration: asset?.duration ?? 0, failed: asset == null ? "unsupported" : false, waiting: false, playing: live && autoplay, waitingFor: null, cued: false });
+  set({ work, episode, asset, time: at, duration: asset?.duration ?? 0, failed: asset == null ? "unsupported" : false, waiting: false, playing: live && autoplay, waitingFor: null, cued: false, elsewhere: false });
   updateMediaSession();
   // 接下来不是视频（或者放不了）：全屏里就剩黑屏了，退出来，顺带解锁、恢复滚动
   if (asset?.mediaType !== "video") void exitFullscreen();
@@ -376,7 +380,7 @@ export const pause = () => el?.pause();
 export function seek(t: number) {
   if (!el || !live) return;
   touch();
-  if (state.waitingFor || state.cued) set({ waitingFor: null, cued: false });
+  if (state.waitingFor || state.cued || state.elsewhere) set({ waitingFor: null, cued: false, elsewhere: false });
   // 元数据还没读到：记下来，loadedmetadata 时再跳（不然会被 pendingSeek 盖回去）
   if (el.readyState < HTMLMediaElement.HAVE_METADATA) {
     pendingSeek = Math.max(0, t);
@@ -561,7 +565,7 @@ export function close() {
   clearSleep();
   const reset = () => {
     // 动画还没开始就又点了播放：别把新的清掉
-    if (mine === session) set({ work: null, episode: null, asset: null, playing: false, waiting: false, time: 0, duration: 0, expanded: false, failed: false, waitingFor: null, cued: false });
+    if (mine === session) set({ work: null, episode: null, asset: null, playing: false, waiting: false, time: 0, duration: 0, expanded: false, failed: false, waitingFor: null, cued: false, elsewhere: false });
   };
   if (state.expanded) void animate(reset, { kind: "sheet-down" });
   else reset();

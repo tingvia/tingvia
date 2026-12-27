@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createApp } from "../src/app";
 import { loadConfig } from "../src/config";
 import { createContext, type AppContext } from "../src/context";
+import { ttsJobs } from "../src/db/schema";
 import { applyDocuments, assignDocuments, documentPlacements } from "../src/library/documents";
 import { Msg } from "../src/i18n";
 import { makeEpub, SAMPLE_CHAPTERS } from "./tts-fixtures";
@@ -107,6 +108,39 @@ describe("媒体库作品", () => {
     expect(id(auto, "术语表.pdf")).toBe(id(d, "术语表.pdf"));
   });
 
+  test("0.12 / 0.13 把一堆讲义里的参考书当成整部作品的书：再扫描变回每份一集，id 不变；手动改过的、转成有声书的不动", async () => {
+    const titles = ["讲义", "手动", "转过"];
+    for (const t of titles) {
+      for (const n of [1, 2, 3, 4]) put(`${t}/第${n}讲.pdf`, `${t}${n}`);
+      put(`${t}/参考书.epub`, makeEpub([...SAMPLE_CHAPTERS, { file: "end.xhtml", title: t, body: `<p>${t}</p>` }]));
+    }
+    await scan();
+    const ids = (d: any) => [d.id, ...d.episodes.map((e: any) => [e.id, ...e.assets.map((a: any) => a.id)])];
+    // 摆成旧规则扫描出来的样子
+    const old = new Map<string, any>();
+    for (const t of titles) {
+      const w = await find(t);
+      const places = documentPlacements(ctx.db, w.id).map((p) => ({ ...p, scope: "work" as const, isBook: p.assetId === id(w, "参考书.epub") }));
+      applyDocuments(ctx.db, w.id, places, { overridden: t === "手动" });
+      old.set(t, await find(t));
+      expect(old.get(t)).toMatchObject({ itemCount: 0, ebook: { fileName: "参考书.epub" } });
+    }
+    const book = id(old.get("转过"), "参考书.epub");
+    ctx.db.insert(ttsJobs).values({ id: "job", documentAssetId: book, sourceId: "x", sourceName: "x", voice: "x", status: "paused", createdAt: 1, updatedAt: 1 }).run();
+
+    await scan();
+    for (const t of titles) expect(ids(await find(t))).toEqual(ids(old.get(t)));
+    const pdfs = [1, 2, 3, 4].map((n) => `item,第${n}讲.pdf:primary`);
+    expect(shape(await find("讲义")).map(String).sort()).toEqual(["item,参考书.epub:primary", ...pdfs].sort());
+    expect(await find("讲义")).toMatchObject({ itemCount: 5, ebook: null });
+    expect(shape(await find("手动"))).toEqual(shape(old.get("手动")));
+    expect(shape(await find("转过")).map(String).sort()).toEqual(["documents,参考书.epub:primary*", ...pdfs].sort());
+
+    const settled = (await find("讲义")).updatedAt;
+    await scan();
+    expect((await find("讲义")).updatedAt).toBe(settled);
+  });
+
   test("不合理的改动整批拒绝，什么都不变", async () => {
     course();
     await scan();
@@ -146,6 +180,20 @@ describe("媒体库作品", () => {
 
 describe("上传的作品", () => {
   const upload = (ep: string, name: string, data: Uint8Array = new Uint8Array(100)) => json(admin(`/episodes/${ep}/assets?fileName=${encodeURIComponent(name)}`, "PUT", data));
+
+  test("一本 EPUB 带资料：第 4 份资料传上来就改成每份一集；书名改成和 EPUB 一样又是一本书", async () => {
+    const w = await json(admin("/works", "POST", { title: "论文" }));
+    const files = ["综述.epub", "甲.pdf", "乙.pdf", "丙.pdf", "丁.pdf"];
+    let d: any;
+    for (const [i, f] of files.entries()) {
+      const eps = (await json(admin(`/works/${w.id}/episodes`, "POST", { title: f }))).episodes;
+      d = await upload(eps.at(-1).id, f, f.endsWith("epub") ? makeEpub(SAMPLE_CHAPTERS) : undefined);
+      expect(d.ebook?.fileName ?? null).toBe(i < 4 ? "综述.epub" : null);
+    }
+    expect(d.itemCount).toBe(5);
+    await admin(`/works/${w.id}`, "PATCH", { title: "综述" });
+    expect(await json(admin(`/works/${w.id}`))).toMatchObject({ itemCount: 0, ebook: { fileName: "综述.epub" } });
+  });
 
   test("上传、改书名、删除时跟着规则走；手动改过就不再动", async () => {
     const w = await json(admin("/works", "POST", { title: "课" }));

@@ -5,6 +5,54 @@
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, a minor version bump (0.x) may include changes that need your attention; they are called out here.
 The client protocol has its own version (`protocolVersion`, see "Compatibility and versioning" in `spec/openapi.yaml`), independent of the server version.
 
+## 0.13.1 (beta update)
+
+**Windows app**
+- While someone is listening or an audiobook is being made, the computer no longer goes to sleep by itself (except on battery). A phone may buffer a whole chapter within minutes, so after the last audio is sent the computer stays awake for the length of that chapter: at least 10 minutes, at most an hour.
+- Upgrading keeps "Start with Windows" and the desktop shortcut. The installer now installs over the old version by default and says that your library, progress and settings are kept.
+- Setup offers "Start with Windows", on by default. Existing setups aren't changed.
+- If the data folder is on a drive that isn't ready, the server starts by itself once the drive is back.
+- If another account on the computer already runs Tingvia Server, you can switch to a free port. An older server that is still open is noticed before its data is touched.
+- Folders that can't be used are pointed out while you pick them, and the "Other devices may not connect" notice goes away once Windows allows the connection.
+- The window fits small or highly scaled screens, settings survive a power cut, and you get a reminder if your data is in Downloads, on the desktop or in a temporary folder.
+- The admin sign-in page tells you which password to use and where to reset it.
+
+**Fixes**
+- The admin sign-in page explains that resetting the password doesn't disconnect devices, AI agents or computers.
+- Logs no longer say that a folder was "granted by the NAS" on computers that aren't one.
+- A folder of handouts that also contains one EPUB, such as a reference book, is no longer treated as that book with attachments: each document is an episode again. The EPUB is still the title's ebook when it has the same name as the folder, or when there are at most 3 other documents and they aren't a numbered set (Lesson 1, Lesson 2, Lesson 3). Existing folders of this kind change back at the next scan, and uploaded titles the next time they are edited. Progress isn't affected, titles whose documents you arranged yourself stay as they are, and an EPUB already turned into an audiobook remains the ebook.
+- Undoing an agent's changes now rescans the libraries involved right away. If a folder had been renamed in the meantime, its title went back to the old folder name and the cover could go missing until the next scheduled scan.
+- When an agent renames an uploaded title, or the rename is undone, the ebook is chosen again to match the title, as it already was when renaming in the admin console.
+- Pairing an ebook with an audiobook no longer checks every existing pair, so pairing hundreds of titles in a row stays fast.
+- Generating an audiobook again keeps your place in every chapter, even when the ebook was replaced by an edition with an extra chapter or the chapters are now split differently. Before, places could end up on the wrong chapter.
+- Audiobook jobs recover from more trouble: a sentence file cut short by a power failure is made again, unusable audio from a speech service is asked for again, and a full disk stops the job with a message instead of leaving a chapter whose sound breaks off. Damaged audio sent by a computer no longer leaves the job waiting forever.
+- If the database can't be written for a while, audiobook and follow-along jobs try again after half a minute instead of filling the log, and carry on by themselves.
+- Clicking “Start” twice, or an agent starting the same book at the same moment, no longer queues it twice.
+- Pausing or cancelling takes effect at once, also while a failed sentence is waiting to be tried again. Pausing during the voice model download and resuming right away no longer fails.
+- A Mac that is still downloading or loading its voice model no longer shows as offline.
+- Protected (encrypted) EPUBs are refused with a clear message, in the web reader too, instead of being read or shown as gibberish. Books that only protect their fonts still work.
+- Ebooks that don't look like Chinese or English can still be converted, but the admin console and agents now say that they may not be read correctly.
+- Following along no longer needs hundreds of megabytes of memory for some books that contain the same text twice.
+- In a container with a memory limit, the built-in voice and follow along go by that limit instead of the memory of the whole machine.
+- Working files of unfinished audiobooks are deleted 30 days after the ebook is gone.
+- Admin console: “Add a computer” scrolls to the form and puts the cursor in the name field. In Settings, “Read aloud” is now “Audiobooks”: adding a computer comes first, and entering an address and key by hand is under Advanced. Voice sources are now called speech services; the ones you added are unchanged.
+- Admin console: cancelled conversions are no longer listed. For a book that can't be converted, the page says whether it is encrypted, has no text or can't be opened, instead of offering voices; network errors can be retried.
+- Web player: continuing a video from Home opens the player instead of playing only the sound. When the next chapter isn't ready yet, the player opens and says so.
+- Web player: after a reload, restoring the last book no longer replaces the one you just started. Space no longer starts another book while you're reading. Listening in another tab no longer pulls your page away.
+- Web reader: notes kept in a separate file open, with a button back to where you were, and dead links say so.
+- Web reader: when the next chapter can't be loaded, the message is on screen and “Try again” goes to that chapter.
+- Web reader: your place is saved even if you leave right after scrolling, and the browser is asked to keep saved progress.
+- Web reader: clicking a sentence jumps there only while the book is playing; it no longer starts the sound by itself.
+- Web reader: for books with your own recordings, the “Back to” button shows the chapter title. The table of contents works with the keyboard.
+
+- Sentences sound more natural in English audiobooks. A sentence is now cut only when it is really long (about 300 letters instead of 120), after a comma or dash rather than in the middle of a phrase, and names like “Mr. Hall”, “J. Smith” or “No. 5” no longer cause a pause. In books we tried, 1.7% of English sentences are still cut, down from 29%. Audiobooks you already have keep working; generate them again to get the new reading. Books being generated during the update finish the way they started.
+- After the update, titles with follow along are matched to their ebooks again by themselves. The recordings are not listened to again, so this takes seconds per title, not hours.
+
+**Documentation**
+- The server README explains how to connect an AI agent, what each permission allows, and how to undo its changes.
+- Resetting the admin password doesn't disconnect devices, agents or computers. The README, the NAS guide and the security policy now say what else to do if you think someone got into the admin console.
+- `spec/openapi.yaml`: episodes and assets can move to another title and keep their ids, for example when an ebook is paired or unpaired. The protocol is unchanged.
+
 ## 0.13.0 (beta update)
 
 **Features**

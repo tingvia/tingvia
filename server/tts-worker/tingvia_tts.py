@@ -22,7 +22,7 @@ Waiting, it speaks this protocol (JSON over HTTP, `Authorization: Bearer <key>`)
 """
 import argparse, base64, fcntl, gc, hashlib, hmac, http.client, io, json, os, platform, plistlib, re, secrets, shutil, signal, socket, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -282,6 +282,7 @@ class Connector:
 
     IDLE = 600  # seconds without work until the model is unloaded
     DELAYS = (2, 5, 10, 20, 30)
+    PING = 30  # seconds between signs of life while the model loads; the server gives up on us after 2 minutes
 
     def __init__(self, url: str, token: str, voices: dict, model: str, sleep=time.sleep):
         self.base, self.token, self.voices, self.model, self.sleep = url + "/api/worker/v1", token, voices, model, sleep
@@ -339,6 +340,16 @@ class Connector:
             self.awake.wait()
             self.awake = None
 
+    def loading(self, load):
+        """Load the model without going silent: the first time, the download takes many minutes."""
+        pool = ThreadPoolExecutor(1)
+        speaker = pool.submit(load)
+        pool.shutdown(wait=False)
+        # hello also ends the leases of a batch in hand, but nothing is handed out again until the next /next
+        while not wait([speaker], timeout=self.PING).done:
+            self.patiently(self.hello)
+        return speaker.result()
+
     def run(self, load, speaker=None):
         """load() makes a Speaker"""
         job, count, used = None, 0, time.monotonic()
@@ -357,7 +368,9 @@ class Connector:
                     continue
                 batch = json.loads(body)
                 self.busy(True)
-                speaker = speaker or load()
+                if not speaker:
+                    speaker = self.loading(load)
+                    self.busy(True)
                 if batch["job"] != job and batch["job"] != "preview":
                     job, count = batch["job"], 0
                     print("[tingvia-tts] Reading a book", flush=True)
@@ -512,7 +525,7 @@ def connect(a, voices: dict, engine_factory):
         print(f"[tingvia-tts] Connected to {url} as “{name}”. Loading CosyVoice2 (the first start downloads about 1.3 GB)", flush=True)
         load = lambda: Speaker(engine_factory, voices)
         # In the background, wait with the memory until there is a book
-        speaker = None if a.service else load()
+        speaker = None if a.service else c.loading(load)
         print("[tingvia-tts] Ready. Books that you give to this computer in the admin console are read here. Ctrl-C stops", flush=True)
         if not a.service:
             print(f"[tingvia-tts] To run it in the background instead, also after a restart: stop it, then uv run {Path(__file__).resolve()} --install", flush=True)
@@ -589,7 +602,7 @@ def main():
     key = a.key or saved_key()
     server = ThreadingHTTPServer((a.host, a.port), make_handler(speaker, key))
     host = lan_address() if a.host == "0.0.0.0" else a.host
-    print(f"[tingvia-tts] Ready. In Tingvia Server, open Settings → Read aloud and add this voice source:\n  Address: http://{host}:{server.server_port}\n  Key:     {key}", flush=True)
+    print(f"[tingvia-tts] Ready. In Tingvia Server, open Settings → Audiobooks → Advanced, choose Add speech service and enter:\n  Address: http://{host}:{server.server_port}\n  Key:     {key}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

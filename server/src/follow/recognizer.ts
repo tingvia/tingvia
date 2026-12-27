@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { totalmem } from "node:os";
 import { basename, join } from "node:path";
 import { msg, type Msg } from "../i18n";
+import { memoryLimit } from "../lib/memory";
 import { installedPath, installFiles, MIN_MEMORY, needsGlibc, selfCommand } from "../tts/builtin";
 import { runtimeFile, type RemoteFile } from "../tts/builtin-files";
 import { TtsError } from "../tts/providers";
@@ -71,7 +71,7 @@ export class SpeechRecognizer implements Recognizer {
   unsupported(): Msg | null {
     if (!this.runtime) return msg("「文字跟着录音走」不支持这种处理器或系统（{platform}）", { platform: this.platform });
     if (needsGlibc(this.launcher)) return msg("「文字跟着录音走」不支持这种处理器或系统（{platform}）", { platform: `${this.platform}, musl` });
-    if (totalmem() < MIN_MEMORY) return msg("内存不够：「文字跟着录音走」要求至少 2 GB 内存");
+    if (memoryLimit() < MIN_MEMORY) return msg("内存不够：「文字跟着录音走」要求至少 2 GB 内存");
     return null;
   }
 

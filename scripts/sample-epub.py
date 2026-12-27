@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """生成示例 EPUB 3（中文、3 章、nav 目录），用于阅读器和朗读测试。
-用法：python3 scripts/sample-epub.py <输出.epub> [标题]"""
+用法：python3 scripts/sample-epub.py <输出.epub> [标题] [fr]      fr：换成一本法文的（不是中文、英文的书会有提醒）"""
 import sys
 import zipfile
 from html import escape
@@ -29,6 +29,20 @@ chapters = [
     ]),
 ]
 
+french = len(sys.argv) > 3 and sys.argv[3] == "fr"
+language = "fr" if french else "zh-CN"
+if french:
+    chapters = [
+        ("Un", [
+            "Sur l'île, tout le monde sait que la marée vient deux fois par jour, le matin et le soir.",
+            "La petite fille montait les marches du phare avec son père et les comptait à voix haute.",
+        ]),
+        ("Deux", [
+            "Le gardien ne dormait pas de la nuit; il écoutait le vent et préparait un thé très fort.",
+            "Au matin, une barque est revenue lentement vers le port, et personne n'a rien dit.",
+        ]),
+    ]
+
 container = """<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
   <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
@@ -39,7 +53,7 @@ def chapter_xhtml(i, name, paras):
     body = "\n".join(f"<p>{escape(p)}</p>" for p in paras * 3)
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="zh-CN" lang="zh-CN">
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="{language}" lang="{language}">
 <head><title>{escape(name)}</title><link rel="stylesheet" href="style.css"/></head>
 <body><section epub:type="chapter" id="c{i}"><h1>{escape(name)}</h1>
 {body}
@@ -47,7 +61,7 @@ def chapter_xhtml(i, name, paras):
 
 nav = f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="zh-CN" lang="zh-CN">
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="{language}" lang="{language}">
 <head><title>目录</title></head>
 <body><nav epub:type="toc" id="toc"><h1>目录</h1><ol>
 {"".join(f'<li><a href="ch{i + 1}.xhtml">{escape(c[0])}</a></li>' for i, c in enumerate(chapters))}
@@ -56,12 +70,12 @@ nav = f"""<?xml version="1.0" encoding="UTF-8"?>
 items = "\n".join(f'<item id="ch{i + 1}" href="ch{i + 1}.xhtml" media-type="application/xhtml+xml"/>' for i in range(len(chapters)))
 spine = "\n".join(f'<itemref idref="ch{i + 1}"/>' for i in range(len(chapters)))
 opf = f"""<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="zh-CN">
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="{language}">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:identifier id="uid">urn:uuid:7b0d6c4e-tingvia-sample-epub</dc:identifier>
     <dc:title>{escape(title)}</dc:title>
     <dc:creator>Tingvia 示例</dc:creator>
-    <dc:language>zh-CN</dc:language>
+    <dc:language>{language}</dc:language>
     <meta property="dcterms:modified">2026-10-01T00:00:00Z</meta>
   </metadata>
   <manifest>

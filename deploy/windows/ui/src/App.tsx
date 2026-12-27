@@ -33,12 +33,13 @@ export function App() {
       <div aria-hidden className="lamp pointer-events-none absolute inset-0" data-lit={lit}>
         <Art name="login" className="login-art size-full object-cover object-left" />
       </div>
-      <main className="absolute inset-y-0 right-9 grid w-[364px] place-items-center pt-6">
-        <section className="gilt-frame relative w-full rounded-[3px] bg-surface px-8 pt-7 pb-6 shadow-pop">
+      {/* 小屏幕上窗口会矮一截，放不下就在标题栏下面滚动 */}
+      <main className="absolute top-10 right-0 bottom-0 flex w-[436px] flex-col overflow-y-auto px-9 pb-4">
+        <section className="gilt-frame relative my-auto w-full shrink-0 rounded-[3px] bg-surface px-8 pt-7 pb-6 shadow-pop">
           {/* 四角压线单独一层：.gilt-corners 会占用 background，和卡片底色不能写在一起 */}
           <span aria-hidden className="gilt-corners pointer-events-none absolute inset-0" />
           {state.closing ? (
-            <Face key="closing" title={t("服务还在运行")} note={t("关掉窗口不影响收听。它在任务栏右下角的图标里，有时收在「^」后面；要停下来，右键图标选「停止服务并退出」。")}>
+            <Face key="closing" title={t("服务还在运行")} note={t("关掉窗口不影响收听。它在任务栏右下角的图标里，有时收在「^」后面；要停下来，右键图标选「停止服务并退出」。有人在听或正在转有声书时，电脑不会自动睡眠（用电池时除外）；停下后最多一小时就照常睡眠，那时手机连不上。")}>
               <Button variant="primary" className="h-11 text-base" autoFocus onClick={() => call("acknowledge_close")}>
                 {t("知道了")}
               </Button>

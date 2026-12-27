@@ -96,9 +96,9 @@ export class LibraryManager {
       const path = resolve(raw);
       const result = this.addAuthorized(path);
       if (!result) continue;
-      if (result instanceof Msg) this.opts.log?.(`[tingvia] Folder ${path} granted by the NAS was not added as a library: ${result.render("en")}`);
+      if (result instanceof Msg) this.opts.log?.(`[tingvia] Folder ${path} was not added as a library: ${result.render("en")}`);
       else {
-        this.opts.log?.(`[tingvia] Added library ${path} granted by the NAS`);
+        this.opts.log?.(`[tingvia] Added library ${path}`);
         if (scan) this.scan(result.id).catch(() => {});
       }
     }

@@ -51,7 +51,7 @@ import {
   usePlayer,
   videoIsLandscape,
 } from "./store";
-import { resumeWork } from "./resume";
+import { resumeTicket, resumeWork } from "./resume";
 import { isLocked, toggleFullscreen, useScreenMode } from "./screen";
 import { PanelVideoScrubber, VideoStage } from "./VideoStage";
 
@@ -742,6 +742,9 @@ function useShortcuts() {
       if (target?.closest("input, textarea, select, [contenteditable=true]")) return;
       // 焦点在按钮、链接上时空格是「点它」
       if (e.key === " " && target?.closest("button, a, [role=button], [role=radio], [role=tab]")) return;
+      // 正在看的不是播放器里那本：空格留给翻页，不能让别的书响起来
+      const reading = target?.closest<HTMLElement>("[data-reading]")?.dataset.reading;
+      if (e.key === " " && reading && reading !== getPlayer().work?.id) return;
       let handled = true;
       if (e.key === " " || e.key === "k") toggle();
       else if (e.key === "ArrowLeft") e.shiftKey ? stepChapter(-1) : skip(-SKIP_BACK);
@@ -779,12 +782,13 @@ function useFreshWork(work: WorkDetail | null) {
 function useRestoreLast() {
   useEffect(() => {
     let cancelled = false;
+    const wanted = resumeTicket();
     void progressReady.then(async () => {
       const last = listProgress().find((p) => !p.finished && Date.now() - p.updatedAt < RESTORE_WITHIN_MS);
       if (cancelled || !last || getPlayer().work) return;
       const work = await api<WorkDetail>(`/works/${encodeURIComponent(last.workId)}`).catch(() => null);
       if (cancelled || !work || getPlayer().work || !work.episodes.some((e) => e.id === last.episodeId)) return;
-      await resumeWork(work, { autoplay: false });
+      await resumeWork(work, { autoplay: false, wanted });
     });
     return () => {
       cancelled = true;

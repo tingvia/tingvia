@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { existsSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { assets, changeEntries, documentLinks, episodes, ttsJobs, works } from "../src/db/schema";
+import { assets, changeEntries, documentLinks, episodes, libraries, ttsJobs, works } from "../src/db/schema";
 import { msg } from "../src/i18n";
 import { documentPlacements } from "../src/library/documents";
 import { CHANGE_RETENTION_MS, purgeChanges } from "../src/agents/changes";
@@ -167,6 +167,74 @@ describe("改动记录", () => {
     expect((await h.adminJson("/agents/batches")).items).toEqual([]);
     // 新封面还在用
     expect((await h.app.request(`${BASE}${(await h.byTitle("书")).coverUrl}`)).status).toBe(200);
+  });
+});
+
+describe("撤销之后", () => {
+  const until = async (ok: () => boolean) => {
+    for (let i = 0; i < 100 && !ok(); i++) await Bun.sleep(20);
+    expect(ok()).toBe(true);
+  };
+
+  for (const by of ["后台", "Agent"]) {
+    test(`期间文件夹改了名：${by}撤销后自己扫描一次，书名、封面跟上现在的文件`, async () => {
+      h.file("旧名/01.mp3");
+      h.file("旧名/cover.jpg", JPEG);
+      await h.scan();
+      const { id } = await h.byTitle("旧名");
+      const b = await batch();
+      await update(b, [{ work_id: id, title: "改过的" }]);
+      const { upload_url } = await call(h, token, "set_cover", { batch_id: b, work_id: id });
+      expect((await h.app.request(upload_url, { method: "PUT", body: PNG })).status).toBe(200);
+      renameSync(join(h.media, "旧名"), join(h.media, "新名"));
+      await h.scan();
+      expect(row(id).title).toBe("改过的");
+
+      if (by === "后台") await h.post(`/agents/batches/${b}/undo`);
+      else await call(h, token, "undo_batch", { batch_id: b });
+      await until(() => row(id).title === "新名" && row(id).coverPath === join(h.media, "新名", "cover.jpg"));
+    });
+  }
+
+  test("没有字段交还给扫描（上传的作品、停用的媒体库）：不扫描", async () => {
+    h.file("书/01.mp3");
+    await h.scan();
+    const library = await h.byTitle("书");
+    const uploaded = await h.post("/works", { title: "上传的" });
+    const scans: string[] = [];
+    h.ctx.libraries.scan = (async (id: string) => void scans.push(id)) as never;
+    const one = await batch();
+    await update(one, [{ work_id: uploaded.id, title: "x" }, { work_id: library.id, narrator: "演播" }]);
+    await h.post(`/agents/batches/${one}/undo`);
+    expect(scans).toEqual([]);
+
+    const two = await batch();
+    await update(two, [{ work_id: library.id, title: "x", author: "y" }]);
+    await h.post(`/agents/batches/${two}/undo`);
+    expect(scans).toEqual([row(library.id).libraryId!]);
+
+    const three = await batch();
+    await update(three, [{ work_id: library.id, title: "x" }]);
+    h.ctx.db.update(libraries).set({ enabled: false }).run();
+    await h.post(`/agents/batches/${three}/undo`);
+    expect(scans).toHaveLength(1);
+  });
+
+  test("上传的作品：Agent 改书名、撤销改名，电子书都跟着换成同名的那本，和后台改名一样", async () => {
+    const w = await h.post("/works", { title: "乙" });
+    for (const name of ["甲", "乙"]) {
+      const d = await h.post(`/works/${w.id}/episodes`, { title: name });
+      await h.admin(`/episodes/${d.episodes.at(-1).id}/assets?fileName=${encodeURIComponent(`${name}.epub`)}`, { method: "PUT", body: makeEpub(SAMPLE_CHAPTERS) });
+    }
+    const d = await h.post(`/works/${w.id}/episodes`, { title: "一" });
+    await h.admin(`/episodes/${d.episodes.at(-1).id}/assets?fileName=01.mp3`, { method: "PUT", body: new Uint8Array(100) });
+    const book = async () => (await h.adminJson(`/works/${w.id}`)).ebook.fileName;
+    expect(await book()).toBe("乙.epub");
+    const b = await batch();
+    await update(b, [{ work_id: w.id, title: "甲" }]);
+    expect(await book()).toBe("甲.epub");
+    await call(h, token, "undo_batch", { batch_id: b });
+    expect(await book()).toBe("乙.epub");
   });
 });
 
@@ -595,7 +663,7 @@ function addJob(documentAssetId: string, status: "running" | "done") {
     expect((await h.adminJson("/agents")).items[0].activeConversions).toBe(5);
     // 电脑离线停下的还占着名额，回来自己接着转；别的错误不占
     const failed = (error: string) => h.ctx.db.update(ttsJobs).set({ status: "error", error }).run();
-    failed(msg("连不上合成来源：{error}", { error: "x" }).encode());
+    failed(msg("连不上语音服务：{error}", { error: "x" }).encode());
     await expect(start(await id(6))).rejects.toThrow("limit is 5");
     const offline = (await call(h, token, "conversion_status")).conversions[0];
     expect(offline).toMatchObject({ status: "offline", note: expect.stringContaining("continues by itself") });

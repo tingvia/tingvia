@@ -1,11 +1,12 @@
 import { createHash, type Hash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, rename, rm, stat } from "node:fs/promises";
-import { availableParallelism, totalmem } from "node:os";
+import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { msg, type Msg } from "../i18n";
 import { Gate } from "../lib/gate";
+import { memoryLimit } from "../lib/memory";
 import { SAMPLE_RATE, wav } from "./audio";
 import { BUILTIN_VOICES, ffmpegFile, MODEL_FILES, runtimeFile, type RemoteFile } from "./builtin-files";
 import { ENGINE_ARG } from "./engine";
@@ -65,7 +66,7 @@ export class BuiltinTts implements Synthesizer {
     if (this.files.length === 0) return msg("内置语音不支持这种处理器或系统（{platform}）", { platform: this.platform });
     if (needsGlibc(this.launcher))
       return msg("内置语音不支持这种处理器或系统（{platform}）", { platform: `${this.platform}, musl` });
-    if (totalmem() < MIN_MEMORY) return msg("内存不够：内置语音要求至少 2 GB 内存");
+    if (memoryLimit() < MIN_MEMORY) return msg("内存不够：内置语音要求至少 2 GB 内存");
     return null;
   }
 
@@ -78,16 +79,18 @@ export class BuiltinTts implements Synthesizer {
     const s = this.status();
     if (s.unsupported) throw new TtsError(s.unsupported, false);
     if (s.state === "ready") return;
-    if (!this.progress) {
+    // 刚中止的那次还在收尾：等它停干净再重新下，不能跟着它一起失败
+    const old = this.progress;
+    if (!old || old.abort.signal.aborted) {
       const abort = new AbortController();
       const p = { bytes: 0, abort, waiters: 0, job: Promise.resolve() };
       this.progress = p;
-      p.job = this.download(p).finally(() => {
+      p.job = (old ? old.job.catch(() => {}).then(() => this.download(p)) : this.download(p)).finally(() => {
         if (this.progress === p) this.progress = null;
       });
       p.job.catch(() => {});
     }
-    const p = this.progress;
+    const p = this.progress!;
     p.waiters++;
     try {
       await raceAbort(p.job, signal);

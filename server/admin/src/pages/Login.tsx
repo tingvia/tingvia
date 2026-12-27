@@ -8,13 +8,9 @@ export function LoginPage({ onLogin }: { onLogin: () => void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const art = hasArt("login");
-  // undefined = 还没问到；null = 不在 NAS 上
-  const [nas, setNas] = useState<"synology" | "fnos" | null | undefined>(undefined);
+  const [hint, setHint] = useState<Hint>();
   useEffect(() => {
-    api<{ nas: "synology" | "fnos" | null }>("/login-hint").then(
-      (r) => setNas(r.nas),
-      () => setNas(null),
-    );
+    api<Hint>("/login-hint").then(setHint, () => setHint({ nas: null }));
   }, []);
   return (
     <div className="relative grid min-h-screen place-items-center overflow-hidden px-4 py-12">
@@ -60,7 +56,7 @@ export function LoginPage({ onLogin }: { onLogin: () => void }) {
             {t("登录")}
           </Button>
           <p className="mt-1 text-center font-serif text-[13px] tracking-[0.3em] text-ink-2">{t("私人藏书 · 自托管服务")}</p>
-          {nas !== undefined && <PasswordHelp nas={nas} />}
+          {hint && <PasswordHelp {...hint} />}
         </form>
       </div>
     </div>
@@ -69,14 +65,19 @@ export function LoginPage({ onLogin }: { onLogin: () => void }) {
 
 const code = (text: string) => <code className="font-mono break-all text-ink-2">{text}</code>;
 
+/** 服务端跑在哪里：NAS 套件，或者 Windows 小程序（managed） */
+type Hint = { nas: "synology" | "fnos" | null; managed?: boolean };
+
 /** 第一次登录用什么密码、忘记了怎么重设（服务端看到数据目录里的 reset-admin-password 就重设，15 秒内生效） */
-function PasswordHelp({ nas }: { nas: "synology" | "fnos" | null }) {
+function PasswordHelp({ nas, managed }: Hint) {
   return (
     <div className="flex flex-col gap-1.5 text-center text-[11px] leading-relaxed text-faint">
       <p>
         {nas
           ? t("第一次登录用安装向导里填的密码")
-          : tr("第一次登录？密码是环境变量 {env}，没设的话在服务器第一次启动的日志里", { env: code("TINGVIA_ADMIN_PASSWORD") })}
+          : managed
+            ? t("用第一次打开 Tingvia Server 时设的密码；接着用以前数据的，还是原来的密码")
+            : tr("第一次登录？密码是环境变量 {env}，没设的话在服务器第一次启动的日志里", { env: code("TINGVIA_ADMIN_PASSWORD") })}
       </p>
       <details className="group">
         <summary className="cursor-pointer list-none text-muted underline decoration-dotted underline-offset-2 hover:text-ink-2">{t("忘记密码？")}</summary>
@@ -89,7 +90,8 @@ function PasswordHelp({ nas }: { nas: "synology" | "fnos" | null }) {
               <p>{t("升级套件时，升级向导里也可以直接填新密码。")}</p>
             </>
           )}
-          {!nas && (
+          {managed && <p>{t("在运行服务的那台电脑上打开 Tingvia Server，点「更多 → 重设管理员密码」。")}</p>}
+          {!nas && !managed && (
             <p>
               {tr("把新密码写进数据目录里的 {file} 文件（只放密码），15 秒内生效；或者设 {env} 再重启。", {
                 file: code("reset-admin-password"),
@@ -97,7 +99,9 @@ function PasswordHelp({ nas }: { nas: "synology" | "fnos" | null }) {
               })}
             </p>
           )}
-          <p>{t("重设后所有后台登录都会失效。")}</p>
+          <p>
+            {t("重设后所有后台登录都会失效。")} {t("已经接上的设备、AI 助手和帮忙转有声书的电脑照样能用。怀疑有别人进过后台时，还要在后台里断开不认识的。")}
+          </p>
         </div>
       </details>
     </div>

@@ -97,7 +97,7 @@ export class WorkerHub {
     try {
       return await this.enqueue(computerId, null, `preview_${crypto.randomUUID()}`, req, timeout);
     } catch (e) {
-      throw timeout.aborted ? new TtsError(msg("合成来源没有响应（超过 {seconds} 秒）", { seconds: this.previewMs / 1000 }), false) : e;
+      throw timeout.aborted ? new TtsError(msg("语音服务没有响应（超过 {seconds} 秒）", { seconds: this.previewMs / 1000 }), false) : e;
     }
   }
 
@@ -190,13 +190,26 @@ export class WorkerHub {
     return this.items.get(id)?.computerId === computerId;
   }
 
+  /** 同一句刚交来过一份，正在检查，还不知道收不收 */
+  checking(computerId: string, id: string): boolean {
+    const item = this.items.get(id);
+    return item?.computerId === computerId && item.busy;
+  }
+
   /** 交回一句。返回 null 是收下了，否则是退回的原因（这句会按重试规则再发） */
   async submit(computerId: string, id: string, audio: Uint8Array, words: SynthWord[] | undefined, ffmpeg: string | null): Promise<string | null> {
     const item = this.items.get(id);
     if (item?.computerId !== computerId || item.busy) return null;
     item.busy = true;
-    const decoded = await decodeUpload(ffmpeg, audio);
-    const problem = typeof decoded === "string" ? decoded : checkSpeech(decoded, item.text);
+    let decoded: Uint8Array | string;
+    let problem: string | null;
+    try {
+      decoded = await decodeUpload(ffmpeg, audio);
+      problem = typeof decoded === "string" ? decoded : checkSpeech(decoded, item.text);
+    } catch {
+      // 检查时出了意外（磁盘满了、文件坏得离奇）：也要放开这一句，不然它永远等不到结果
+      decoded = problem = "the server could not read the audio";
+    }
     if (problem) {
       item.reject(new TtsError(msg("电脑交回的声音不对：{error}", { error: problem }), true));
       return problem;

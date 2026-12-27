@@ -382,7 +382,7 @@ describe("离线和接着转", () => {
     const err = () => {
       const { TtsError } = require("../src/tts/providers");
       const { msg } = require("../src/i18n");
-      return new TtsError(msg("连不上合成来源：{error}", { error: "ECONNREFUSED" }), true);
+      return new TtsError(msg("连不上语音服务：{error}", { error: "ECONNREFUSED" }), true);
     };
     fake.failWith = () => (down ? err() : null);
     h.ctx.tts.synthFactory = () => ({ synthesize: (r, s) => fake.synthesize(r, s), voices: async () => (down ? Promise.reject(err()) : fake.voices()) });
