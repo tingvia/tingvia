@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 打 Windows 安装包：编译服务端 exe → 打包界面 → Tauri 编译小程序 → NSIS 安装包。
 # 输出 server/dist/tingvia-server-<版本>-windows-x64-setup.exe，版本号跟 server/package.json。
-# 在 macOS / Linux 上交叉编译，要装：bun、Rust（rustup target add x86_64-pc-windows-msvc）、cargo-xwin、NSIS（makensis）、LLVM 和 LLD；
+# 在 macOS / Linux 上交叉编译，要装：bun、Rust（rustup target add x86_64-pc-windows-msvc）、cargo-xwin、NSIS（makensis）、LLVM 和 LLD，Linux 上还要 pkg-config、libayatana-appindicator3-dev；
 # Tauri CLI 用 cargo 装的，没有就用 bunx 下载。
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

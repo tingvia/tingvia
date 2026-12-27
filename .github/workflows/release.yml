@@ -64,7 +64,8 @@ jobs:
           FNPACK="$fnpack" deploy/fnos/build-fpk.sh x86 arm
       - name: Windows installer
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld llvm nsis
+          # libayatana-appindicator3-dev：带托盘图标的程序，Tauri CLI 在 Linux 上打 Windows 包也要找这个库，没有就崩
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld llvm nsis pkg-config libayatana-appindicator3-dev
           rustup target add x86_64-pc-windows-msvc
           pipx install cargo-xwin==0.24.2
           deploy/windows/build-installer.sh
