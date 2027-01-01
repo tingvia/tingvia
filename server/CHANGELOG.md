@@ -5,6 +5,13 @@
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, a minor version bump (0.x) may include changes that need your attention; they are called out here.
 The client protocol has its own version (`protocolVersion`, see "Compatibility and versioning" in `spec/openapi.yaml`), independent of the server version.
 
+## 0.13.2 (beta update)
+
+**Changes**
+- Reverse proxies and tunnels (Caddy, Nginx, Synology, Cloudflare Tunnel, Tailscale Serve) on the same machine or local network are recognized automatically, so `TINGVIA_TRUST_PROXY` no longer has to be set: sign-in and join limits count each visitor separately, and session cookies are marked `Secure` over https. Just enter the https address as the public address in Settings. Existing settings keep working; only a proxy that connects from a public or Tailscale address still needs the variable.
+- Docker: several folders mounted under `/media` (such as `/media/audiobooks` and `/media/courses`) each become a library on first start, without `TINGVIA_LIBRARIES`. The default `/media` library can now be changed or deleted in the admin console, also on existing installations.
+- Settings suggests the local address you're using to open the admin console, ready to add with one click. With Docker it no longer suggests addresses inside the container, which phones can't reach.
+
 ## 0.13.1 (beta update)
 
 **Windows app**

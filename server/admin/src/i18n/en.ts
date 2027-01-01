@@ -485,7 +485,7 @@ export const en = {
   "由环境变量 {env} 指定。": "Set by the {env} environment variable.",
   "局域网地址（在家时 App 优先用它，离家后自动换成对外地址；每行一个）": "Local network addresses (preferred by the app at home, switching to the public address when away; one per line)",
   "检测到：": "Detected:",
-  "用 Docker 的 bridge 网络时，检测到的是容器内的地址，请填 NAS 自己的局域网 IP。": "With Docker's bridge network, the detected addresses are inside the container. Enter your NAS's own local IP.",
+  "用 http://局域网 IP 打开这个后台，这里会自动给出地址，点一下就填好。": "Open this console at http://<local IP> and the address appears here, ready to add with one click.",
   "二维码里的地址：{list}": "Addresses in QR codes: {list}",
   "{url}（{scope}）": "{url} ({scope})",
   "局域网": "local",

@@ -159,7 +159,7 @@ function SettingsForm({ settings: s }: { settings: Settings }) {
                     ))}
                 </div>
               )}
-              <span className="text-xs text-muted">{t("用 Docker 的 bridge 网络时，检测到的是容器内的地址，请填 NAS 自己的局域网 IP。")}</span>
+              {s.lanSuggestions.length === 0 && <span className="text-xs text-muted">{t("用 http://局域网 IP 打开这个后台，这里会自动给出地址，点一下就填好。")}</span>}
             </div>
           )}
           <p className="text-xs text-muted" data-testid="addresses">

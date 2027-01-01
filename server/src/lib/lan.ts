@@ -28,6 +28,27 @@ export function isLoopback(url: string): boolean {
 const inContainer = () => existsSync("/.dockerenv") || existsSync("/run/.containerenv");
 
 /**
+ * 后台「局域网地址」下面的建议。排第一的是正在用来打开后台的地址（origin）：手机在同一个网络里也打得开。
+ * 再加这台电脑网卡上的地址和 主机名.local（Bonjour，DHCP 换 IP 也能用）；容器里这两种都是容器自己的，不列，
+ * 除非用的是 host 网络（能看到 docker0、veth 这些网卡）。
+ */
+export function lanSuggestionUrls(
+  origin: string | null,
+  port: string,
+  host: string,
+  interfaces: Interfaces = networkInterfaces(),
+  container = inContainer(),
+): string[] {
+  const out = new Set<string>(origin ? [origin] : []);
+  const ownNetwork = container && !Object.keys(interfaces).some((n) => /^(docker\d|br-|veth)/.test(n));
+  if (ownNetwork) return [...out];
+  const name = host.replace(/\.local$/, "");
+  if (name && !/^[0-9a-f]{12}$/.test(name)) out.add(`http://${name}.local:${port}`); // 12 位十六进制是 Docker 容器 id
+  for (const a of lanIPv4(interfaces)) if (!container || !a.virtual) out.add(`http://${a.address}:${port}`);
+  return [...out];
+}
+
+/**
  * 在服务端那台电脑上用 localhost 打开后台时（Windows 版启动后自动打开的就是），邀请里该写的局域网地址；
  * 写 localhost 的话手机扫了连的是手机自己。真实网卡的地址都给（有线、无线各一个，App 会挑能连上的）；
  * 只有虚拟网卡时给第一个（Hyper-V 外部交换机会把真实网卡显示成 vEthernet）。不知道时返回空数组。

@@ -28,7 +28,7 @@ cp deploy/docker-compose.yml ./ && vi docker-compose.yml    # 改管理员密码
 docker compose up -d
 ```
 
-镜像默认 `TINGVIA_LIBRARIES=/media`，把媒体目录以 `:ro` 挂到 `/media` 即可。多个目录就挂到 `/media/有声书`、`/media/课程`，并设置 `TINGVIA_LIBRARIES=/media/有声书;/media/课程`（或者在后台分别添加，作品层级可以不同）。
+把媒体目录以 `:ro` 挂到 `/media` 即可。多个目录就分别挂到 `/media/有声书`、`/media/课程`，第一次启动时每个挂载点自动成为一个媒体库（里面都有子文件夹才会分开；有一个没有时，整个 `/media` 算一个）。之后在后台改名、改层级、改目录、删除都行，不会再被加回来；以后新挂的目录，到后台「媒体库 → 添加目录」里加。想固定写在部署配置里的，仍可以用 `TINGVIA_LIBRARIES`。
 
 镜像里自带 ffmpeg / ffprobe：元数据先用内置的 music-metadata 读取，读不出时长、章节时用 ffprobe 补，视频没有封面时用 ffmpeg 取一帧。
 
@@ -84,7 +84,6 @@ docker compose up -d
      -v /srv/tingvia/media:/media:ro \
      -e TINGVIA_ADMIN_PASSWORD='换成你自己的强密码' \
      -e TINGVIA_PUBLIC_URL='https://audio.example.com' \
-     -e TINGVIA_TRUST_PROXY=1 \
      ghcr.io/tingvia/tingvia-server:latest
    ```
 

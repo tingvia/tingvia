@@ -28,7 +28,7 @@ cp deploy/docker-compose.yml ./ && vi docker-compose.yml    # set the admin pass
 docker compose up -d
 ```
 
-The image defaults to `TINGVIA_LIBRARIES=/media`, so just mount your media folder at `/media` with `:ro`. For several folders, mount them at `/media/audiobooks` and `/media/courses` and set `TINGVIA_LIBRARIES=/media/audiobooks;/media/courses` (or add them separately in the admin console, where each can have a different folder layout).
+Just mount your media folder at `/media` with `:ro`. For several folders, mount them at `/media/audiobooks` and `/media/courses`: on first start each mount becomes its own library (as long as every one of them contains subfolders; otherwise `/media` as a whole is one library). After that you can rename them, change the layout or folder, or delete them in the admin console, and they won't come back. For a folder you mount later, use Libraries → Add folder. You can still set `TINGVIA_LIBRARIES` to fix the list in your deployment configuration.
 
 The image includes ffmpeg / ffprobe: metadata is read first with the built-in music-metadata, ffprobe fills in duration and chapters when that fails, and ffmpeg grabs a frame when a video has no cover.
 
@@ -84,7 +84,6 @@ No computer or NAS that stays on? You can rent a Linux cloud server instead. You
      -v /srv/tingvia/media:/media:ro \
      -e TINGVIA_ADMIN_PASSWORD='your-own-strong-password' \
      -e TINGVIA_PUBLIC_URL='https://audio.example.com' \
-     -e TINGVIA_TRUST_PROXY=1 \
      ghcr.io/tingvia/tingvia-server:latest
    ```
 

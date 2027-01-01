@@ -12,7 +12,7 @@ import { langOf, t } from "../i18n";
 import { fileResponse } from "../lib/range";
 import { jsonBody } from "../lib/body";
 import { RateLimiter } from "../lib/rate-limit";
-import { behindUntrustedProxy, clientIp, isLanClient, rateKey } from "../lib/client-ip";
+import { behindUntrustedProxy, clientIp, isLanClient, rateKey, sharesProxyIp } from "../lib/client-ip";
 import { servablePath } from "../lib/safe-path";
 import { join } from "node:path";
 import { storedToAbsolute } from "../lib/managed-path";
@@ -34,6 +34,9 @@ const WEB_COOKIE_MAX_AGE = 400 * 24 * 3600;
 export function clientRoutes(ctx: AppContext) {
   const app = new Hono<ClientEnv>();
   const joinLimiter = new RateLimiter(10, 60_000);
+  // 自动采用的代理头可能是伪造的，换着 IP 就绕过了按来源的限流：这类请求另外共用一个总数
+  const proxiedJoins = new RateLimiter(100, 60_000);
+  const proxiedWebLogins = new RateLimiter(100, 60_000);
   const pairLimiter = new RateLimiter(10, 3600_000);
   /** 扫码登录的二维码：一个 IP 每分钟 10 个（页面 5 分钟才刷新一次） */
   const webLoginLimiter = new RateLimiter(10, 60_000);
@@ -82,6 +85,7 @@ export function clientRoutes(ctx: AppContext) {
   app.post("/auth/join", async (c) => {
     const ipKey = rateKey(clientIp(c, ctx.config.trustProxy));
     if (!joinLimiter.take(ipKey)) return rateLimited(c, joinLimiter.retryAfter(ipKey));
+    if (behindUntrustedProxy(c, ctx.config.trustProxy) && !proxiedJoins.take("all")) return rateLimited(c, proxiedJoins.retryAfter("all"));
 
     const body = await jsonBody<{ code?: string; deviceName?: string; cookie?: boolean }>(c, { code: "string", deviceName: "string", cookie: "boolean" });
     if (body instanceof Response) return body;
@@ -160,7 +164,8 @@ export function clientRoutes(ctx: AppContext) {
     if (!getDevicePairing(ctx)) return apiError(c, 403, "pairing_disabled", "服务器不允许扫码登录，请输入管理员给的邀请码");
     const ipKey = rateKey(clientIp(c, ctx.config.trustProxy));
     if (!webLoginLimiter.take(ipKey)) return rateLimited(c, webLoginLimiter.retryAfter(ipKey));
-    const created = webLogins.create(describeBrowser(c.req.header("user-agent") ?? ""), isLanClient(c, ctx.config.trustProxy), behindUntrustedProxy(c, ctx.config.trustProxy) ? null : ipKey);
+    if (behindUntrustedProxy(c, ctx.config.trustProxy) && !proxiedWebLogins.take("all")) return rateLimited(c, proxiedWebLogins.retryAfter("all"));
+    const created = webLogins.create(describeBrowser(c.req.header("user-agent") ?? ""), isLanClient(c, ctx.config.trustProxy), sharesProxyIp(c, ctx.config.trustProxy) ? null : ipKey);
     if (!created) return rateLimited(c, 60);
     const { request, secret } = created;
     const link = `tingvia://web-login?sid=${encodeURIComponent(ctx.serverId)}&id=${request.id}`;

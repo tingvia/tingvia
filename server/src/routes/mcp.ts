@@ -5,6 +5,7 @@ import { applyCover, COVER_MAX_BYTES, CoverTickets, imageType, readLimited } fro
 import { ToolError } from "../agents/errors";
 import { agentByHeader } from "../agents/tokens";
 import { isHttps } from "../lib/browser";
+import { usesForwarded } from "../lib/client-ip";
 import { mcpHandler } from "../mcp/server";
 
 // Agent 接口：POST /mcp和封面的一次性上传地址 PUT /mcp/covers/<密钥>。
@@ -91,7 +92,7 @@ export function allowedOrigin(ctx: AppContext, c: Context): boolean {
 /** Agent 连进来用的地址：上传地址和它同一个主机，Agent 一定够得着 */
 function requestOrigin(ctx: AppContext, c: Context): string {
   const { trustProxy } = ctx.config;
-  const host = (trustProxy && c.req.header("x-forwarded-host")?.split(",")[0]?.trim()) || c.req.header("host") || new URL(c.req.url).host;
+  const host = (usesForwarded(c, trustProxy) && c.req.header("x-forwarded-host")?.split(",")[0]?.trim()) || c.req.header("host") || new URL(c.req.url).host;
   // Host 是对方给的：不像主机名的（带空格、引号、斜杠）不拼进命令里
   const safe = /^[\w.\-[\]:]+$/.test(host) ? host : new URL(c.req.url).host;
   return `${isHttps(c, trustProxy) ? "https" : "http"}://${safe}`;

@@ -82,11 +82,13 @@ export async function createContext(config: Config, log: (msg: string) => void =
     dataDir: config.dataDir,
     cacheDir: config.cacheDir,
     envPaths: config.libraries,
+    defaultPath: config.defaultLibrary,
     watchDebounceMs: config.watchDebounceMs,
     scanIntervalMinutes: config.scanIntervalMinutes,
     log,
   });
   libraries.syncEnv();
+  libraries.syncDefault();
   libraries.importPending(join(config.dataDir, "pending-libraries"));
   // 任务不在这里开始跑（index.ts 启动后调用 tts.start()），测试里创建上下文不会自己跑起来
   const tts = new TtsManager(db, { dataDir: config.dataDir, ffmpeg: config.ffmpeg, launcher: config.ttsLauncher, log });

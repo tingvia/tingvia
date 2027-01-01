@@ -133,7 +133,6 @@ services:
       - /volume1/courses:/media/courses:ro
     environment:
       TINGVIA_ADMIN_PASSWORD: "change-me"
-      TINGVIA_LIBRARIES: "/media/audiobooks;/media/courses"
       # Internet address (goes into the QR code) and LAN address
       # TINGVIA_PUBLIC_URL: "https://audio.example.com"
       # TINGVIA_LAN_URL: "http://192.168.1.10:8080"
@@ -198,7 +197,7 @@ Folder and file names can be in any language — Chinese titles like `鲁迅/呐
 
 Step-by-step instructions for each platform are in [`docs/deploy-nas.md`](docs/deploy-nas.md).
 
-**Access from the internet**: iOS requires HTTPS for internet addresses. The easiest option is [Tailscale](https://tailscale.com); you can also use Caddy / Nginx / Synology's reverse proxy with a certificate, or Cloudflare Tunnel. Behind a reverse proxy, set `TINGVIA_TRUST_PROXY=1`. Details in [`server/README.md`](server/README.md#access-from-the-internet).
+**Access from the internet**: iOS requires HTTPS for internet addresses. The easiest option is [Tailscale](https://tailscale.com); you can also use Caddy / Nginx / Synology's reverse proxy with a certificate, or Cloudflare Tunnel. Then enter the https address as the public address in Settings. Details in [`server/README.md`](server/README.md#access-from-the-internet).
 
 ## FAQ
 

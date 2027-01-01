@@ -14,8 +14,6 @@ services:
       TINGVIA_ADMIN_PASSWORD: "change-me"
       # Internet address put into invite QR codes (set it if you have remote access, e.g. https://audio.example.com)
       # TINGVIA_PUBLIC_URL: ""
-      # Several media folders: separated by semicolons, matching the mounts below
-      # TINGVIA_LIBRARIES: "/media/audiobooks;/media/courses"
       # The server runs as an ordinary user, picked from the owner of the data and media folders (1000 by default).
       # To choose one yourself, run "id" on the host and fill these in
       # PUID: "1000"
@@ -25,3 +23,6 @@ services:
       - ./data:/data
       # Your existing media folder, mounted read-only (:ro); Tingvia never writes to it
       - /path/to/your/media:/media:ro
+      # Several folders: mount each one under /media instead, and each becomes its own library on first start
+      # - /path/to/audiobooks:/media/audiobooks:ro
+      # - /path/to/courses:/media/courses:ro

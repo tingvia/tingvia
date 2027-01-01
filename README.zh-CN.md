@@ -134,7 +134,6 @@ services:
       - /volume1/课程:/media/课程:ro
     environment:
       TINGVIA_ADMIN_PASSWORD: "换成你自己的密码"
-      TINGVIA_LIBRARIES: "/media/有声书;/media/课程"
       # 外网地址（写进二维码）和局域网地址
       # TINGVIA_PUBLIC_URL: "https://audio.example.com"
       # TINGVIA_LAN_URL: "http://192.168.1.10:8080"
@@ -199,7 +198,7 @@ Windows 10 / 11：下载 `tingvia-server-*-windows-x64-setup.exe` 安装。Tingv
 
 每个平台的步骤见 [`docs/deploy-nas.zh-CN.md`](docs/deploy-nas.zh-CN.md)。
 
-**从外网访问**：iOS 要求外网地址使用 HTTPS。最省事的是 [Tailscale](https://tailscale.com)；也可以用 Caddy / Nginx / 群晖反向代理加证书，或 Cloudflare Tunnel。放在反向代理后面时请设置 `TINGVIA_TRUST_PROXY=1`。详见 [`server/README.zh-CN.md`](server/README.zh-CN.md#从外网访问)。
+**从外网访问**：iOS 要求外网地址使用 HTTPS。最省事的是 [Tailscale](https://tailscale.com)；也可以用 Caddy / Nginx / 群晖反向代理加证书，或 Cloudflare Tunnel。配好后把 https 地址填到后台「设置」的对外地址。详见 [`server/README.zh-CN.md`](server/README.zh-CN.md#从外网访问)。
 
 ## 常见问题
 

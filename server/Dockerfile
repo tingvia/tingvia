@@ -35,14 +35,15 @@ COPY --from=admin /app/src/embedded-admin.js ./src/embedded-admin.js
 COPY --from=admin /app/src/embedded-web.js ./src/embedded-web.js
 
 # ffmpeg：「生成有声版」把合成的音频合并成带章节的 m4a；附带的 ffprobe 也给元数据读取兜底
-# 媒体库默认是 /media：把 NAS 上的媒体目录只读挂到这里（-v /volume1/有声书:/media:ro）就会被扫描。
+# 媒体库默认是 /media：把 NAS 上的媒体目录只读挂到这里（-v /volume1/有声书:/media:ro）就会被扫描；
+# 好几个目录分别挂到 /media/有声书、/media/课程，每个自动是一个媒体库（src/library/default.ts）。
 # su-exec：入口脚本把 /data 交给普通用户后切过去运行（docker-entrypoint.sh）
 RUN apk add --no-cache ffmpeg su-exec
 COPY docker-entrypoint.sh /usr/local/bin/tingvia-entrypoint
 RUN mkdir -p /media
 COPY --from=glibc /opt/glibc /opt/glibc
 ENV TINGVIA_TTS_LAUNCHER="/opt/glibc/ld.so --library-path /opt/glibc /opt/glibc/bun /app/src/index.ts"
-ENV TINGVIA_DATA_DIR=/data TINGVIA_LIBRARIES=/media PORT=8080
+ENV TINGVIA_DATA_DIR=/data TINGVIA_DEFAULT_LIBRARY=/media PORT=8080
 VOLUME /data
 EXPOSE 8080
 HEALTHCHECK --interval=60s --timeout=5s CMD wget -qO- "http://127.0.0.1:${PORT}/api/v1/server/info" >/dev/null || exit 1

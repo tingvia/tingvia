@@ -19,7 +19,7 @@ mkdir -p "$DATA"
 
 # Media folders: TINGVIA_LIBRARIES plus every folder mounted into the container (libraries can also be added in the admin console)
 media_dirs() {
-  printf '%s\n' "${TINGVIA_LIBRARIES:-}" | tr ';' '\n' | sed 's/^ *//; s/ *$//'
+  printf '%s\n' "${TINGVIA_LIBRARIES:-${TINGVIA_DEFAULT_LIBRARY:-}}" | tr ';' '\n' | sed 's/^ *//; s/ *$//'
   # mountinfo writes a space as \040
   awk '{ print $5 }' /proc/self/mountinfo | while IFS= read -r m; do
     case "$m" in / | /proc | /proc/* | /sys | /sys/* | /dev | /dev/* | /etc/* | /run | /run/* | /tmp | /app | /app/*) continue ;; esac

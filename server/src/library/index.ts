@@ -2,10 +2,11 @@ import { existsSync, opendirSync, readFileSync, statSync, unlinkSync, watch, typ
 import { stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { and, asc, count, eq, inArray, isNull } from "drizzle-orm";
-import type { DB } from "../db";
+import { getSetting, setSetting, type DB } from "../db";
 import { assets, episodes, libraries, libraryFiles, works } from "../db/schema";
 import { newId } from "../lib/crypto";
 import { msg, Msg } from "../i18n";
+import { defaultLibraryPaths } from "./default";
 import { isIgnored } from "./rules";
 
 /** setInterval / setTimeout 的上限（2^31-1 毫秒），超过会溢出成 1 毫秒 */
@@ -20,6 +21,8 @@ export type LibraryManagerOptions = {
   dataDir: string;
   cacheDir: string;
   envPaths: string[];
+  /** 没有指定媒体库时第一次启动加的目录（见 config.ts） */
+  defaultPath?: string | null;
   /** 文件系统监听：收到变化后等多久再扫描；null = 不监听 */
   watchDebounceMs?: number | null;
   /** 变化一直不停时最多攒多久（默认 5 分钟） */
@@ -76,6 +79,30 @@ export class LibraryManager {
         continue;
       }
       this.db.insert(libraries).values({ id: newId(), path, name: libraryNameFor(path), fromEnv: true, createdAt: Date.now() }).run();
+    }
+  }
+
+  /**
+   * 默认媒体库：只在第一次启动、还没有媒体库时加，之后就是普通媒体库，后台改了、删了都不会再加回来。
+   * 例外是它到现在一个文件都没扫到过（先启动、后挂目录）：挂载变了就按现在的重新来。
+   */
+  syncDefault(paths: (path: string) => string[] = defaultLibraryPaths) {
+    const path = this.opts.defaultPath;
+    if (!path) return;
+    const rows = this.list();
+    const unused = rows.length === 1 && rows[0]!.path === path && !this.db.select({ id: libraryFiles.id }).from(libraryFiles).limit(1).get();
+    const first = rows.length === 0 && getSetting(this.db, "defaultLibraryAdded") == null;
+    setSetting(this.db, "defaultLibraryAdded", "1");
+    if (!first && !unused) return;
+    const wanted = paths(path);
+    if (unused) {
+      if (wanted.includes(path)) return;
+      this.remove(rows[0]!.id);
+    }
+    for (const p of wanted) {
+      const err = validateLibraryPath(p, this.opts.dataDir, this.list().map((l) => l.path));
+      if (err) this.opts.log?.(`[tingvia] Ignoring library ${p}: ${err.render("en")}`);
+      else this.db.insert(libraries).values({ id: newId(), path: p, name: libraryNameFor(p), createdAt: Date.now() }).run();
     }
   }
 

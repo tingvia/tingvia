@@ -8,8 +8,8 @@ import QRCode from "qrcode";
 import { adminSessions, assets, devices, episodes, invites, works } from "../db/schema";
 import { deleteSetting, getSetting, setSetting } from "../db";
 import { hostname } from "node:os";
-import { ACCESS_MODES, getAccessMode, getDevicePairing, getInviteAddresses, getLanUrls, getPublicUrl, getServerName, type AccessMode, type AppContext } from "../context";
-import { isLoopback, lanFallbackUrls, lanIPv4 } from "../lib/lan";
+import { addressScope, ACCESS_MODES, getAccessMode, getDevicePairing, getInviteAddresses, getLanUrls, getPublicUrl, getServerName, type AccessMode, type AppContext } from "../context";
+import { isLoopback, lanFallbackUrls, lanSuggestionUrls } from "../lib/lan";
 import { ADMIN_COOKIE, adminAuth } from "../auth";
 import { isHttps } from "../lib/browser";
 import { canRead, nasPlaces } from "../lib/nas";
@@ -270,14 +270,11 @@ export function adminRoutes(ctx: AppContext) {
     addresses: getInviteAddresses(ctx, c.req.url),
   });
 
-  /** 局域网地址建议：网卡上的私有 IPv4 + 主机名.local（Bonjour，DHCP 换 IP 也能用）。Docker bridge 下网卡地址是容器的，没用，所以只做建议 */
   const lanSuggestions = (c: Context) => {
-    const port = new URL(c.req.url).port || String(ctx.config.port);
-    const out = new Set<string>();
-    const host = hostname().replace(/\.local$/, "");
-    if (host && !/^[0-9a-f]{12}$/.test(host)) out.add(`http://${host}.local:${port}`); // 12 位十六进制是 Docker 容器 id
-    for (const a of lanIPv4()) out.add(`http://${a.address}:${port}`);
-    return [...out];
+    const { origin, port } = new URL(c.req.url);
+    // 经 https 代理打开的不算：局域网地址要能用 http 直接连
+    const usable = addressScope(origin) === "lan" && !isLoopback(origin) && !isHttps(c, ctx.config.trustProxy);
+    return lanSuggestionUrls(usable ? origin : null, port || String(ctx.config.port), hostname());
   };
 
   app.get("/settings", (c) => c.json(settingsDto(c)));

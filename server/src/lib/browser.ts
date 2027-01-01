@@ -1,23 +1,24 @@
 import type { Context } from "hono";
+import { usesForwarded } from "./client-ip";
 
 /**
  * 网页收听用到的浏览器相关工具：HTTPS 判断、同源校验（防 CSRF）、按 User-Agent 起设备名。
  */
 
 /**
- * 请求在浏览器看来是不是 HTTPS。TLS 在反向代理上终止时请求本身是 http，信任代理时看 X-Forwarded-Proto。
+ * 请求在浏览器看来是不是 HTTPS。TLS 在反向代理上终止时请求本身是 http，能采用代理头时看 X-Forwarded-Proto。
  * 不按对外地址判断：在局域网里用 http 打开时，带 Secure 的 Cookie 浏览器不会发。
  */
 export function isHttps(c: Context, trustProxy: boolean): boolean {
   return (
     new URL(c.req.url).protocol === "https:" ||
-    (trustProxy && c.req.header("x-forwarded-proto")?.split(",").at(-1)?.trim() === "https")
+    (c.req.header("x-forwarded-proto")?.split(",").at(-1)?.trim() === "https" && usesForwarded(c, trustProxy))
   );
 }
 
 /**
  * 写请求是不是从本站页面发出的（Cookie 鉴权的写请求都要过这一关，防跨站请求伪造）。
- * 现代浏览器都带 Sec-Fetch-Site，以它为准；老浏览器退回比较 Origin 和 Host（信任代理时用 X-Forwarded-Host）。
+ * 现代浏览器都带 Sec-Fetch-Site，以它为准；老浏览器退回比较 Origin 和 Host（能采用代理头时用 X-Forwarded-Host）。
  * 只比主机和端口，不比协议：TLS 在代理上终止时服务端看到的是 http。两个头都没有一律拒绝——浏览器的 POST 总会带 Origin。
  */
 export function isSameOrigin(c: Context, trustProxy: boolean): boolean {
@@ -31,7 +32,7 @@ export function isSameOrigin(c: Context, trustProxy: boolean): boolean {
   } catch {
     return false;
   }
-  const forwarded = trustProxy ? c.req.header("x-forwarded-host")?.split(",")[0]?.trim() : undefined;
+  const forwarded = usesForwarded(c, trustProxy) ? c.req.header("x-forwarded-host")?.split(",")[0]?.trim() : undefined;
   const host = forwarded || c.req.header("host") || new URL(c.req.url).host;
   return originHost.toLowerCase() === host.toLowerCase();
 }

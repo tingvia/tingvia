@@ -29,7 +29,7 @@ bun run dev        # 先打包管理后台再启动，改了后台源码会自�
 
 ```bash
 scripts/build-server.sh                 # 输出到 server/dist/：linux-x64（baseline，不要求 AVX2）、linux-arm64、darwin-arm64
-TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia-server-0.13.1-linux-x64
+TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/有声书 ./tingvia-server-0.13.2-linux-x64
 ```
 
 - 每个约 90 MB（linux）/ 60 MB（macOS），gzip 后约三分之一；在 glibc 2.17 起的系统上都能运行。
@@ -80,13 +80,13 @@ NAS（群晖 / 威联通套件、Unraid、TrueNAS、CasaOS、Umbrel、飞牛）�
 | `TINGVIA_RESET_ADMIN_PASSWORD` | 关 | 忘记密码时用：设成 `1` 再启动，管理员密码重设为 `TINGVIA_ADMIN_PASSWORD`（没设就随机生成并打印在日志里），所有后台登录失效。能登录后去掉它。不方便改环境变量时，也可以把新密码写进数据目录里的 `reset-admin-password` 文件（只放密码，结尾换行会去掉），服务端 15 秒内重设并删掉这个文件，不用重启。怀疑有别人进过后台时，再看「安全」一节的「重设密码以后」 |
 | `TINGVIA_PUBLIC_URL` | 请求的 origin | 写进邀请二维码的对外地址；设置后后台不可改 |
 | `TINGVIA_SERVER_NAME` | `Tingvia` | **仅首次启动**时的服务器名称 |
-| `TINGVIA_LIBRARIES` | 无 | 媒体库目录，分号分隔（如 `/media/有声书;/media/课程`）。只读扫描，见下文 |
+| `TINGVIA_LIBRARIES` | 无（Docker：第一次启动时自动加上挂到 `/media` 的目录） | 一般在后台添加就行。写在这里的媒体库不能在后台删除。目录用分号分隔（如 `/media/有声书;/media/课程`）。只读扫描，见下文 |
 | `TINGVIA_LAN_URL` | 无 | 局域网地址，分号分隔（如 `http://192.168.1.10:8080;http://nas.local:8080`）；设置后后台不可改。见「一个服务端多个地址」 |
 | `TINGVIA_SCAN_INTERVAL` | `1440` | 媒体库定时全量对账的间隔（分钟），`0` 关闭。遍历目录会唤醒休眠的硬盘，所以默认一天一次。最长约 24 天（35791 分钟），设得更大按 24 天算 |
 | `TINGVIA_WATCH` | 开 | `0` 关闭媒体库的文件系统监听（网络挂载收不到事件时没有用处） |
 | `TINGVIA_WATCH_DEBOUNCE_MS` | `10000` | 收到文件变化后等多久再扫描 |
 | `PUID` / `PGID` | 自动 | 只用于 Docker：以哪个用户和组运行服务端。默认用数据目录或媒体目录的属主，都不合适就用 `1000:1000`。见 [`docs/deploy-nas.zh-CN.md`](../docs/deploy-nas.zh-CN.md)「以哪个用户运行」 |
-| `TINGVIA_TRUST_PROXY` | 关 | `1`：服务端在反向代理后面。限流按 `X-Forwarded-For` 的最后一跳算客户端 IP，`X-Forwarded-Proto: https` 时会话 Cookie 带 `Secure`。**不在代理后面时不要开**，否则任何人都能伪造 IP。见「从外网访问」 |
+| `TINGVIA_TRUST_PROXY` | 自动 | 一般不用设：反向代理在本机或局域网里时会自动识别。只有代理从公网地址或 Tailscale 地址（`100.x`）连过来时才设成 `1`，**而且要保证别人绕不过代理**，否则任何人都能伪造 IP。见「从外网访问」 |
 | `TINGVIA_NAS_DESKTOP_PORTS` | `5666,5667` | 只用于飞牛原生应用：飞牛桌面的端口，允许它把后台嵌进页面（用飞牛的文件夹选择框）。改过飞牛桌面端口时设置（飞牛套件改用「应用设置」里的「飞牛桌面端口」） |
 | `TINGVIA_FFPROBE` | `PATH` 里的 `ffprobe` | 可选。内置的元数据读取（music-metadata）读不出时长 / 章节时用它补 |
 | `TINGVIA_FFMPEG` | `PATH` 里的 `ffmpeg` | 媒体库缺少封面时从视频取帧。Docker 镜像内置，其他部署第一次生成有声版时会自动下载 |
@@ -192,7 +192,7 @@ App 每次同步时通过 `GET /api/v1/home` 整份拉取（协议 1.1，见 `sp
 
 在后台「设置」里填对外地址（外网）和局域网地址（可以点建议里的网卡地址、`主机名.local`）。邀请二维码会带上全部地址，`/api/v1/server/info` 也会返回它们：App 在家时自动用局域网地址（快、不走流量），离家后换成外网地址，回家再换回来；换地址前会先验证对方确实是这台服务器（不发送令牌）。协议见 `spec/openapi.yaml`「多个地址」。
 
-用 Docker 的 bridge 网络时，后台看到的网卡地址是容器内的，请填 NAS 自己的局域网 IP。
+用 Docker 时看不到主机的网卡，只建议你正在用来打开后台的局域网地址，所以请用 `http://<NAS 局域网 IP>:8080/admin/` 打开。
 
 ## 从外网访问
 
@@ -202,13 +202,13 @@ iOS 要求 HTTPS（局域网地址除外）。可选方案：
 - **Caddy 反向代理**：`audio.example.com { reverse_proxy localhost:8080 }`，自动申请证书。
 - **Cloudflare Tunnel**：没有公网 IP 时可用。注意上传大文件受 Cloudflare 单请求大小限制。
 
-用反向代理（Caddy、Nginx、群晖「反向代理服务器」、Cloudflare Tunnel）时设置 `TINGVIA_TRUST_PROXY=1`。不设置的话，所有请求在服务端看来都来自代理：登录、加入的限流对所有人共用一个额度；代理本身在局域网里时，外网来的请求也都像是来自局域网，未登录的请求也能拿到局域网地址。
+用上面任何一种，都只要把 https 地址填到后台「设置」的对外地址，别的不用设。请求从本机或局域网连过来、又带着 `X-Forwarded-For` 时，服务端就当作经过了反向代理：限流按最后一跳分别算每个访客，`X-Forwarded-Proto` 是 `https` 时会话 Cookie 带 `Secure`。这些头在内网里可以伪造，所以这类请求一律不算局域网，另外还有一个共用的总数上限。代理从公网地址或 Tailscale 地址（`100.x`）连过来时（比如云服务器上的 Caddy 转发到家里），要设置 `TINGVIA_TRUST_PROXY=1`，并保证只能经过代理连到服务端。
 
-不用反向代理、直接把 Docker 端口映射到外网时也要注意：Docker 的 IPv4 端口映射通常保留真实来源地址，但经 IPv6、rootless Docker、Docker Desktop 转发进来的请求，来源地址会变成 Docker 网关（`172.17.0.1` 之类），效果同上。这种情况下改用 host 网络，或在前面加一层反向代理并设置 `TINGVIA_TRUST_PROXY=1`。
+不用反向代理、直接把 Docker 端口映射到外网时也要注意：Docker 的 IPv4 端口映射通常保留真实来源地址，但经 IPv6、rootless Docker、Docker Desktop 转发进来的请求，来源地址会变成 Docker 网关（`172.17.0.1` 之类），外网来的请求就都像是来自局域网，限流也共用一个额度。这种情况下改用 host 网络，或在前面加一层反向代理。
 
 不登录时，`/api/v1/server/info` 只返回外网地址；带有效令牌、或者请求本来就来自局域网时，才返回局域网地址。
 
-管理后台登录按 IP 每 15 分钟限 10 次；外网来的登录请求另有一个全部 IP 共用的上限（每 15 分钟 100 次）。外网被刷满时，局域网里仍然可以登录。
+管理后台登录按 IP 每 15 分钟限 10 次；外网来的、或经过反向代理的登录请求另有一个全部 IP 共用的上限（每 15 分钟 100 次）。外网被刷满时，局域网里仍然可以登录。
 
 ## 升级与备份
 

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createApp } from "../src/app";
 import { loadConfig } from "../src/config";
 import { createContext, type AppContext } from "../src/context";
-import { isLoopback, lanFallbackUrls } from "../src/lib/lan";
+import { isLoopback, lanFallbackUrls, lanSuggestionUrls } from "../src/lib/lan";
 
 const nic = (address: string, mac = "a4:bb:6d:00:00:01", internal = false) =>
   [{ address, mac, internal, family: "IPv4", netmask: "255.255.255.0", cidr: `${address}/24` }] as NetworkInterfaceInfo[];
@@ -30,6 +30,17 @@ test("局域网地址：跳过虚拟机、WSL、VPN 的网卡，真实网卡都�
   expect(lanFallbackUrls(8080, { "vEthernet (External)": nic("192.168.1.10") }, false)).toEqual(["http://192.168.1.10:8080"]);
   expect(lanFallbackUrls(8080, {}, false)).toEqual([]);
   expect(lanFallbackUrls(8080, { eth0: nic("172.17.0.2") }, true)).toEqual([]);
+});
+
+test("局域网地址建议：正在用的地址排第一；容器自己的地址不列", () => {
+  const origin = "http://192.168.1.10:8080";
+  const bridge = { eth0: nic("172.17.0.2", "02:42:ac:11:00:02") };
+  expect(lanSuggestionUrls(origin, "8080", "1a2b3c4d5e6f", bridge, true)).toEqual([origin]);
+  expect(lanSuggestionUrls(null, "8080", "tingvia", bridge, true)).toEqual([]);
+  // host 网络：看到的是主机的网卡，去掉 Docker 自己的
+  expect(lanSuggestionUrls(null, "8080", "nas", { docker0: nic("172.17.0.1"), eth0: nic("192.168.1.10") }, true)).toEqual(["http://nas.local:8080", origin]);
+  // 不在容器里：和正在用的地址重复的只列一次
+  expect(lanSuggestionUrls(origin, "8080", "nas.local", { eth0: nic("192.168.1.10"), eth1: nic("192.168.1.11") }, false)).toEqual([origin, "http://nas.local:8080", "http://192.168.1.11:8080"]);
 });
 
 describe("在本机用 localhost 打开后台时的邀请地址", () => {
@@ -61,6 +72,12 @@ describe("在本机用 localhost 打开后台时的邀请地址", () => {
     expect(s.publicUrl).toBe(expected);
     expect(s.addresses[0].url).toBe(expected);
     expect(s.publicUrlSaved).toBe("");
+  });
+
+  test("局域网地址建议：用内网地址打开时排第一，localhost、域名、经 https 代理的不算", async () => {
+    const first = async (base: string) => (await admin("/settings", {}, base)).lanSuggestions[0];
+    expect(await first("http://192.168.77.7:18080")).toBe("http://192.168.77.7:18080");
+    for (const base of ["http://localhost:18080", "http://audio.example.com", "https://192.168.77.7"]) expect(await first(base)).not.toBe(base);
   });
 
   test("从别的地址打开后台：用那个地址", async () => {

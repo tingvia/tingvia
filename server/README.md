@@ -29,7 +29,7 @@ If you don't want to install Bun or Docker (for example, for a native NAS packag
 
 ```bash
 scripts/build-server.sh                 # outputs to server/dist/: linux-x64 (baseline, no AVX2 required), linux-arm64, darwin-arm64
-TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/Audiobooks ./tingvia-server-0.13.1-linux-x64
+TINGVIA_DATA_DIR=/var/lib/tingvia TINGVIA_LIBRARIES=/volume1/Audiobooks ./tingvia-server-0.13.2-linux-x64
 ```
 
 - Each binary is about 90 MB (Linux) / 60 MB (macOS), roughly a third of that when gzipped. The Linux builds run on any system with glibc 2.17 or later.
@@ -80,13 +80,13 @@ For NAS deployment (Synology / QNAP packages, Unraid, TrueNAS, CasaOS, Umbrel, f
 | `TINGVIA_RESET_ADMIN_PASSWORD` | off | For a forgotten password: set it to `1` and start the server. The admin password is reset to `TINGVIA_ADMIN_PASSWORD` (or, if that isn't set, a random one printed to the log), and all admin sessions are signed out. Remove it once you can sign in. If changing environment variables is inconvenient, write the new password to a `reset-admin-password` file in the data directory instead (password only; a trailing newline is stripped). The server resets the password within 15 seconds and deletes the file, no restart needed. If you think someone else got into the admin console, also see "After resetting the password" under "Security" |
 | `TINGVIA_PUBLIC_URL` | origin of the request | Public address put in invite QR codes; when set, it can't be changed in the admin console |
 | `TINGVIA_SERVER_NAME` | `Tingvia` | Server name, **first start only** |
-| `TINGVIA_LIBRARIES` | none | Library folders, separated by semicolons (e.g. `/media/audiobooks;/media/courses`). Scanned read-only; see below |
+| `TINGVIA_LIBRARIES` | none (Docker: folders mounted at `/media` are added on first start) | Usually you add libraries in the admin console instead. Ones listed here can't be deleted there. Library folders, separated by semicolons (e.g. `/media/audiobooks;/media/courses`). Scanned read-only; see below |
 | `TINGVIA_LAN_URL` | none | Local network addresses, separated by semicolons (e.g. `http://192.168.1.10:8080;http://nas.local:8080`); when set, they can't be changed in the admin console. See "One server, several addresses" |
 | `TINGVIA_SCAN_INTERVAL` | `1440` | Interval in minutes for the scheduled full reconciliation of libraries; `0` turns it off. Walking the folders wakes sleeping drives, so the default is once a day. The maximum is about 24 days (35791 minutes); larger values are treated as 24 days |
 | `TINGVIA_WATCH` | on | `0` turns off file system watching for libraries (watching is of no use on network mounts that don't deliver events) |
 | `TINGVIA_WATCH_DEBOUNCE_MS` | `10000` | How long to wait after a file change before scanning |
 | `PUID` / `PGID` | automatic | Docker only: the user and group the server runs as. By default the owner of the data or media folder, otherwise `1000:1000`. See "Which user it runs as" in [`docs/deploy-nas.md`](../docs/deploy-nas.md) |
-| `TINGVIA_TRUST_PROXY` | off | `1`: the server is behind a reverse proxy. Rate limiting uses the last hop of `X-Forwarded-For` as the client IP, and the session cookie is marked `Secure` when `X-Forwarded-Proto: https`. **Don't turn this on if you're not behind a proxy**, or anyone can spoof their IP. See "Access from the internet" |
+| `TINGVIA_TRUST_PROXY` | automatic | Usually not needed: a reverse proxy on the same machine or local network is recognized automatically. Set it to `1` only if the proxy connects from a public or Tailscale (`100.x`) address, **and only if nobody can bypass the proxy**, or anyone can spoof their IP. See "Access from the internet" |
 | `TINGVIA_NAS_DESKTOP_PORTS` | `5666,5667` | fnOS native app only: the ports of the fnOS desktop, which may embed the admin console (for its folder picker). Set this if you changed the fnOS desktop ports (the fnOS package sets it through "fnOS desktop port" in App settings instead) |
 | `TINGVIA_FFPROBE` | `ffprobe` on `PATH` | Optional. Fills in duration / chapters when the built-in metadata reader (music-metadata) can't |
 | `TINGVIA_FFMPEG` | `ffmpeg` on `PATH` | Grabs a video frame when a library item has no cover. Also used to generate audiobooks. Included in the Docker image; for other setups, the server downloads one when it generates the first audiobook |
@@ -192,7 +192,7 @@ Joined devices can be removed in the admin console at any time; their tokens sto
 
 In Settings in the admin console, fill in the public address (internet) and local network addresses (you can click the suggested network interface addresses or `hostname.local`). Invite QR codes include all addresses, and `/api/v1/server/info` returns them too. At home the app automatically uses the local address (fast, no mobile data); away from home it switches to the public address, and switches back when you return. Before switching, it verifies that the other address really is this server (without sending the token). For the protocol, see "Multiple addresses" in `spec/openapi.yaml`.
 
-With Docker's bridge network, the interface addresses the admin console sees are inside the container; enter the NAS's own local IP instead.
+With Docker, the server can't see the host's network interfaces. It suggests only the local address you're using to open the admin console, so open it at `http://<NAS local IP>:8080/admin/`.
 
 ## Access from the internet
 
@@ -202,13 +202,13 @@ iOS requires HTTPS (except for local network addresses). Options:
 - **Caddy reverse proxy**: `audio.example.com { reverse_proxy localhost:8080 }`, with certificates obtained automatically.
 - **Cloudflare Tunnel**: works without a public IP. Note that large uploads are subject to Cloudflare's per-request size limit.
 
-When using a reverse proxy (Caddy, Nginx, Synology's Reverse Proxy, Cloudflare Tunnel), set `TINGVIA_TRUST_PROXY=1`. Otherwise every request looks to the server like it comes from the proxy: sign-in and join rate limits share one quota for everyone, and if the proxy itself is on the local network, requests from the internet also look local, so even unauthenticated requests get the local addresses.
+With any of these, enter the https address as the public address in Settings. There is nothing else to set. When a request comes from the same machine or local network and carries `X-Forwarded-For`, the server treats it as coming through a reverse proxy: rate limits count each visitor by the last hop, and the session cookie is marked `Secure` when `X-Forwarded-Proto` is `https`. These headers can be forged from inside the network, so such requests never count as local, and they also share a global cap. If the proxy connects from a public or Tailscale (`100.x`) address, such as Caddy on a cloud server forwarding to your home, set `TINGVIA_TRUST_PROXY=1` and make sure the server can only be reached through the proxy.
 
-If you skip the reverse proxy and map the Docker port straight to the internet, be careful too: Docker's IPv4 port mapping usually keeps the real source address, but requests forwarded through IPv6, rootless Docker or Docker Desktop appear to come from the Docker gateway (something like `172.17.0.1`), with the same effect as above. In that case, use host networking, or put a reverse proxy in front and set `TINGVIA_TRUST_PROXY=1`.
+If you skip the reverse proxy and map the Docker port straight to the internet, be careful too: Docker's IPv4 port mapping usually keeps the real source address, but requests forwarded through IPv6, rootless Docker or Docker Desktop appear to come from the Docker gateway (something like `172.17.0.1`), so requests from the internet look local and share one rate limit. In that case, use host networking, or put a reverse proxy in front.
 
 Without signing in, `/api/v1/server/info` returns only the public address. Local addresses are returned only with a valid token or when the request already comes from the local network.
 
-Admin sign-in is limited to 10 attempts per IP per 15 minutes. Sign-in requests from the internet also share a global cap across all IPs (100 per 15 minutes). If the internet quota is used up, you can still sign in from the local network.
+Admin sign-in is limited to 10 attempts per IP per 15 minutes. Sign-in requests from the internet or through a reverse proxy also share a global cap across all IPs (100 per 15 minutes). If the internet quota is used up, you can still sign in from the local network.
 
 ## Upgrades and backups
 

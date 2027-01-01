@@ -54,6 +54,36 @@ describe("限流", () => {
     expect((await attempt("203.0.113.8")).status).toBe(401);
   });
 
+  test("没设 TRUST_PROXY、代理在内网：访客各算各的；伪造来源也受总数限制", async () => {
+    const d = mkdtempSync(join(tmpdir(), "tingvia-hard-auto-"));
+    try {
+      const c4 = await createContext(loadConfig({ TINGVIA_DATA_DIR: d, TINGVIA_ADMIN_PASSWORD: PASSWORD }), () => {});
+      const a4 = createApp(c4);
+      const server = { requestIP: () => ({ address: "172.17.0.1", family: "IPv4", port: 50000 }) };
+      const send = async (path: string, body: unknown, ip: string) =>
+        (await a4.request(`${BASE}${path}`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ip, "sec-fetch-site": "same-origin" }, body: JSON.stringify(body) }, { server })).status;
+      const join_ = (ip: string) => send("/api/v1/auth/join", { code: "WRONG-CODE" }, ip);
+      const login = (ip: string) => send("/admin/api/login", {}, ip);
+      const scan = (ip: string) => send("/api/v1/auth/web-login", {}, ip);
+      // 每种接口：一个访客试满 10 次被拦，别人不受影响；换着（内网）地址试，总共 100 次后也被拦
+      for (const [attempt, normal] of [[join_, 403], [login, 401]] as const) {
+        for (let i = 0; i < 10; i++) expect(await attempt("203.0.113.7")).toBe(normal);
+        expect(await attempt("203.0.113.7")).toBe(429);
+        for (let i = 0; i < 90; i++) expect(await attempt(`192.168.5.${i}`)).toBe(normal);
+        expect(await attempt("192.168.6.1")).toBe(429);
+      }
+      // 扫码登录：每个访客最多 5 个等待中的
+      for (let i = 0; i < 5; i++) expect(await scan("203.0.113.7")).toBe(200);
+      expect(await scan("203.0.113.7")).toBe(429);
+      expect(await scan("203.0.113.8")).toBe(200);
+      for (let i = 0; i < 93; i++) expect(await scan(`192.168.5.${i}`)).toBe(200);
+      expect(await scan("192.168.6.1")).toBe(429);
+      c4.libraries.stop();
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   test("登录成功不占次数；密码错误的照样数，中间登录成功也不清零", async () => {
     const d = mkdtempSync(join(tmpdir(), "tingvia-hard3-"));
     try {

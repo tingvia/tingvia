@@ -41,7 +41,7 @@ export class WebLoginStore {
 
   /**
    * 新建请求。同一来源（owner）同时等待中的请求到了上限、或总数满了，返回 null（429），不淘汰别人的请求：
-   * 淘汰会让正在扫码的人悄悄失败。owner 为 null（在没设 TRUST_PROXY 的代理后面，所有人共用一个 IP）时不按来源限
+   * 淘汰会让正在扫码的人悄悄失败。owner 为 null（代理没说访客是谁，所有人共用一个 IP）时不按来源限
    */
   create(browser: string, lan: boolean, owner: string | null): { request: WebLoginRequest; secret: string } | null {
     this.prune();

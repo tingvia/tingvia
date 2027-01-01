@@ -9,6 +9,8 @@ export type Config = {
   cacheDir: string;
   // 媒体库目录（TINGVIA_LIBRARIES，分号分隔），只读扫描
   libraries: string[];
+  // 没写 TINGVIA_LIBRARIES 时第一次启动加的媒体库（Docker 镜像是 /media），之后在后台可改可删
+  defaultLibrary: string | null;
   // 定时全量对账的间隔（分钟），0 = 关闭
   scanIntervalMinutes: number;
   // 文件系统监听：收到变化后等多久再扫描（毫秒）；null = 关闭监听
@@ -17,7 +19,7 @@ export type Config = {
   publicUrl: string | null;
   // 局域网地址（TINGVIA_LAN_URL，分号分隔）；设置后后台不可改
   lanUrls: string[] | null;
-  // 在反向代理后面：客户端 IP 取 X-Forwarded-For 的最后一跳，https 判断看 X-Forwarded-Proto
+  // 总是相信代理头。代理在本机或内网时会自动认（lib/client-ip.ts usesForwarded），只有代理从公网地址连过来时才需要
   trustProxy: boolean;
   // 首次启动时的管理员密码；未设置则随机生成并打印到日志
   adminPassword: string | null;
@@ -38,6 +40,24 @@ export type Config = {
 
 export type NasKind = "synology" | "fnos";
 
+const parseLibraries = (env: Record<string, string | undefined>) =>
+  (env.TINGVIA_LIBRARIES ?? "")
+    .split(";")
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => resolve(p));
+
+/**
+ * 用不用默认媒体库：没写 TINGVIA_LIBRARIES 时用；写成空的表示不要。
+ * 刚好写成默认目录的也算没写：旧镜像自带 TINGVIA_LIBRARIES=/media，有的 NAS 升级容器时会把它原样带过来
+ */
+function isDefaultLibrary(env: Record<string, string | undefined>): boolean {
+  if (!env.TINGVIA_DEFAULT_LIBRARY) return false;
+  if (env.TINGVIA_LIBRARIES === undefined) return true;
+  const paths = parseLibraries(env);
+  return paths.length === 1 && paths[0] === resolve(env.TINGVIA_DEFAULT_LIBRARY);
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   const dataDir = resolve(env.TINGVIA_DATA_DIR ?? join(defaultHome(), "data"));
   return {
@@ -46,11 +66,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     dbPath: env.TINGVIA_DB_PATH ?? join(dataDir, "tingvia.db"),
     mediaDir: join(dataDir, "media"),
     cacheDir: join(dataDir, "cache"),
-    libraries: (env.TINGVIA_LIBRARIES ?? "")
-      .split(";")
-      .map((p) => p.trim())
-      .filter(Boolean)
-      .map((p) => resolve(p)),
+    libraries: isDefaultLibrary(env) ? [] : parseLibraries(env),
+    defaultLibrary: isDefaultLibrary(env) ? resolve(env.TINGVIA_DEFAULT_LIBRARY!) : null,
     scanIntervalMinutes: Math.max(0, Number(env.TINGVIA_SCAN_INTERVAL ?? 24 * 60) || 0),
     watchDebounceMs: env.TINGVIA_WATCH === "0" ? null : Math.max(0, Number(env.TINGVIA_WATCH_DEBOUNCE_MS ?? 10_000)),
     publicUrl: env.TINGVIA_PUBLIC_URL?.replace(/\/+$/, "") || null,
