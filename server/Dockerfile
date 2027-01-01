@@ -1,6 +1,6 @@
 # 第一段：打包管理后台和网页收听（React、Tailwind 只在这里用到）。产物是纯静态文件，和架构无关，
 # 所以固定在构建机自己的平台上跑，多架构镜像不用在 QEMU 里各打包一遍
-FROM --platform=$BUILDPLATFORM oven/bun:1.4-alpine AS admin
+FROM --platform=$BUILDPLATFORM oven/bun:1.5-alpine AS admin
 WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
@@ -11,14 +11,14 @@ COPY src/tts/text.ts ./src/tts/text.ts
 RUN bun admin/build.ts
 
 # 内置语音的运行库（sherpa-onnx）要 glibc，Alpine 是 musl：合成进程用这里单独一份 glibc 和 bun 跑，服务端本身不受影响
-FROM oven/bun:1.4-slim AS glibc
+FROM oven/bun:1.5-slim AS glibc
 RUN mkdir /opt/glibc && cp "$(command -v bun)" /opt/glibc/bun \
   && for l in libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libgcc_s.so.1 libstdc++.so.6; do \
        cp -L "$(ldconfig -p | awk -v l="$l" '$1 == l { print $NF; exit }')" /opt/glibc/ || [ "$l" = libstdc++.so.6 ] || exit 1; done \
   && cp -L "$(ls /lib64/ld-linux-x86-64.so.2 /lib/ld-linux-aarch64.so.1 2>/dev/null | head -1)" /opt/glibc/ld.so
 
 # 第二段：运行时只装生产依赖，带上前端的打包产物
-FROM oven/bun:1.4-alpine
+FROM oven/bun:1.5-alpine
 
 WORKDIR /app
 COPY package.json bun.lock ./
