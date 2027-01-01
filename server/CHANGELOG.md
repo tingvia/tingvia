@@ -5,6 +5,11 @@
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, a minor version bump (0.x) may include changes that need your attention; they are called out here.
 The client protocol has its own version (`protocolVersion`, see "Compatibility and versioning" in `spec/openapi.yaml`), independent of the server version.
 
+## 0.13.3 (beta update)
+
+**Changes**
+- NAS packages and templates (Synology, fnOS, QNAP, Unraid, CasaOS): the icon now has rounded corners and a transparent background instead of being a black square.
+
 ## 0.13.2 (beta update)
 
 **Changes**
